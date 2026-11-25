@@ -2,9 +2,15 @@
 # agents/workspace（研究側）から、チューターのコアコードとデータを LMS 側へ同期する。
 #
 #   ./tutor/scripts/sync_from_agents.sh            # データのみ（既定）
-#   ./tutor/scripts/sync_from_agents.sh --code     # コアコードも上書き（その後 tutor/core の [LMS port] パッチを再適用すること）
+#   ./tutor/scripts/sync_from_agents.sh --code --force-code
+#                                                   # コアコードも上書き（非推奨。下記）
 #
-# 研究側の正: $AGENTS_WORKSPACE（既定 /Users/kaihara/workspace/project/agents/workspace）
+# 研究側が正なのは「データ」（embeddings / KG / qdrant / production_pipeline の検索設定）だけ。
+# 2026-11-25 以降、チューターの「コード」は LMS 側（tutor/core）が正。研究側 scripts/rag/ の
+# tutor_session.py などは 2026-08-23 時点で止まっており、--code で上書きすると LMS 側の改良
+# （Planner、メンテナンス表示、会話の保存、tutor_v2 など）が消える。そのため --code は
+# --force-code を付けたときだけ動く。
+# 研究側: $AGENTS_WORKSPACE（既定 /Users/kaihara/workspace/project/agents/workspace）
 set -euo pipefail
 
 AGENTS_WORKSPACE="${AGENTS_WORKSPACE:-/Users/kaihara/workspace/project/agents/workspace}"
@@ -13,7 +19,13 @@ TUTOR_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 STAGE4_SRC="$AGENTS_WORKSPACE/rag/textbooks/linear-algebra/stage4_qdrant"
 STAGE4_DST="$TUTOR_DIR/data/stage4"
 SYNC_CODE=0
-for a in "$@"; do case "$a" in --code) SYNC_CODE=1 ;; esac; done
+FORCE_CODE=0
+for a in "$@"; do case "$a" in --code) SYNC_CODE=1 ;; --force-code) FORCE_CODE=1 ;; esac; done
+if [[ "$SYNC_CODE" -eq 1 && "$FORCE_CODE" -ne 1 ]]; then
+  echo "refused: tutor/core のコードは LMS 側が正です（2026-11-25〜）。--code は LMS 側の改良を上書きします。" >&2
+  echo "         本当に上書きするときだけ --code --force-code を付けてください（データの同期は --code なしで動きます）。" >&2
+  exit 2
+fi
 
 [[ -d "$STAGE4_SRC" ]] || { echo "not found: $STAGE4_SRC" >&2; exit 1; }
 

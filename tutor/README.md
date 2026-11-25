@@ -69,9 +69,15 @@ VLLM_MANAGER_URL=http://hinton.kanazawa-it.ac.jp:18000 ANTHROPIC_AUTH_TOKEN=... 
 
 埋め込み・リランカーが GPU 側で起動していない場合の起動手順は研究側 `rag/project/tutor-web/run.sh` を参照（`start-rag-embedding.sh` / `start-rag-reranker.sh`）。
 
-## 研究側コードとの差分
+## コードの正はどちらか（2026-11-25〜）
 
-`[LMS port]` コメント付きの最小パッチ。再同期（`sync_from_agents.sh --code`）後は再適用すること。
+- **データ**（`data/stage4/` の embeddings・KG・qdrant、`config/production_pipeline.json` の検索設定）は研究側 `agents/workspace` が正。`sync_from_agents.sh`（引数なし）で取り込む。
+- **コード**（`tutor/core/`・`tutor/app/`）は LMS 側が正。研究側の `scripts/rag/tutor_session.py` などは 2026-08-23 で止まっており、LMS 側の方が進んでいる。`sync_from_agents.sh --code` は上書きになるので、`--force-code` を付けないと動かない。
+- 設計第2版（`tutor_v2`）は LMS 側で実装する。設計書は研究側 `rag/reports/tutor_design_v2.md`。
+
+## 研究側コードとの差分（移植時の記録）
+
+`[LMS port]` コメント付きの最小パッチ（移植時のもの）。
 - `core/deeprag_search.py`: パス上書き env、`sentence_transformers` の任意化、`search/generate_answer` の `page_context` 引数
 - `core/tutor_session.py`: `page_context` 属性、指示語質問の話題名ヒント（`_page_hint`）、`_compose_answer` からの受け渡し
 
