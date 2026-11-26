@@ -147,7 +147,8 @@ class DetectOperationTests(unittest.TestCase):
         ("内積を求めよ", "inner"),
         ("外積を計算", "cross"),
         ("ベクトルの大きさ", "norm"),
-        ("ジョルダン標準形を求めよ", None),
+        ("ジョルダン標準形を求めよ", "jordan"),
+        ("特異値分解を求めよ", None),
     ]
 
     def test_keywords(self):
@@ -228,7 +229,7 @@ class TryParseTests(unittest.TestCase):
 
     def test_ambiguous_cases_return_none(self):
         for text in [
-            "ジョルダン標準形を求めよ 1 1 / 0 1",           # 操作が分からない
+            "特異値分解を求めよ 1 1 / 0 1",                 # 対応していない操作
             "1 2 / 3 4 の行列式と逆行列と固有値",            # 操作が2つ以上
             "(1,2),(3,4) の行列式",                         # 行か列か決まらない
             "1 2 / 3 4 と 5 6 / 7 8 の行列式",              # 行列が2つ

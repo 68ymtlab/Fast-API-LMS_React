@@ -49,6 +49,16 @@ if [[ -f "$UNITS_SRC" ]]; then
 else
   echo "WARN: $UNITS_SRC がないので 338塊を写していません" >&2
 fi
+# 教科書の本文と図（出典の本文・図の表示に使う）。教科書そのものなので git には入れない（data/book/.gitignore）。
+BOOK_SRC_DIR="$AGENTS_WORKSPACE/docs/lms/線形代数"
+if [[ -f "$BOOK_SRC_DIR/book_merged_fixed.md" ]]; then
+  mkdir -p "$TUTOR_DIR/data/book"
+  cp "$BOOK_SRC_DIR/book_merged_fixed.md" "$TUTOR_DIR/data/book/book_merged_fixed.md"
+  rm -rf "$TUTOR_DIR/data/book/images"
+  cp -R "$BOOK_SRC_DIR/images" "$TUTOR_DIR/data/book/images"
+else
+  echo "WARN: $BOOK_SRC_DIR に教科書がないので、出典の本文と図は表示できません" >&2
+fi
 # 出典の索引（エンティティ → 節番号・小見出し・例題）を作り直す。embeddings.json が変わると古くなるため。
 BOOK_MD="$AGENTS_WORKSPACE/docs/lms/線形代数/book_merged_fixed.md"
 if [[ -f "$BOOK_MD" ]]; then

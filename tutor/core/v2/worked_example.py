@@ -212,7 +212,9 @@ def _skeleton(p: ExtractedProblem, res, ph: dict) -> list[str]:
 def _main_name(p: ExtractedProblem) -> str:
     if p.matrices:
         return "A" if "A" in p.matrices else sorted(p.matrices)[0]
-    return "vec_a" if "a" in p.vectors else "answer"
+    if "a" in p.vectors:  # generate.placeholders と同じ名前（行列にも a があるときだけ vec_a）
+        return "vec_a" if "a" in p.matrices else "a"
+    return "answer"
 
 
 # ---------------------------------------------------------------------------

@@ -15,7 +15,7 @@ import unicodedata
 import sympy as sp
 
 from calc._common import latex_mat, parse_entry
-from calc.engine import compute_direct
+from calc.engine import compute, compute_direct  # noqa: F401
 from calc.parse_text import parse_matrices
 from calc.schema import CalcResult, ExtractedProblem
 
@@ -23,6 +23,8 @@ OP_JA = {
     "det": "行列式", "inverse": "逆行列", "solve": "連立1次方程式", "rank": "rank（階数）",
     "eigen": "固有値", "diagonalize": "対角化", "power": "累乗", "product": "積", "transpose": "転置",
     "independence": "1次独立かどうか", "inner": "内積", "cross": "外積", "norm": "大きさ", "rref": "掃き出し",
+    "lu": "LU 分解", "gram_schmidt": "グラム・シュミットの直交化", "cayley_hamilton": "ケイリー・ハミルトンの定理",
+    "jordan": "ジョルダン標準形",
 }
 _NO_CHECK = {"too_large", "timeout", "unsupported", "not_square", "not_factorable"}
 TIME_BUDGET_S = 1.5
@@ -73,7 +75,7 @@ def gold_of(res: CalcResult) -> dict | None:
 
 
 def answer_format(gold: dict) -> str:
-    return {"number": "number", "matrix": "matrix"}.get(gold["type"], "text")
+    return {"number": "number", "matrix": "matrix", "yesno": "yes_no"}.get(gold["type"], "text")
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +226,11 @@ def make_check_question(problem: ExtractedProblem, result: CalcResult, *, seed: 
             continue
         if _key(cand) == _key(problem):
             continue
-        res = compute_direct(cand)
+        # 時間制限つきの別プロセスで計算する（ここで直に計算すると、大きな行列で要求のスレッドが止まる）
+        left = TIME_BUDGET_S - (time.monotonic() - t0)
+        if left <= 0.05:
+            break
+        res = compute(cand, timeout_s=min(1.0, left))
         if res.special_case != result.special_case:
             continue
         gold = gold_of(res)
@@ -319,7 +325,7 @@ def public_view(cq: dict | None) -> dict | None:
 # ---------------------------------------------------------------------------
 
 _MINUS = "−‐‑‒–—―﹣－ー"
-_NUM_TOKEN = re.compile(r"-?\s?(?:\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?|√\d+|sqrt\(\d+\))")
+_NUM_TOKEN = re.compile(r"-?\s?(?:\d+(?:\.\d+)?\s*(?:√\s*\d+|\*?\s*sqrt\(\d+\))|\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?|√\d+|sqrt\(\d+\))")
 
 
 def _norm(text: str) -> str:
@@ -332,7 +338,11 @@ def _norm(text: str) -> str:
 
 
 def _val(s: str):
-    return sp.nsimplify(parse_entry(s.replace(" ", "")))
+    s = s.replace(" ", "")
+    s = re.sub(r"(\d)\*?√(\d+)", r"\1*sqrt(\2)", s)   # 3√2 → 3*sqrt(2)
+    s = re.sub(r"(\d)sqrt", r"\1*sqrt", s)
+    s = re.sub(r"√(\d+)", r"sqrt(\1)", s)
+    return sp.nsimplify(parse_entry(s))
 
 
 def _numbers(text: str) -> list:
@@ -358,7 +368,24 @@ _YES_RE = re.compile(r"^(?:はい|yes|ある|あります|もつ|もちます|�
 _NO_RE = re.compile(r"いいえ|ない|ません|no\b|できない|もたない|従属|^n$", re.I)
 
 
+_LEAD_YES = re.compile(r"^(?:はい|yes|y\b|うん|ある|あります|もつ|もちます|できる|できます|決まる|1次独立|独立)", re.I)
+_LEAD_NO = re.compile(r"^(?:いいえ|no\b|n\b|ない|ありません|もたない|もちません|できない|できません|決まらない|1次従属|従属)", re.I)
+
+
+def _yesno_leading(text: str) -> bool | None:
+    t = _norm(text).strip()
+    if _LEAD_NO.match(t):
+        return False
+    if _LEAD_YES.match(t):
+        return True
+    return None
+
+
 def _yesno(text: str) -> bool | None:
+    """文の頭の「はい／いいえ」を先に見る（「はい、det B が 0 でないので」の「ない」を否定と読まない）。"""
+    lead = _yesno_leading(text)
+    if lead is not None:
+        return lead
     t = _norm(text).strip()
     if _NO_RE.search(t):
         return False
@@ -401,7 +428,7 @@ def parse_answer(cq: dict, text: str):
 
 
 _CORRECT_WHY = {
-    "det": "行の基本変形（Ⅰ）で上三角にしてから対角成分を掛ける手順が、そのまま使えています。",
+    "det": "1列目を0にして次数を下げる手順（教科書の行列式の計算法）が、そのまま使えています。",
     "inverse": "$(B\\,|\\,E)$ を掃き出す手順が、そのまま使えています。",
     "rank": "掃き出して 0 でない行を数える手順が、そのまま使えています。",
     "eigen": "固有方程式 $|B-\\lambda E|=0$ を解く手順が、そのまま使えています。",
@@ -486,6 +513,22 @@ def looks_like_answer(cq: dict, text: str) -> bool:
     t = (text or "").strip()
     if not t or len(t) > 60:
         return False
-    if re.search(r"[?？]|何|なに|どう|なぜ|教えて|とは", t):
+    if re.search(r"[?？]|何|なに|どう|なぜ|教えて|とは|求め方|やり方|方法|意味|わから|分から|知りたい", t):
         return False
+    from calc.parse_text import detect_operations
+
+    if cq["gold"]["type"] == "yesno" and _yesno_leading(t) is not None:
+        return True  # 「はい、det B が 0 でないので」：文の頭で答えている
+    has_answer = re.search(r"[=＝]\s*[-−]?\s*[\d√(（\[]", t)  # 「det B = -1」は答え
+    if detect_operations(t) and not has_answer:  # 「4x4の行列式」のように操作の名前がある文は新しい質問
+        return False
+    if cq["gold"]["type"] == "yesno":
+        # はい／いいえは、文の頭で答えているか、ごく短いときだけ答えとみなす
+        if _yesno_leading(t) is None and len(_norm(t)) > 12:
+            return False
+    else:
+        # 答えの部分（数・式・記号・行列）以外の言葉が多い文は質問とみなす
+        rest = re.sub(r"[\d\s.,，、。()（）\[\]{}=＝+\-−/√^*×a-zA-Zλ$\\|]|答え|は|です|だと|になり|ます|思い|かな|と", "", _norm(t))
+        if len(rest) > 6:
+            return False
     return parse_answer(cq, t) is not None

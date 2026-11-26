@@ -1,0 +1,3 @@
+# 教科書の本文と図（研究側から sync_from_agents.sh が写す）。教科書そのものなので git に入れない。
+*
+!.gitignore

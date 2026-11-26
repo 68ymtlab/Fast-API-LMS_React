@@ -211,7 +211,7 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
 
 def _check_active(st: dict) -> bool:
     cq = st.get("check_q")
-    return bool(cq) and not cq.get("solved")
+    return bool(cq) and not cq.get("solved") and not cq.get("revealed")  # 解き方を見せた後は答えとして受けない
 
 
 def _dispatch(ctx: Ctx, req: dict) -> dict:
@@ -359,7 +359,13 @@ def _clarify_choice(ctx: Ctx, pend: dict, opt: dict, *, omakase: bool) -> dict:
     ctx.debug["ambiguity"] = {"kind": "purpose", "choice": opt["id"], "omakase": omakase, "label": opt["label"],
                               "rewritten_query": query, "template": route}
     resp = _answer(ctx, route, q2, query)
-    rest = [o for o in (pend.get("options") or []) if o["id"] != opt["id"]]
+    # 読んだ切り口を覚えて、「次：…」には未読の切り口だけを出す
+    lc = ctx.state.get("last_clarify") or {}
+    seen = list(dict.fromkeys((lc.get("seen") or []) + [opt["id"]]))
+    if lc:
+        lc["seen"] = seen
+        ctx.state["last_clarify"] = lc
+    rest = [o for o in (pend.get("options") or []) if o["id"] not in seen]
     chips = [{"id": "more_detail", "label": "もっと詳しく"}]
     if rest:
         chips.append({"id": f"alt:{rest[0]['id']}", "label": f"次：{rest[0]['label']}"})

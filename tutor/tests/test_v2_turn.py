@@ -218,7 +218,7 @@ class CalcRouteTests(unittest.TestCase):
         self.assertIn("逆行列はありません", resp["text_md"])
         self.assertTrue(resp["debug"]["verify"]["ok"])
         self.assertEqual(st["check_q"]["gold"], {"type": "yesno", "value": False})
-        self.assertEqual(resp["check_question"]["answer_format"], "text")
+        self.assertEqual(resp["check_question"]["answer_format"], "yes_no")
         # 類題も逆行列がない行列
         p = CQ.ExtractedProblem.model_validate(st["check_q"]["problem"])
         self.assertEqual(compute_direct(p).special_case, "no_inverse")

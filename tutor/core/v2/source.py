@@ -13,7 +13,9 @@ import re
 import threading
 from pathlib import Path
 
-DEFAULT_BOOK = "/Users/kaihara/workspace/project/agents/workspace/docs/lms/線形代数/book_merged_fixed.md"
+# 教科書の本文と図は tutor/data/book/（git 管理外。sync_from_agents.sh が研究側から写す）。TUTOR_BOOK_DIR で変えられる
+BOOK_DIR_DEFAULT = Path(__file__).resolve().parents[2] / "data" / "book"
+BOOK_FILE = "book_merged_fixed.md"
 MAX_LINES = 120  # 長い小見出しは、出典の行のまわりこの行数まで
 
 _CACHE: dict = {}
@@ -28,8 +30,12 @@ def _scan_mod():
     return mod
 
 
+def book_dir() -> Path:
+    return Path(os.environ.get("TUTOR_BOOK_DIR") or BOOK_DIR_DEFAULT)
+
+
 def book_path() -> Path:
-    return Path(os.environ.get("TUTOR_BOOK_MD") or DEFAULT_BOOK)
+    return Path(os.environ.get("TUTOR_BOOK_MD") or (book_dir() / BOOK_FILE))
 
 
 def _load() -> dict:

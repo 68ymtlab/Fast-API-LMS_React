@@ -84,7 +84,9 @@ SYSTEM_PROMPT_EXTRACT = """\
 7. 主の行列は "A"、2つ目は "B"（積 AB の順に A、B）。べき A^n の n は params の "n" に入れる。
 8. operation は次のどれか：det（行列式）、inverse（逆行列）、solve（連立1次方程式）、rank（階数）、
    rref（簡約化・掃き出した結果）、eigen（固有値・固有ベクトル）、diagonalize（対角化）、power（A^n）、
-   product（積）、transpose（転置）、independence（1次独立か）、inner（内積）、cross（外積）、norm（大きさ）。
+   product（積）、transpose（転置）、independence（1次独立か）、inner（内積）、cross（外積）、norm（大きさ）、
+   lu（LU 分解）、gram_schmidt（グラム・シュミットの直交化。ベクトルは matrices の "vectors" に1本ずつ）、
+   cayley_hamilton（ケイリー・ハミルトンの定理の確かめ）、jordan（ジョルダン標準形）。
    どれにも当てはまらない、または何を求めるか分からないときは "unsupported"。推測で埋めない。
 9. method_hint は、学生が方法を指定したときだけ入れる：サラス→"sarrus"、余因子展開→"cofactor"、
    掃き出し法・基本変形→"row_reduction"、三角行列にする（上三角にして対角成分を掛ける）→"triangular"、公式→"formula"。
@@ -149,7 +151,7 @@ FEW_SHOTS: list[tuple[str, dict[str, Any]]] = [
     ),
     # 6. 対応していない問い（行列は写すが、操作は unsupported）
     (
-        "[[2,1],[0,2]] のジョルダン標準形を求めてください",
+        "[[2,1],[0,2]] の特異値分解を求めてください",
         {
             "operation": "unsupported",
             "matrices": {"A": [["2", "1"], ["0", "2"]]},

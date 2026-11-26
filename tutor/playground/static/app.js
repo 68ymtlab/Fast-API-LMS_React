@@ -306,7 +306,7 @@ function addTutorMessage(resp, turnIndex, elapsedMs) {
   // 選択肢（clarify / confirm_matrix）
   let options = Array.isArray(resp.options) ? resp.options : [];
   if (kind === "confirm_matrix" && !options.length) {
-    options = [{ id: "confirm_yes", label: "合っている" }, { id: "confirm_no", label: "違う（直す）" }];
+    options = [{ id: "confirm_ok", label: "合っている" }, { id: "confirm_fix", label: "違う（直す）" }];
   }
   if (options.length) {
     const box = el("div", "options live");

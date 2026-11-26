@@ -91,8 +91,9 @@ def split_refs(text: str) -> tuple[str, list[int]]:
     for m in _REFS_LINE.finditer(text or ""):
         nums += [int(n) for n in re.findall(r"\d+", m.group(1))]
     cleaned = _REFS_LINE.sub("", text or "").rstrip()
-    # 本文中に残った [1] などの番号も消す（学生には意味がない）
-    cleaned = re.sub(r"\s?\[(\d{1,2})\](?!\()", "", cleaned)
+    # 本文中に残った [1] などの番号も消す（学生には意味がない）。数式の中（\sqrt[3]{8} など）は触らない
+    parts = re.split(r"(\$\$.*?\$\$|\$[^$\n]*?\$|\\\[.*?\\\]|\\\(.*?\\\))", cleaned, flags=re.S)
+    cleaned = "".join(p if i % 2 else re.sub(r"\s?\[(\d{1,2})\](?!\()", "", p) for i, p in enumerate(parts))
     seen: list[int] = []
     for n in nums:
         if n not in seen:

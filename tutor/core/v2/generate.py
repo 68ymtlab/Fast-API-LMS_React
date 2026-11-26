@@ -26,13 +26,15 @@ OP_JA = {
     "det": "行列式", "inverse": "逆行列", "solve": "連立1次方程式の解", "rank": "rank（階数）",
     "rref": "掃き出し法の結果", "eigen": "固有値・固有ベクトル", "diagonalize": "対角化", "power": "累乗",
     "product": "積", "transpose": "転置", "independence": "1次独立・従属", "inner": "内積", "cross": "外積",
-    "norm": "大きさ（ノルム）", "unsupported": "（未対応の操作）",
+    "norm": "大きさ（ノルム）", "lu": "LU 分解", "gram_schmidt": "グラム・シュミットの直交化",
+    "cayley_hamilton": "ケイリー・ハミルトンの定理の確かめ", "jordan": "ジョルダン標準形", "unsupported": "（未対応の操作）",
 }
 SPECIAL_JA = {
     "none": "ふつうの場合", "no_inverse": "逆行列がない（det = 0）", "no_solution": "解がない",
     "infinite_solutions": "解が無数にある", "not_square": "正方行列でない（定義されない）",
     "not_diagonalizable": "対角化できない", "complex_eigen": "固有値が複素数", "not_factorable": "有理数の範囲で因数分解できない（近似）",
     "too_large": "大きすぎて手順を出さない", "timeout": "時間内に計算が終わらない", "unsupported": "未対応",
+    "needs_pivoting": "行の入れ替えが要るので、そのままでは LU 分解できない", "not_independent": "1次独立でない（直交化できない）",
 }
 
 _LAM = sp.Symbol("lambda")
@@ -317,10 +319,12 @@ def explain_calc(llm, problem: ExtractedProblem, res: CalcResult, *, mode: str =
             if chk2["ok"] and not unk2 and char_count(r2) <= CHAR_LIMIT:
                 rendered, n_chars = r2, char_count(r2)
             else:
-                ok = False
+                # 短縮に失敗しても、検算を通った元の説明は捨てない（段落の切れ目で上限に収める）
+                rendered = cut_to_limit(rendered, CHAR_LIMIT)
+                n_chars = char_count(rendered)
                 info["attempts"].append({"numbers_found": chk2["numbers_found"], "not_allowed": chk2["not_allowed"],
                                          "unknown_placeholders": unk2, "char_count": char_count(r2), "ok": False,
-                                         "note": "shorten"})
+                                         "note": "shorten_failed_kept_original_cut"})
         if ok:
             info.update(ok=True, numbers_found=chk["numbers_found"], not_allowed=[], char_count=n_chars)
             return rendered, info, timings

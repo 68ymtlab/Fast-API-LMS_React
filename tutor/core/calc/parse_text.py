@@ -374,13 +374,17 @@ _OP_RULES: list[tuple[Operation, str, str | None]] = [
     ("det", r"行列式|determinant|(?<![a-z])det(?![a-z])", None),
     ("rank", r"階数|ランク|(?<![a-z])rank(?![a-z])", None),
     ("rref", r"簡約化|簡約形|簡約な階段|階段行列|(?<![a-z])rref(?![a-z])|reduced\s+row", r"掃き?出"),
-    ("solve", r"連立|(?<![a-z])solve(?![a-z])|拡大係数行列", r"解け|解いて|解きなさい|解き方|解を求め|解く"),
+    ("solve", r"連立|(?<![a-z])solve(?![a-z])|拡大係数行列", r"解け|解いて|解きなさい|解き方|(?<!分)解を求め|解く"),
     ("transpose", r"転置|transpose|\^\s*\{?\s*T\s*\}?(?![a-z])", None),
     ("inner", r"内積|inner\s+product|dot\s+product", None),
     ("cross", r"外積|cross\s+product|ベクトル積", None),
     ("norm", r"大きさ|ノルム|(?<![a-z])norm(?![a-z])|長さ", None),
     ("power", r"\d+\s*乗|[nｎ]\s*乗|累乗|べき乗|\^\s*\{?\s*(?:\d+|n)\s*\}?", r"べき"),
     ("product", r"(?<![内外量面体ー])積(?!分)|(?<![a-z])product(?![a-z])|掛け", None),
+    ("lu", r"(?<![a-z])lu\s*(?:分解|decomposition|factori[sz]ation)", None),
+    ("gram_schmidt", r"グラム|シュミット|gram|schmidt|直交化", None),
+    ("cayley_hamilton", r"ケイリー|ケーリー|ハミルトン|cayley|hamilton", None),
+    ("jordan", r"ジョルダン|jordan", None),
 ]
 # 一緒に出たとき、前の操作が後の操作を含む（対角化の問題には「固有値」も出てくる など）
 _SUBSUMES: list[tuple[Operation, Operation]] = [
@@ -396,6 +400,13 @@ _SUBSUMES: list[tuple[Operation, Operation]] = [
     ("independence", "det"),
     ("cross", "product"),
     ("inner", "product"),
+    ("jordan", "eigen"),
+    ("jordan", "diagonalize"),
+    ("cayley_hamilton", "eigen"),
+    ("cayley_hamilton", "power"),
+    ("gram_schmidt", "independence"),
+    ("gram_schmidt", "inner"),
+    ("lu", "det"),
 ]
 
 

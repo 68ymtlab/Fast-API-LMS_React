@@ -140,7 +140,11 @@ def from_grid(ctx, matrix: dict, text: str) -> dict:
         return request_input(ctx, op, reason="empty_grid")
     if not op:
         return choose_operation(ctx, rows, name)
-    p = ExtractedProblem(operation=op, matrices={name: rows}, source_text_span="")
+    if op == "solve" and len(rows[0]) >= 2:
+        # 入力欄の連立方程式は拡大係数行列（最後の列が右辺）として受け取る（画面の選択肢も「拡大係数行列」）
+        p = ExtractedProblem(operation=op, matrices={"Ab": rows}, source_text_span="")
+    else:
+        p = ExtractedProblem(operation=op, matrices={name: rows}, source_text_span="")
     ctx.state["pending"] = None
     chk = validate_extraction(p, None)
     ctx.debug["extraction"] = {"source": "grid", "problem": p.model_dump(), "check": chk.model_dump()}

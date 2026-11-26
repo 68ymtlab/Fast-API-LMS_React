@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-DEFAULT_BOOK = Path("/Users/kaihara/workspace/project/agents/workspace/docs/lms/線形代数/book_merged_fixed.md")
+DEFAULT_BOOK = REPO / "tutor" / "data" / "book" / "book_merged_fixed.md"  # sync_from_agents.sh が写す（git 管理外）
 DEFAULT_EMB = REPO / "tutor" / "data" / "stage4" / "embeddings.json"
 DEFAULT_OUT = REPO / "tutor" / "data" / "stage4" / "citation_index.json"
 

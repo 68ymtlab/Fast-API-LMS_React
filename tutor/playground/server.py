@@ -231,7 +231,7 @@ def source(uid: str | None = None, line: int | None = None, label: str | None = 
 @app.get("/api/book-images/{path:path}")
 def book_image(path: str):
     """教科書の図（研究側の docs/lms/線形代数/images/ から読む。リポジトリには入れない）。"""
-    base = Path(os.environ.get("TUTOR_BOOK_DIR") or "/Users/kaihara/workspace/project/agents/workspace/docs/lms/線形代数")
+    base = Path(os.environ.get("TUTOR_BOOK_DIR") or (TUTOR_DIR / "data" / "book"))
     root = (base / "images").resolve()
     p = (root / path).resolve()
     if root not in p.parents or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".svg") or not p.is_file():
