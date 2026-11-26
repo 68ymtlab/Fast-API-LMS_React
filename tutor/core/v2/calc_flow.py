@@ -1,0 +1,321 @@
+"""計算の経路（設計書 5章・テンプレート B）：抽出 → 検証 → 確認 or 入力依頼 → sympy → 説明 → 検証 → 確認問題。"""
+from __future__ import annotations
+
+from calc.extract_check import validate_extraction, vote
+from calc.extract_llm import extract_problem
+from calc.parse_text import detect_operation, is_number, normalize_entry, scan, try_parse
+from calc.schema import CalcResult, ExtractedProblem
+from llm_errors import LLMDownAbort
+
+from . import check_question as CQ
+from . import generate as G
+from .retrieval import citations as make_citations
+
+CONFIRM_OPTIONS = [{"id": "confirm_ok", "label": "合っている"}, {"id": "confirm_fix", "label": "違う（直す）"}]
+OPERATION_OPTIONS = [
+    {"id": "op:det", "label": "行列式"},
+    {"id": "op:inverse", "label": "逆行列"},
+    {"id": "op:eigen", "label": "固有値・固有ベクトル"},
+    {"id": "op:rank", "label": "rank（階数）"},
+]
+# 「行列だけ送られた」ときに try_parse に足す言葉（操作が決まっている入力の待ち）
+OP_WORD = {
+    "det": "行列式", "inverse": "逆行列", "rank": "rank", "rref": "簡約化", "eigen": "固有値", "diagonalize": "対角化",
+    "transpose": "転置", "solve": "拡大係数行列の連立方程式", "inner": "内積", "cross": "外積", "norm": "大きさ",
+    "independence": "1次独立", "product": "積", "power": "累乗",
+}
+CHIPS_ANSWER = [{"id": "more_detail", "label": "もっと詳しく"}, {"id": "shorter", "label": "もっと短く"}]
+
+
+def op_ja(op: str) -> str:
+    return G.OP_JA.get(op, op)
+
+
+def echo(problem: ExtractedProblem) -> dict:
+    return {"latex": G.echo_latex(problem), "operation_ja": op_ja(problem.operation)}
+
+
+def request_input(ctx, op: str | None, *, reason: str = "missing_matrix", text_md: str | None = None) -> dict:
+    what = op_ja(op) if op and op != "unsupported" else "計算"
+    ctx.state["pending"] = {"type": "request_input", "operation": op}
+    ctx.debug["route"] = "calc"
+    ctx.debug["ambiguity"] = {"kind": "data_missing", "reason": reason, "operation": op}
+    if op in ("inner", "cross", "norm"):
+        need = "ベクトルの成分を教えてください。「a = (1, 2, 3), b = (4, 5, 6)」のように書いてもらえれば大丈夫です。"
+    elif op == "solve":
+        need = "連立方程式を教えてください。「x + y = 1, 2x − y = 3」のように書くか、下の欄に拡大係数行列を入れてください。"
+    else:
+        need = "行列を教えてください。下の欄に入れるか、「1 2 / 3 4」のように書いてもらえれば大丈夫です。"
+    body = text_md or f"{what}を計算するので、{need}"
+    return ctx.response("request_input", body)
+
+
+def choose_operation(ctx, matrix: list[list[str]], name: str = "A") -> dict:
+    ctx.state["pending"] = {"type": "choose_operation", "matrix": matrix, "name": name}
+    ctx.debug["route"] = "calc"
+    ctx.debug["ambiguity"] = {"kind": "operation_missing"}
+    p = ExtractedProblem(operation="unsupported", matrices={name: matrix})
+    return ctx.response("request_input", "この行列で何を求めますか？ 下から選ぶか、「行列式」のように書いてください。",
+                        options=list(OPERATION_OPTIONS), echo={"latex": G.echo_latex(p), "operation_ja": ""})
+
+
+def _ex_dump(er) -> dict:
+    d = er.model_dump()
+    d["candidates"] = [c for c in d.get("candidates", [])]
+    d["raw_outputs"] = [r[:400] for r in d.get("raw_outputs", [])]
+    return d
+
+
+def from_text(ctx, text: str, ops_hint: list[str] | None = None) -> dict:
+    llm = ctx.llm
+    with ctx.timer("extract"):
+        er = extract_problem(text, client=llm.client, model=llm.model, votes=1)
+    ex = {"first": _ex_dump(er), "votes3": None}
+    ctx.debug["extraction"] = ex
+    hint_op = (ops_hint or [None])[0]
+    if not er.candidates:
+        return request_input(ctx, hint_op, reason="extraction_failed",
+                             text_md="行列をうまく読み取れませんでした。下の欄に入れるか、「1 2 / 3 4」のように書いてもらえますか。")
+    p = er.candidates[0]
+    if p.operation == "unsupported" and hint_op:
+        p = p.model_copy(update={"operation": hint_op})
+    chk = validate_extraction(p, text)
+    needs, hint = chk.needs_confirmation, chk.confirmation_hint
+    codes = [i.code for i in chk.issues]
+    if er.used_llm and "digits_mismatch" in codes:
+        with ctx.timer("extract"):
+            er3 = extract_problem(text, client=llm.client, model=llm.model, votes=3, use_parser=False)
+        best, vchk = vote(er3.candidates)
+        ex["votes3"] = {**_ex_dump(er3), "vote_check": vchk.model_dump()}
+        if best is not None:
+            p = best
+            if p.operation == "unsupported" and hint_op:
+                p = p.model_copy(update={"operation": hint_op})
+            chk = validate_extraction(p, text)
+            codes = [i.code for i in chk.issues]
+            needs = vchk.needs_confirmation or chk.needs_confirmation
+            hint = vchk.confirmation_hint or chk.confirmation_hint
+    ex["problem"] = p.model_dump()
+    ex["check"] = chk.model_dump()
+    if "missing_object" in codes or not (p.matrices or p.vectors):
+        return request_input(ctx, p.operation if p.operation != "unsupported" else hint_op, reason="missing_object")
+    if needs:
+        return confirm_matrix(ctx, p, text, hint)
+    return from_problem(ctx, p, text)
+
+
+def confirm_matrix(ctx, p: ExtractedProblem, text: str, hint: str) -> dict:
+    ctx.state["pending"] = {"type": "confirm_matrix", "problem": p.model_dump(), "input_text": text, "hint": hint}
+    ctx.debug["route"] = "calc"
+    ctx.debug["ambiguity"] = {"kind": "extraction_confirm", "hint": hint}
+    body = f"次の行列の{op_ja(p.operation)}を求めます。読み取りに自信がないので、確かめさせてください。\n\n" \
+           f"$${G.echo_latex(p)}$$\n\n{hint or '読み取った行列で合っていますか？'}"
+    return ctx.response("confirm_matrix", body, echo=echo(p), options=list(CONFIRM_OPTIONS))
+
+
+def confirm(ctx, ok: bool) -> dict:
+    pend = ctx.state.get("pending") or {}
+    p = ExtractedProblem.model_validate(pend["problem"])
+    ctx.state["pending"] = None
+    ctx.debug["extraction"] = {"confirmed": ok, "problem": pend["problem"]}
+    if ok:
+        return from_problem(ctx, p, None)
+    return request_input(ctx, p.operation, reason="student_said_wrong",
+                         text_md="下の行列の入力欄に、正しい行列を入れて送ってください（「1 2 / 3 4」のように書いても大丈夫です）。")
+
+
+def _grid_rows(rows) -> list[list[str]]:
+    return [[normalize_entry(str(x)) for x in row] for row in rows]
+
+
+def from_grid(ctx, matrix: dict, text: str) -> dict:
+    rows = _grid_rows(matrix.get("rows") or [])
+    name = (matrix.get("name") or "A").strip() or "A"
+    pend = ctx.state.get("pending") or {}
+    op = matrix.get("operation") or (detect_operation(text) if text else None) \
+        or (pend.get("operation") if pend.get("type") in ("request_input", "confirm_matrix") else None)
+    if pend.get("type") == "confirm_matrix" and not op:
+        op = (pend.get("problem") or {}).get("operation")
+    if not rows or not rows[0]:
+        return request_input(ctx, op, reason="empty_grid")
+    if not op:
+        return choose_operation(ctx, rows, name)
+    p = ExtractedProblem(operation=op, matrices={name: rows}, source_text_span="")
+    ctx.state["pending"] = None
+    chk = validate_extraction(p, None)
+    ctx.debug["extraction"] = {"source": "grid", "problem": p.model_dump(), "check": chk.model_dump()}
+    if any(i.code == "schema" for i in chk.issues):
+        return request_input(ctx, op, reason="grid_schema",
+                             text_md="成分を読めないところがありました。数（-2、3/4 など）で入れ直してもらえますか。")
+    return from_problem(ctx, p, None)
+
+
+def from_pending_text(ctx, text: str) -> dict | None:
+    """入力待ち（request_input / choose_operation）のときの自由入力。行列が読めなければ None（新しい質問へ）。"""
+    pend = ctx.state.get("pending") or {}
+    if pend.get("type") == "choose_operation":
+        op = detect_operation(text)
+        if op:
+            p = ExtractedProblem(operation=op, matrices={pend.get("name") or "A": pend["matrix"]})
+            ctx.state["pending"] = None
+            ctx.debug["extraction"] = {"source": "pending_matrix", "problem": p.model_dump()}
+            return from_problem(ctx, p, None)
+        return None
+    op = pend.get("operation")
+    if not op or op == "unsupported":
+        return None
+    sc = scan(text)
+    if not sc.matrices and not sc.vectors:
+        return None
+    if detect_operation(text):
+        return None   # 操作も書いてある → ふつうの経路で
+    p = try_parse(f"{text} の{OP_WORD.get(op, '')}")
+    if p is None and len(sc.matrices) == 1 and all(is_number(e) for r in sc.matrices[0].matrix for e in r):
+        p = ExtractedProblem(operation=op, matrices={"A": sc.matrices[0].matrix},
+                             source_text_span=text)
+    if p is None:
+        return None
+    ctx.state["pending"] = None
+    chk = validate_extraction(p, text)
+    ctx.debug["extraction"] = {"source": "pending_text", "problem": p.model_dump(), "check": chk.model_dump()}
+    if chk.needs_confirmation:
+        return confirm_matrix(ctx, p, text, chk.confirmation_hint)
+    return from_problem(ctx, p, text)
+
+
+def _size(p) -> int | None:
+    """出典を選ぶための大きさ（行列なら行数、ベクトルなら成分の数）。"""
+    for m in (p.matrices or {}).values():
+        if m:
+            return len(m)
+    for v in (p.vectors or {}).values():
+        if v:
+            return len(v)
+    return None
+
+
+def _calc_citations(ctx, op: str, special: str = "none", n: int | None = None) -> list[dict]:
+    """同じ手順の例題・定理（操作と特別な場合で決める）。索引に無ければ検索で探す。"""
+    from . import cite
+
+    cites = cite.for_calc(op, special, n)
+    ctx.debug["citations"] = {"source": "calc_map", "target": list(cite.calc_target(op, special, n)), "chosen": cites}
+    if cites:
+        return cites
+    try:
+        hit = ctx.retrieve(f"{op_ja(op)} 求め方 例題", top_k=3, decompose=False)
+        return make_citations(hit["results"], "", max_items=1)
+    except (Exception, LLMDownAbort) as exc:  # noqa: BLE001 - 出典が無くても計算の答えは返す
+        ctx.debug.setdefault("warnings", []).append(f"calc citation retrieval failed: {type(exc).__name__}")
+        return []
+
+
+def _steps_view(res: CalcResult) -> list[dict]:
+    out = []
+    for st in res.steps:
+        if st.after:
+            after = G.latex_matrix(st.after)
+        elif st.value is not None:
+            after = G._value_latex(st)
+        else:
+            after = ""
+        out.append({"id": st.id, "label": st.label, "ops": list(st.ops), "after_latex": after})
+    return out
+
+
+def from_problem(ctx, p: ExtractedProblem, input_text: str | None, *, with_check: bool = True,
+                 mode: str = "normal", previous: str | None = None, res: CalcResult | None = None,
+                 intro: str = "") -> dict:
+    ctx.debug["route"] = "calc"
+    if res is None:
+        with ctx.timer("sympy"):
+            res = ctx.deps.compute(p)
+    ctx.debug["calc_result"] = res.model_dump()
+    text, vinfo, tm = G.explain_calc(ctx.llm, p, res, mode=mode, previous=previous)
+    ctx.add_time("generate", tm["generate"])
+    ctx.add_time("verify", tm["verify"])
+    ctx.debug["verify"] = vinfo
+    notice = None
+    if vinfo.get("fallback") and vinfo.get("reason") != "no_steps_template":
+        notice = "説明文の数値を確かめきれなかったので、計算の手順をそのまま表示しています。"
+    if intro:
+        text = intro + "\n\n" + text
+    cites = _calc_citations(ctx, p.operation, res.special_case, _size(p))
+    cq_public = None
+    if with_check:
+        prev = ctx.state.get("check_q") or {}
+        with ctx.timer("check_question"):
+            cq = CQ.make_check_question(p, res, avoid=[prev["gold"]] if prev.get("gold") else None)
+        ctx.state["check_q"] = cq
+        cq_public = CQ.public_view(cq)
+        ctx.debug["check_question"] = {k: v for k, v in (cq or {}).items() if k not in ("gold",)} if cq else None
+    else:
+        cq_public = CQ.public_view(ctx.state.get("check_q")) if mode != "normal" else None
+    ctx.state["last_problem"] = {"problem": p.model_dump(), "result": res.model_dump()}
+    ctx.state["last_answer"] = {"route": "calc", "text_md": text, "question": input_text or ""}
+    chips = [c for c in CHIPS_ANSWER if not (mode == "detail" and c["id"] == "more_detail")
+             and not (mode == "shorter" and c["id"] == "shorter")]
+    return ctx.response("answer", text, echo=echo(p), steps=_steps_view(res), check_question=cq_public,
+                        chips=chips[:2], citations=cites, notice=notice)
+
+
+def regenerate(ctx, mode: str) -> dict:
+    lp = ctx.state.get("last_problem") or {}
+    p = ExtractedProblem.model_validate(lp["problem"])
+    res = CalcResult.model_validate(lp["result"])
+    prev = (ctx.state.get("last_answer") or {}).get("text_md")
+    return from_problem(ctx, p, None, with_check=False, mode=mode, previous=prev, res=res)
+
+
+def show_solution(ctx) -> dict:
+    cq = ctx.state.get("check_q")
+    if not cq:
+        return ctx.short("確認問題がまだ出ていません。行列を送ってもらえれば、計算して確認問題も出します。")
+    p = ExtractedProblem.model_validate(cq["problem"])
+    cq["revealed"] = True
+    resp = from_problem(ctx, p, None, with_check=False, intro="確認問題の解き方です。")
+    resp["chips"] = [{"id": "next_problem", "label": "次の問題"}]
+    return resp
+
+
+def next_problem(ctx) -> dict:
+    cq = ctx.state.get("check_q")
+    base = cq["problem"] if cq else (ctx.state.get("last_problem") or {}).get("problem")
+    if not base:
+        return ctx.short("まだ問題がありません。行列を送ってもらえれば、計算して確認問題も出します。")
+    p = ExtractedProblem.model_validate(base)
+    with ctx.timer("sympy"):
+        res = ctx.deps.compute(p)
+    with ctx.timer("check_question"):
+        new = CQ.make_check_question(p, res, avoid=[cq["gold"]] if cq else None,
+                                     seed=(ctx.state.get("turn", 0) + 1) * 7919)
+    if not new:
+        return ctx.short("同じ形の類題を作れませんでした。別の行列で試してみてください。")
+    ctx.state["check_q"] = new
+    ctx.debug["route"] = "calc"
+    ctx.debug["check_question"] = {k: v for k, v in new.items() if k != "gold"}
+    return ctx.response("answer", "次の問題です。下の欄に答えを入れてください。",
+                        check_question=CQ.public_view(new), chips=[])
+
+
+def grade_answer(ctx, answer: str) -> dict:
+    cq = ctx.state.get("check_q")
+    ctx.debug["route"] = "check_answer"
+    if not cq:
+        return ctx.short("いまは確認問題が出ていません。質問や行列を送ってください。")
+    with ctx.timer("sympy"):
+        g = CQ.grade(cq, answer)
+    ctx.debug["check"] = {"id": cq["id"], "answer_format": cq["answer_format"], "parsed": g.get("parsed"),
+                          "correct": g["correct"]}
+    chips = [{"id": "show_solution", "label": "解き方を見る"}, {"id": "next_problem", "label": "次の問題"}]
+    if g["correct"] is None:
+        return ctx.response("check_result", g["point"], chips=chips, check_question=CQ.public_view(cq))
+    cq["attempts"] = cq.get("attempts", 0) + 1
+    if g["correct"]:
+        cq["solved"] = True
+        body = "**正解です。**" + g.get("why", "")
+        if ctx.state.get("level_signal") != "ok":
+            ctx.state["level_signal"] = "ok"
+    else:
+        body = g["point"] + "\nもう一度解いてみるか、「解き方を見る」で確かめてください。"
+    return ctx.response("check_result", body, chips=chips)

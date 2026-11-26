@@ -1,0 +1,605 @@
+"""1ターンの処理（tutor_v2 v0）。契約: scratchpad/orca/contract_turn.md
+
+    handle_turn(state, request) -> (response, new_state)
+
+state は呼び出し側がセッションごとに持つ JSON の dict（会話の中だけの状態、設計書 2章）。
+"""
+from __future__ import annotations
+
+import copy
+import re
+import time
+import traceback
+from contextlib import contextmanager
+
+from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_timeout
+
+from . import answerable as AJ
+from . import figures as FG
+from . import rules as RL
+from . import worked_example as WE
+from . import prompts_v2 as P
+from . import calc_flow as CF
+from . import check_question as CQ
+from . import clarify as CL
+from . import generate as G
+from .llm import LLM
+from .retrieval import build_context, citations, default_searcher, search, sections_for_prompt
+from .router import GOAL_TO_ROUTE, classify, normalize, rule_route
+from .verify import char_count
+
+MAX_INPUT_CHARS = 2000
+HISTORY_KEEP = 12
+TIMING_KEYS = ("m1", "retrieval", "extract", "sympy", "generate", "verify", "total")
+
+MSG_LLM_DOWN = "AIサーバーに接続できないため、いまは答えられません。少し待ってからもう一度送ってください。"
+MSG_LLM_SLOW = "AIサーバーの応答が遅れていて、答えを作れませんでした。少し待ってからもう一度送ってください。"
+MSG_INTERNAL = "内部でエラーが起きて、答えを作れませんでした。言い方を変えてもう一度送ってください。"
+MSG_GREETING = "こんにちは。線形代数の質問をどうぞ。行列を書いてもらえれば、計算の手順も示します。"
+MSG_OFFTOPIC = "ここでは線形代数の質問に答えています。行列・ベクトル・行列式・固有値などについて聞いてください。"
+MSG_EMPTY = "質問を入力してください。"
+MSG_TOO_LONG = "長いので、質問を1つに絞ってもらえますか。"
+MSG_CHECK_WORK = ("計算を確かめるので、元の行列（または式）と、あなたの途中式・答えを書いて送ってください。"
+                  "行列だけ送ってもらえれば、計算の手順も示します。")
+MSG_NOT_IN_TEXTBOOK = "この内容は教科書には載っていません。一般的な説明なので、先生や他の資料でも確かめてください。"
+MSG_FIGURE = "この説明に対応する教科書の図はありません。"
+YES_RE = re.compile(r"^(?:はい|合って|あって|OK|ok|うん|そう|正しい|大丈夫)")
+
+
+class Deps:
+    """外から差し込める依存（テストでは偽物）。"""
+
+    def __init__(self, llm_client=None, model: str | None = None, searcher=None, compute=None):
+        self.llm_client = llm_client
+        self.model = model
+        self._searcher = searcher
+        self._compute = compute
+
+    @property
+    def searcher(self):
+        if self._searcher is None:
+            self._searcher = default_searcher()
+        return self._searcher
+
+    def compute(self, problem):
+        if self._compute is not None:
+            return self._compute(problem)
+        from calc.engine import compute
+
+        return compute(problem, timeout_s=3.0)
+
+
+_DEFAULT_DEPS: Deps | None = None
+
+
+def configure(deps: Deps | None) -> None:
+    """プロセス全体の既定の依存を差しかえる（プレイグラウンドのサーバーやテスト用）。"""
+    global _DEFAULT_DEPS
+    _DEFAULT_DEPS = deps
+
+
+def new_state() -> dict:
+    return {
+        "turn": 0,
+        "pending": None,          # clarify / confirm_matrix / request_input / choose_operation
+        "check_q": None,          # 出した確認問題（正解を含む。応答には出さない）
+        "clarify_used": [],       # 聞き返した話題
+        "last_kind": None,
+        "last_answer": None,      # チップ（もっと詳しく・短く）で作り直す元
+        "last_problem": None,     # 直前に解いた問題と CalcResult
+        "last_clarify": None,     # 直前の聞き返し（残りの切り口のチップ用）
+        "level_signal": "novice",
+        "history": [],
+    }
+
+
+class Ctx:
+    def __init__(self, state: dict, deps: Deps):
+        self.state = state
+        self.deps = deps
+        self.llm = LLM(deps.llm_client, deps.model)
+        self.debug: dict = {"route": "other", "type_json": {}, "ambiguity": {}, "extraction": {}, "calc_result": {},
+                            "verify": {}, "char_count": 0, "timings_ms": {k: 0 for k in TIMING_KEYS},
+                            "retrieval": []}
+        self.t0 = time.monotonic()
+        self.prefs: dict = {}
+
+    def inline_figures(self) -> bool:
+        return bool(self.prefs.get("inline_figures", True))
+
+    def hidden_figures(self) -> set[str]:
+        return {str(x) for x in (self.prefs.get("hidden_figures") or [])}
+
+    def add_time(self, key: str, ms: int) -> None:
+        t = self.debug["timings_ms"]
+        t[key] = t.get(key, 0) + int(ms)
+
+    @contextmanager
+    def timer(self, key: str):
+        t0 = time.monotonic()
+        try:
+            yield
+        finally:
+            self.add_time(key, (time.monotonic() - t0) * 1000)
+
+    def retrieve(self, query: str, *, top_k: int = 5, decompose: bool = False) -> dict:
+        with self.timer("retrieval"):
+            hit = search(self.deps.searcher, query, top_k=top_k, decompose=decompose)
+        self.debug["retrieval"].append({"query": query, "top_k": top_k,
+                                        "sections": [r.get("section", "") for r in hit["results"]],
+                                        "scores": [round(float(r.get("rerank_score") or 0), 3) for r in hit["results"]]})
+        return hit
+
+    def response(self, kind: str, text_md: str, **kw) -> dict:
+        resp = {
+            "kind": kind,
+            "text_md": text_md,
+            "echo": kw.get("echo"),
+            "steps": kw.get("steps") or [],
+            "options": kw.get("options") or [],
+            "allow_free_text": kw.get("allow_free_text", True),
+            "check_question": kw.get("check_question"),
+            "chips": (kw.get("chips") or [])[:2],
+            "citations": kw.get("citations") or [],
+            "figures": kw.get("figures") or [],
+            "grounding": kw.get("grounding"),
+            "notice": kw.get("notice"),
+            "debug": self.debug,
+        }
+        return resp
+
+    def short(self, text: str, reason: str = "") -> dict:
+        if reason:
+            self.debug["short_reason"] = reason
+        return self.response("short", text)
+
+
+# ---------------------------------------------------------------------------
+# 入口
+# ---------------------------------------------------------------------------
+
+def handle_turn(state: dict, request: dict, deps: Deps | None = None) -> tuple[dict, dict]:
+    """Returns (response, new_state). state is a plain JSON-serialisable dict kept by the caller per session."""
+    base = new_state()
+    base.update(copy.deepcopy(state or {}))
+    deps = deps or _DEFAULT_DEPS or Deps()
+    ctx = Ctx(base, deps)
+    req = request or {}
+    ctx.prefs = dict(req.get("prefs") or {})
+    try:
+        resp = _dispatch(ctx, req)
+    except LLMDownAbort as exc:
+        resp = _error(ctx, MSG_LLM_DOWN, exc)
+        return _finish(ctx, resp, req, keep_state=state)
+    except Exception as exc:  # noqa: BLE001
+        if is_timeout(exc):
+            resp = _error(ctx, MSG_LLM_SLOW, exc)
+        elif is_llm_unavailable(exc):
+            resp = _error(ctx, MSG_LLM_DOWN, exc)
+        else:
+            resp = _error(ctx, MSG_INTERNAL, exc)
+            ctx.debug["traceback"] = traceback.format_exc()[-2000:]
+        return _finish(ctx, resp, req, keep_state=state)
+    return _finish(ctx, resp, req)
+
+
+def _error(ctx: Ctx, msg: str, exc: BaseException) -> dict:
+    ctx.debug["error"] = describe(exc)
+    return ctx.response("error", msg)
+
+
+def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> tuple[dict, dict]:
+    ctx.debug["timings_ms"]["total"] = int((time.monotonic() - ctx.t0) * 1000)
+    if not ctx.debug.get("char_count"):
+        ctx.debug["char_count"] = char_count(resp.get("text_md", ""))
+    ctx.debug["llm_calls"] = list(ctx.llm.calls)
+    ctx.debug["pending_after"] = (ctx.state.get("pending") or {}).get("type")
+    if keep_state is not None:      # 失敗したターンは状態を変えない
+        st = new_state()
+        st.update(copy.deepcopy(keep_state or {}))
+        return resp, st
+    st = ctx.state
+    st["turn"] = int(st.get("turn", 0)) + 1
+    st["last_kind"] = resp["kind"]
+    user_txt = req.get("text") or req.get("answer") or req.get("choice_id") or ("[matrix]" if req.get("matrix") else "")
+    hist = list(st.get("history") or [])
+    hist.append({"role": "user", "text": str(user_txt)[:300]})
+    hist.append({"role": "assistant", "kind": resp["kind"], "text": resp.get("text_md", "")[:300]})
+    st["history"] = hist[-HISTORY_KEEP:]
+    return resp, st
+
+
+def _check_active(st: dict) -> bool:
+    cq = st.get("check_q")
+    return bool(cq) and not cq.get("solved")
+
+
+def _dispatch(ctx: Ctx, req: dict) -> dict:
+    st = ctx.state
+    text = (req.get("text") or "").strip()
+    choice = req.get("choice_id")
+    matrix = req.get("matrix")
+    answer = req.get("answer")
+    if text and len(text) > MAX_INPUT_CHARS:
+        return ctx.short(MSG_TOO_LONG, "too_long")
+    if choice:
+        return _handle_choice(ctx, str(choice), text)
+    if answer is not None and str(answer).strip():
+        return CF.grade_answer(ctx, str(answer))
+    if matrix:
+        return CF.from_grid(ctx, matrix, text)
+    if not text:
+        return ctx.short(MSG_EMPTY, "empty")
+
+    pend = st.get("pending") or {}
+    ptype = pend.get("type")
+    if ptype == "confirm_matrix" and YES_RE.match(normalize(text)) and len(text) <= 12:
+        return CF.confirm(ctx, True)
+    if ptype in ("request_input", "choose_operation"):
+        r = CF.from_pending_text(ctx, text)
+        if r is not None:
+            return r
+    if _check_active(st) and CQ.looks_like_answer(st["check_q"], text):
+        return CF.grade_answer(ctx, text)
+    # 待ちへの返事ではない → 新しい質問（前の聞き返し・確認は捨てる）
+    if ptype:
+        ctx.debug["dropped_pending"] = ptype
+    st["pending"] = None
+    return _route_text(ctx, text)
+
+
+def _handle_choice(ctx: Ctx, choice: str, text: str) -> dict:
+    st = ctx.state
+    pend = st.get("pending") or {}
+    ptype = pend.get("type")
+    if ptype == "clarify":
+        opt = CL.pick(pend, choice)
+        if opt is not None:
+            return _clarify_choice(ctx, pend, opt, omakase=(choice == "omakase"))
+    if ptype == "confirm_matrix" and choice in ("confirm_ok", "confirm_fix"):
+        return CF.confirm(ctx, choice == "confirm_ok")
+    if ptype == "choose_operation" and choice.startswith("op:"):
+        from calc.schema import ExtractedProblem
+        p = ExtractedProblem(operation=choice[3:], matrices={pend.get("name") or "A": pend["matrix"]})
+        st["pending"] = None
+        ctx.debug["extraction"] = {"source": "choose_operation", "problem": p.model_dump()}
+        return CF.from_problem(ctx, p, None)
+    if choice.startswith("alt:"):
+        lc = st.get("last_clarify") or {}
+        opt = CL.pick(lc, choice[4:])
+        if opt is not None:
+            return _clarify_choice(ctx, lc, opt, omakase=False)
+    if choice in ("more_detail", "shorter"):
+        return _regenerate(ctx, "detail" if choice == "more_detail" else "shorter")
+    if choice == "figure":
+        return _show_figures(ctx)
+    if choice == "show_solution":
+        return CF.show_solution(ctx)
+    if choice == "next_problem":
+        return CF.next_problem(ctx)
+    return ctx.short("その選択肢はいまは使えません。質問を書いて送ってください。", f"unknown_choice:{choice}")
+
+
+# ---------------------------------------------------------------------------
+# 自由入力の振り分け
+# ---------------------------------------------------------------------------
+
+def _route_text(ctx: Ctx, text: str) -> dict:
+    st = ctx.state
+    rr = rule_route(text)
+    ctx.debug["rule"] = rr
+    if rr is not None:
+        r = rr["route"]
+        if r == "short":
+            return ctx.short(MSG_EMPTY if rr["reason"] == "empty" else MSG_GREETING, rr["reason"])
+        if r == "calc":
+            return CF.from_text(ctx, text, rr.get("operations"))
+        if r == "request_input":
+            return CF.request_input(ctx, rr["operations"][0])
+        if r == "choose_operation" and rr.get("matrix"):
+            return CF.choose_operation(ctx, rr["matrix"])
+
+    with ctx.timer("m1"):
+        tj = classify(ctx.llm, text, (st.get("pending") or {}).get("type"))
+    ctx.debug["type_json"] = tj
+    if tj.get("social"):
+        return ctx.short(MSG_GREETING, "social")
+    if not tj.get("is_linear_algebra", True):
+        return ctx.short(MSG_OFFTOPIC, "off_topic")
+    if tj.get("goal") == "check_work" and not tj.get("has_concrete_object"):
+        return ctx.short(MSG_CHECK_WORK, "check_work_without_object")
+
+    ok, why = CL.gate(st, tj, text)
+    if ok:  # 教科書に一度も出てこない用語なら、教科書の節を選択肢にした聞き返しはしない（判定で「教科書外」になる）
+        from . import units as UN
+
+        topic = CL.topic_key(tj, text)
+        if UN.term_in_textbook(topic) is False:
+            ok, why = False, f"term_not_in_textbook:{topic}"
+    ctx.debug["ambiguity"] = {"considered": ok, "gate": why}
+    if ok:
+        amb = CL.decide(ctx, text, tj)
+        ctx.debug["ambiguity"].update(amb)
+        if amb["split"]:
+            return _clarify_response(ctx, text, tj, amb)
+    route = GOAL_TO_ROUTE.get(tj.get("goal", "image"), "concept")
+    if route == "check_work":
+        route = "procedure"
+    if tj.get("term_only"):
+        route = "concept"
+    return _answer(ctx, route, text, tj.get("search_query") or text)
+
+
+def _clarify_response(ctx: Ctx, text: str, tj: dict, amb: dict) -> dict:
+    st = ctx.state
+    with ctx.timer("generate"):
+        body, opts = CL.build(ctx, text, tj, amb)
+    topic = CL.topic_key(tj, text)
+    used = list(st.get("clarify_used") or [])
+    if topic not in used:
+        used.append(topic)
+    st["clarify_used"] = used
+    st["pending"] = {"type": "clarify", "question": text, "topic": topic, "options": opts}
+    st["last_clarify"] = {"question": text, "topic": topic, "options": opts}
+    ctx.debug["route"] = "clarify"
+    ctx.debug["char_count"] = char_count(body)
+    options = [{"id": o["id"], "label": o["label"]} for o in opts] + [dict(CL.OMAKASE)]
+    return ctx.response("clarify", body, options=options, allow_free_text=True)
+
+
+def _clarify_choice(ctx: Ctx, pend: dict, opt: dict, *, omakase: bool) -> dict:
+    st = ctx.state
+    st["pending"] = None
+    question = pend.get("question", "")
+    route = GOAL_TO_ROUTE.get(opt.get("goal", "image"), "concept")
+    if route == "check_work":
+        route = "procedure"
+    query = f"{opt.get('query', '')} {opt['label']}".strip()
+    q2 = f"{question}（知りたいこと: {opt['label']}）"
+    ctx.debug["ambiguity"] = {"kind": "purpose", "choice": opt["id"], "omakase": omakase, "label": opt["label"],
+                              "rewritten_query": query, "template": route}
+    resp = _answer(ctx, route, q2, query)
+    rest = [o for o in (pend.get("options") or []) if o["id"] != opt["id"]]
+    chips = [{"id": "more_detail", "label": "もっと詳しく"}]
+    if rest:
+        chips.append({"id": f"alt:{rest[0]['id']}", "label": f"次：{rest[0]['label']}"})
+    resp["chips"] = chips[:2]
+    return resp
+
+
+def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
+    hit = ctx.retrieve(search_query, top_k=5, decompose=True)
+    results = hit["results"]
+    # 教科書に答えがあるか（full / partial / none）。答えがあれば根拠の塊を先頭に並べ、教科書の内容を解説させる
+    with ctx.timer("judge"):
+        aj = AJ.judge(ctx.llm, question, results)
+    if aj["verdict"] == "partial" and aj.get("missing"):
+        # 「一部ある」なら、書かれていない部分で検索し直して、もう一度判定する（上位5件に入らなかっただけのことがある：
+        # 対角化の手順で、4.2 の固有値の求め方が入らず「教科書に無い」と誤って知らせた）
+        results, aj = _research_missing(ctx, question, results, aj)
+    mode = aj["verdict"]
+    ctx.debug["answerable"] = {**aj, "support_uids": [results[i].get("uid") or results[i].get("entity_id")
+                                                       for i in aj["support"] if i < len(results)]}
+    if mode == "none":
+        results = []
+        context = ""
+    else:
+        results = AJ.reorder(results, aj["support"])
+        results, added = _with_examples(results, len(aj["support"]))
+        ctx.debug["answerable"]["examples_added"] = added
+        context = build_context({"results": results})
+        for i in range(len(aj["support"])):
+            context = context.replace(f"[{i + 1}] 場所:", f"[{i + 1}]（主な根拠） 場所:", 1)
+    sections = sections_for_prompt(results)
+    all_cands = FG.candidates(results, ctx.hidden_figures())
+    cands = all_cands if ctx.inline_figures() else []
+    # 教科書外・一部だけの回答では、数値の例を計算エンジンで作る（教科書にある回答は教科書の例題を使う）
+    ex = None
+    if mode in ("none", "partial"):
+        with ctx.timer("example"):
+            try:
+                ex = WE.build(ctx, question)
+            except (LLMDownAbort, Exception) as exc:  # noqa: BLE001 - 例が作れなくても回答は返す
+                ctx.debug.setdefault("warnings", []).append(f"worked example failed: {type(exc).__name__}: {exc}"[:200])
+                ex = None
+    no_numbers = mode in ("none", "partial") and ex is None  # 確かめられない数値の計算は書かせない
+    base_extra = "\n\n".join(x for x in [FG.context_lines(cands), ex["block"] if ex else "",
+                                          WE.NO_NUMBERS_INSTRUCTION if no_numbers else ""] if x)
+    text, ginfo, used, finfo, qc = _generate_checked(ctx, route, question, context, sections, base_extra, mode,
+                                                     aj.get("missing", ""), cands, ex, no_numbers=no_numbers)
+    figs = FG.public(used, results)
+    ctx.debug["figures"] = {**finfo, "inline_figures": ctx.inline_figures(), "hidden": sorted(ctx.hidden_figures())}
+    ctx.debug["route"] = route
+    ctx.debug["char_count"] = ginfo["char_count"]
+    notice = None
+    if qc.get("rules_left"):
+        notice = "一部の記述を教科書の用語で確かめきれていません。教科書でも確かめてください。"
+    if qc.get("unchecked_numeric_left"):
+        notice = ((notice + " ") if notice else "") + "数値の例は確かめていません。"
+    if mode == "none":
+        notice = MSG_NOT_IN_TEXTBOOK + (" " + notice if notice else "")
+    elif mode == "partial":
+        miss = aj.get("missing") or "質問の一部"
+        notice = f"教科書には「{miss}」は書かれていません。「補足」以降は一般的な説明です。" + (" " + notice if notice else "")
+    if mode != "full":  # 教科書に足りなかった質問を記録する（先生が教科書の不足を知る材料、KG の不完全さの分析）
+        gaps = list(ctx.state.get("gaps") or [])
+        gaps.append({"question": question, "verdict": mode, "missing": aj.get("missing", "")})
+        ctx.state["gaps"] = gaps[-50:]
+    # 出典は判定の根拠の塊を優先し、足りなければモデルが挙げた番号
+    support_refs = list(range(1, len(aj["support"]) + 1))
+    used_refs = support_refs + [n for n in (ginfo.get("refs") or []) if n not in support_refs]
+    cites = citations(results, text, used=used_refs, max_items=2) if results else []
+    ctx.debug["citations"] = {"refs": ginfo.get("refs"), "support": support_refs, "chosen": cites}
+    unused = [f for f in all_cands if f["id"] not in {u["id"] for u in used}]
+    ctx.state["last_answer"] = {"route": route, "question": question, "text_md": text, "context": context[:3000],
+                                "grounding": mode,
+                                "citations": cites, "search_query": search_query, "figures": figs,
+                                "figure_pool": FG.public(unused, results)}
+    chips = [{"id": "more_detail", "label": "もっと詳しく"}, {"id": "shorter", "label": "もっと短く"}]
+    if unused and not used:  # 図が候補にあるのに本文に入れなかった（入れない設定を含む）ときは「図で見る」を出す
+        chips = [{"id": "figure", "label": "図で見る"}, {"id": "more_detail", "label": "もっと詳しく"}]
+    return ctx.response("answer", text, chips=chips, citations=cites, notice=notice, figures=figs,
+                        grounding={"full": "textbook", "partial": "partial", "none": "none"}[mode])
+
+
+def _research_missing(ctx: Ctx, question: str, results: list[dict], aj: dict, add_k: int = 3, max_total: int = 9):
+    """書かれていない部分（missing）で検索し直し、新しい塊を足して判定し直す。良くなったときだけ採用する。"""
+    first = {"verdict": aj["verdict"], "missing": aj.get("missing", "")}
+    try:
+        hit = ctx.retrieve(aj["missing"], top_k=add_k, decompose=False)
+    except Exception as exc:  # noqa: BLE001 - 検索し直しに失敗しても、最初の判定で答える
+        ctx.debug.setdefault("warnings", []).append(f"research failed: {type(exc).__name__}")
+        return results, aj
+    have = {r.get("uid") or r.get("entity_id") for r in results}
+    extra = []
+    # 根拠の塊と同じ小見出しの例題・解答（定義だけが上位に入り、例題が入らないことがある：対角化の例題4.3）
+    if results and results[0].get("source") == "units_v2":
+        from . import units as UN
+
+        for i in aj.get("support") or []:
+            for u in UN.examples_for(results[i].get("uid")) if i < len(results) else []:
+                if u not in have and u not in [x.get("uid") for x in extra]:
+                    extra.append(UN.result(u))
+    extra += [r for r in hit["results"] if (r.get("uid") or r.get("entity_id")) not in have
+              and (r.get("uid") or r.get("entity_id")) not in [x.get("uid") for x in extra]]
+    if not extra:
+        return results, {**aj, "research": {"first": first, "added": []}}
+    merged = (results + extra)[:max_total]
+    with ctx.timer("judge"):
+        aj2 = AJ.judge(ctx.llm, question, merged)
+    better = aj2["verdict"] == "full" or (aj2["verdict"] == "partial" and aj2.get("missing") != aj.get("missing"))
+    info = {"first": first, "added": [r.get("uid") or r.get("entity_id") for r in extra], "second": aj2["verdict"],
+            "adopted": better}
+    if better:
+        return merged, {**aj2, "research": info}
+    return results, {**aj, "research": info}
+
+
+def _generate_checked(ctx: Ctx, route, question, context, sections, base_extra, mode, missing, cands, ex,
+                      no_numbers: bool = False):
+    """生成 → 検査（計算済みの例の数・用語表の規則）→ 問題があれば1回だけ書き直す。
+    例の数が2回とも合わなければ、例を書かない説明に、定型の例（計算エンジンの手順）を付ける。"""
+    qc: dict = {"attempts": []}
+    fixes: list[str] = []
+    text = ""
+    ginfo: dict = {}
+    used: list = []
+    finfo: dict = {}
+    for attempt in range(2):
+        extra = "\n\n".join(x for x in [base_extra, *fixes] if x)
+        with ctx.timer("generate"):
+            text, ginfo = G.answer_text(ctx.llm, route, question, context, sections, extra=extra, mode=mode,
+                                        missing=missing)
+        text, used, finfo = FG.place(text, cands)
+        with ctx.timer("verify"):
+            if ex:
+                num = WE.check(text, ex)
+            elif no_numbers:
+                unchecked = WE.numeric_structures(text)
+                num = {"ok": not unchecked, "unchecked_numeric": unchecked, "not_allowed": []}
+            else:
+                num = {"ok": True}
+            viol = RL.check(text)
+        qc["attempts"].append({"numbers": num, "rules": viol})
+        if num["ok"] and not viol:
+            break
+        fixes = []
+        if not num["ok"] and num.get("unchecked_numeric"):
+            fixes.append("数を成分に持つ行列を書いていた。" + WE.NO_NUMBERS_INSTRUCTION)
+        elif not num["ok"]:
+            bad = num.get("not_allowed", []) + [f"{{{{{u}}}}}" for u in num.get("unknown", [])]
+            fixes.append(P.FIX_NUMBERS_INSTRUCTION.format(bad="、".join(bad) or "（なし）"))
+        if viol:
+            fixes.append(RL.feedback(viol))
+        qc["regenerated"] = True
+    last = qc["attempts"][-1]
+    if ex and not last["numbers"]["ok"]:
+        # 例の数が合わないまま：例を書かせずに作り直し、計算エンジンの定型の例を最後に付ける
+        with ctx.timer("generate"):
+            text, ginfo = G.answer_text(ctx.llm, route, question, context, sections,
+                                        extra="\n\n".join(x for x in [FG.context_lines(cands),
+                                                                        "数値の例は書かない（システムが最後に計算の例を付ける）。"] if x),
+                                        mode=mode, missing=missing)
+        text, used, finfo = FG.place(text, cands)
+        text = text.rstrip() + "\n\n" + WE.fallback_block(ex)
+        qc["fallback_example"] = True
+    elif ex:
+        text = WE.render(text, ex)
+    qc["rules_left"] = RL.check(text)
+    qc["unchecked_numeric_left"] = WE.numeric_structures(text) if no_numbers else []
+    ctx.debug["verify"] = {"numbers_checked": bool(ex), "quality": qc,
+                           "numbers_logged": ginfo.get("numbers_logged"), "forbidden_removed": ginfo.get("forbidden_removed"),
+                           "length": ginfo.get("length")}
+    return text, ginfo, used, finfo, qc
+
+
+def _with_examples(results: list[dict], n_support: int, max_total: int = 7) -> tuple[list[dict], list[str]]:
+    """根拠の塊が手順・定理の説明なら、同じ小見出しの例題と解答を根拠のすぐ後ろに足す（例を教科書の例題から取るため）。"""
+    from . import units as UN
+
+    if not results or results[0].get("source") != "units_v2":
+        return results, []
+    have = {r.get("uid") for r in results}
+    add: list[str] = []
+    for r in results[:n_support]:
+        for u in UN.examples_for(r.get("uid")):
+            if u not in have and u not in add:
+                add.append(u)
+    if not add:
+        return results, []
+    extra = [UN.result(u) for u in add]
+    out = results[:n_support] + extra + results[n_support:]
+    return out[:max_total], add
+
+
+def _show_figures(ctx: Ctx) -> dict:
+    """「図で見る」：直前の回答の根拠の塊に付いている図を出す（隠した図は出さない）。"""
+    ctx.debug["route"] = "figure"
+    la = ctx.state.get("last_answer") or {}
+    hidden = ctx.hidden_figures()
+    pool = [f for f in (la.get("figure_pool") or []) + (la.get("figures") or []) if f["id"] not in hidden]
+    seen, figs = set(), []
+    for f in pool:
+        if f["id"] not in seen:
+            seen.add(f["id"])
+            figs.append(f)
+    figs = figs[:FG.MAX_INLINE]
+    ctx.debug["figures"] = {"shown": [f["id"] for f in figs]}
+    if not figs:
+        return ctx.short(MSG_FIGURE, "no_figure")
+    body = "\n\n".join(f"[[fig:{f['id']}]]" for f in figs)
+    return ctx.response("answer", "教科書の図です。\n\n" + body, figures=figs, citations=la.get("citations") or [])
+
+
+def _regenerate(ctx: Ctx, mode: str) -> dict:
+    la = ctx.state.get("last_answer")
+    if not la:
+        return ctx.short("作り直す元の回答がありません。質問を送ってください。", "no_previous_answer")
+    if la.get("route") == "calc" and ctx.state.get("last_problem"):
+        resp = CF.regenerate(ctx, mode)
+        ctx.debug["regenerate"] = mode
+        return resp
+    extra_rule = ""
+    if la.get("grounding") == "none":  # 教科書外の回答は、詳しくするときも話を広げない
+        extra_rule = ("この回答は教科書外の内容。詳しくするときも、取り違え・ほかの概念との比較・応用の話は足さず、"
+                      "定義と要点の言い換えを丁寧にするだけにする。新しい数値の例や数の入った行列を書かない。")
+    with ctx.timer("generate"):
+        text, ginfo = G.rewrite_text(ctx.llm, la["text_md"], mode, la.get("context", ""), extra=extra_rule)
+    prev_figs = [f for f in (la.get("figures") or []) if f["id"] not in ctx.hidden_figures()]
+    text, used, _finfo = FG.place(text, [{**f, "path": f["src"]} for f in prev_figs] if ctx.inline_figures() else [])
+    figs = [f for f in prev_figs if f["id"] in {u["id"] for u in used}]
+    if ctx.inline_figures():  # 書き直しで図の行が消えたら、元の図を最後に添える
+        for f in prev_figs:
+            if f["id"] not in {x["id"] for x in figs}:
+                text += f"\n\n[[fig:{f['id']}]]"
+                figs.append(f)
+    ctx.debug["route"] = la.get("route", "concept")
+    ctx.debug["regenerate"] = mode
+    ctx.debug["verify"] = {"numbers_checked": False, "numbers_logged": ginfo["numbers_logged"],
+                           "length": ginfo["length"]}
+    ctx.debug["char_count"] = ginfo["char_count"]
+    ctx.state["last_answer"] = {**la, "text_md": text, "figures": figs}
+    other = "shorter" if mode == "detail" else "more_detail"
+    chips = [{"id": other, "label": "もっと短く" if other == "shorter" else "もっと詳しく"},
+             {"id": "figure", "label": "図で見る"}]
+    return ctx.response("answer", text, chips=chips, citations=la.get("citations") or [], figures=figs)

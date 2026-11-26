@@ -38,6 +38,26 @@ rm -rf "$STAGE4_DST/qdrant_data"
 cp -R "$STAGE4_SRC/qdrant_data" "$STAGE4_DST/qdrant_data"
 rm -f "$STAGE4_DST/qdrant_data/.lock"
 cp "$AGENTS_WORKSPACE/rag/config/production_pipeline.json" "$TUTOR_DIR/config/production_pipeline.json"
+# 教科書の根拠単位（338塊）。チューター v2 の検索の単位。教科書の本文なので git には入れない（data/units/.gitignore）。
+UNITS_SRC="$AGENTS_WORKSPACE/rag/decisionrag/bench_v2/units_v2_fixed.json"
+if [[ -f "$UNITS_SRC" ]]; then
+  mkdir -p "$TUTOR_DIR/data/units"
+  cp "$UNITS_SRC" "$TUTOR_DIR/data/units/units_v2.json"
+  # 図の一覧（説明文と、回答の本文に入れてよいか）
+  FIGS_SRC="$AGENTS_WORKSPACE/rag/decisionrag/bench_v2/figures_v1.json"
+  [[ -f "$FIGS_SRC" ]] && cp "$FIGS_SRC" "$TUTOR_DIR/data/units/figures.json"
+else
+  echo "WARN: $UNITS_SRC がないので 338塊を写していません" >&2
+fi
+# 出典の索引（エンティティ → 節番号・小見出し・例題）を作り直す。embeddings.json が変わると古くなるため。
+BOOK_MD="$AGENTS_WORKSPACE/docs/lms/線形代数/book_merged_fixed.md"
+if [[ -f "$BOOK_MD" ]]; then
+  echo "==> citation index"
+  uv run -q --python 3.12 python "$TUTOR_DIR/scripts/build_citation_index.py" \
+    --book "$BOOK_MD" --embeddings "$STAGE4_DST/embeddings.json" --out "$STAGE4_DST/citation_index.json"
+else
+  echo "WARN: $BOOK_MD がないので出典の索引は作り直していません" >&2
+fi
 {
   echo "synced_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "agents_workspace: $AGENTS_WORKSPACE"

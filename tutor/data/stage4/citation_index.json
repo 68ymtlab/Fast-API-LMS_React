@@ -1,0 +1,5754 @@
+{
+ "book": "book_merged_fixed.md",
+ "stats": {
+  "entities": 672,
+  "by_latex": 522,
+  "by_neighbor": 148,
+  "section_only": 2,
+  "section_changed": 6
+ },
+ "labels": [
+  {
+   "label": "例題1.1",
+   "line": 87,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和"
+  },
+  {
+   "label": "例題2.2",
+   "line": 613,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "例題2.3",
+   "line": 629,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "例題2.4",
+   "line": 647,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "例題2.5",
+   "line": 661,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "例題2.6",
+   "line": 683,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "定理2.1",
+   "line": 723,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "例題2.1",
+   "line": 737,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "定理2.2",
+   "line": 753,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "定理2.4",
+   "line": 832,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": ""
+  },
+  {
+   "label": "例題2.7",
+   "line": 902,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": ""
+  },
+  {
+   "label": "例題2.9",
+   "line": 982,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成"
+  },
+  {
+   "label": "例題2.9",
+   "line": 1002,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "逆変換"
+  },
+  {
+   "label": "例題3.1",
+   "line": 1148,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式"
+  },
+  {
+   "label": "定理3.1",
+   "line": 1158,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式"
+  },
+  {
+   "label": "定理3.2",
+   "line": 1200,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.3",
+   "line": 1218,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.2",
+   "line": 1231,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.4",
+   "line": 1235,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.1",
+   "line": 1239,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.6",
+   "line": 1260,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.6",
+   "line": 1268,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.6",
+   "line": 1277,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "定理3.7",
+   "line": 1311,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質"
+  },
+  {
+   "label": "例題3.2",
+   "line": 1355,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法"
+  },
+  {
+   "label": "例題3.3",
+   "line": 1380,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法"
+  },
+  {
+   "label": "定理3.8",
+   "line": 1434,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子"
+  },
+  {
+   "label": "定理3.9",
+   "line": 1462,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子"
+  },
+  {
+   "label": "定理3.10",
+   "line": 1483,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用"
+  },
+  {
+   "label": "定理3.8",
+   "line": 1495,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用"
+  },
+  {
+   "label": "例題3.4",
+   "line": 1513,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用"
+  },
+  {
+   "label": "定理3.11",
+   "line": 1531,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用"
+  },
+  {
+   "label": "例題3.5",
+   "line": 1559,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用"
+  },
+  {
+   "label": "例題1.2",
+   "line": 1586,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積"
+  },
+  {
+   "label": "例題1.3",
+   "line": 1680,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質"
+  },
+  {
+   "label": "例題1.4",
+   "line": 1718,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの内積"
+  },
+  {
+   "label": "例題1.5",
+   "line": 1740,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの内積"
+  },
+  {
+   "label": "例題1.6",
+   "line": 1800,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積"
+  },
+  {
+   "label": "例題1.7",
+   "line": 1860,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積"
+  },
+  {
+   "label": "定理4.1",
+   "line": 1912,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性"
+  },
+  {
+   "label": "定理4.2",
+   "line": 1985,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性"
+  },
+  {
+   "label": "例題4.1",
+   "line": 2033,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": ""
+  },
+  {
+   "label": "例題4.2",
+   "line": 2129,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": ""
+  },
+  {
+   "label": "定理4.3",
+   "line": 2183,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化"
+  },
+  {
+   "label": "例題4.3",
+   "line": 2205,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化"
+  },
+  {
+   "label": "定理4.4",
+   "line": 2227,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化"
+  },
+  {
+   "label": "例題1.8",
+   "line": 2636,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式"
+  },
+  {
+   "label": "例題1.9",
+   "line": 2667,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式"
+  },
+  {
+   "label": "例題1.10",
+   "line": 2693,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式"
+  },
+  {
+   "label": "例題1.11",
+   "line": 2726,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式"
+  },
+  {
+   "label": "例題1.12",
+   "line": 2801,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式"
+  },
+  {
+   "label": "例題1.13",
+   "line": 2819,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式"
+  }
+ ],
+ "entities": {
+  "ent_0": {
+   "how": "latex",
+   "line": 11,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_1": {
+   "how": "latex",
+   "line": 13,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_2": {
+   "how": "neighbor",
+   "line": 13,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_3": {
+   "how": "latex",
+   "line": 17,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_4": {
+   "how": "latex",
+   "line": 25,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_5": {
+   "how": "latex",
+   "line": 33,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_6": {
+   "how": "neighbor",
+   "line": 33,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_7": {
+   "how": "latex",
+   "line": 43,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_8": {
+   "how": "latex",
+   "line": 55,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_9": {
+   "how": "latex",
+   "line": 55,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_10": {
+   "how": "neighbor",
+   "line": 55,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_11": {
+   "how": "latex",
+   "line": 59,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "平面ベクトル",
+   "label": null
+  },
+  "ent_12": {
+   "how": "latex",
+   "line": 73,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和",
+   "label": null
+  },
+  "ent_13": {
+   "how": "latex",
+   "line": 79,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和",
+   "label": null
+  },
+  "ent_14": {
+   "how": "latex",
+   "line": 83,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和",
+   "label": null
+  },
+  "ent_15": {
+   "how": "latex",
+   "line": 85,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和",
+   "label": null
+  },
+  "ent_16": {
+   "how": "neighbor",
+   "line": 85,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和",
+   "label": null
+  },
+  "ent_17": {
+   "how": "latex",
+   "line": 95,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和",
+   "label": "例題1.1"
+  },
+  "ent_18": {
+   "how": "latex",
+   "line": 79,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルの和",
+   "label": null
+  },
+  "ent_19": {
+   "how": "latex",
+   "line": 117,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_20": {
+   "how": "latex",
+   "line": 119,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_21": {
+   "how": "latex",
+   "line": 122,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_22": {
+   "how": "latex",
+   "line": 122,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_23": {
+   "how": "latex",
+   "line": 128,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_24": {
+   "how": "latex",
+   "line": 130,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_25": {
+   "how": "latex",
+   "line": 136,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_26": {
+   "how": "latex",
+   "line": 138,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ゼロ・ベクトル",
+   "label": null
+  },
+  "ent_27": {
+   "how": "latex",
+   "line": 142,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "逆ベクトル（inverse vector）とベクトルの差",
+   "label": null
+  },
+  "ent_28": {
+   "how": "latex",
+   "line": 148,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "逆ベクトル（inverse vector）とベクトルの差",
+   "label": null
+  },
+  "ent_29": {
+   "how": "latex",
+   "line": 154,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "逆ベクトル（inverse vector）とベクトルの差",
+   "label": null
+  },
+  "ent_30": {
+   "how": "latex",
+   "line": 162,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "逆ベクトル（inverse vector）とベクトルの差",
+   "label": null
+  },
+  "ent_31": {
+   "how": "latex",
+   "line": 168,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "逆ベクトル（inverse vector）とベクトルの差",
+   "label": null
+  },
+  "ent_32": {
+   "how": "latex",
+   "line": 176,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_33": {
+   "how": "latex",
+   "line": 180,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_34": {
+   "how": "latex",
+   "line": 184,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_35": {
+   "how": "latex",
+   "line": 188,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_36": {
+   "how": "latex",
+   "line": 190,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_37": {
+   "how": "latex",
+   "line": 192,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_38": {
+   "how": "latex",
+   "line": 194,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_39": {
+   "how": "latex",
+   "line": 196,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_40": {
+   "how": "latex",
+   "line": 207,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_41": {
+   "how": "latex",
+   "line": 200,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_42": {
+   "how": "latex",
+   "line": 202,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_43": {
+   "how": "neighbor",
+   "line": 202,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_44": {
+   "how": "latex",
+   "line": 221,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "ベクトルのスカラー倍",
+   "label": null
+  },
+  "ent_45": {
+   "how": "neighbor",
+   "line": 241,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_46": {
+   "how": "latex",
+   "line": 241,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_47": {
+   "how": "neighbor",
+   "line": 241,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_48": {
+   "how": "latex",
+   "line": 249,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_49": {
+   "how": "latex",
+   "line": 253,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_50": {
+   "how": "latex",
+   "line": 255,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_51": {
+   "how": "latex",
+   "line": 259,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_52": {
+   "how": "latex",
+   "line": 267,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_53": {
+   "how": "latex",
+   "line": 279,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_54": {
+   "how": "latex",
+   "line": 283,
+   "sec_no": "1.1",
+   "sec_title": "ベクトルとその演算",
+   "sub": "空間ベクトル",
+   "label": null
+  },
+  "ent_55": {
+   "how": "neighbor",
+   "line": 314,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム①　ベクトルを表す文字（手書き用）",
+   "label": null
+  },
+  "ent_56": {
+   "how": "latex",
+   "line": 314,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム①　ベクトルを表す文字（手書き用）",
+   "label": null
+  },
+  "ent_57": {
+   "how": "latex",
+   "line": 322,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム②　物理量としてのベクトル",
+   "label": null
+  },
+  "ent_58": {
+   "how": "neighbor",
+   "line": 322,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム②　物理量としてのベクトル",
+   "label": null
+  },
+  "ent_59": {
+   "how": "neighbor",
+   "line": 322,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム②　物理量としてのベクトル",
+   "label": null
+  },
+  "ent_60": {
+   "how": "neighbor",
+   "line": 322,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム②　物理量としてのベクトル",
+   "label": null
+  },
+  "ent_61": {
+   "how": "neighbor",
+   "line": 346,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_62": {
+   "how": "neighbor",
+   "line": 346,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_63": {
+   "how": "latex",
+   "line": 346,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_64": {
+   "how": "latex",
+   "line": 350,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_65": {
+   "how": "neighbor",
+   "line": 350,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_66": {
+   "how": "neighbor",
+   "line": 350,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_67": {
+   "how": "latex",
+   "line": 354,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_68": {
+   "how": "neighbor",
+   "line": 354,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_69": {
+   "how": "neighbor",
+   "line": 354,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_70": {
+   "how": "neighbor",
+   "line": 354,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_71": {
+   "how": "latex",
+   "line": 370,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_72": {
+   "how": "neighbor",
+   "line": 370,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_73": {
+   "how": "latex",
+   "line": 376,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_74": {
+   "how": "latex",
+   "line": 378,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_75": {
+   "how": "latex",
+   "line": 380,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_76": {
+   "how": "latex",
+   "line": 382,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_77": {
+   "how": "latex",
+   "line": 384,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_78": {
+   "how": "latex",
+   "line": 386,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_79": {
+   "how": "latex",
+   "line": 392,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_80": {
+   "how": "latex",
+   "line": 396,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_81": {
+   "how": "latex",
+   "line": 410,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_82": {
+   "how": "latex",
+   "line": 416,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_83": {
+   "how": "latex",
+   "line": 428,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_84": {
+   "how": "latex",
+   "line": 432,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_85": {
+   "how": "latex",
+   "line": 436,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_86": {
+   "how": "neighbor",
+   "line": 436,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_87": {
+   "how": "latex",
+   "line": 444,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_88": {
+   "how": "latex",
+   "line": 446,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_89": {
+   "how": "neighbor",
+   "line": 446,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_90": {
+   "how": "neighbor",
+   "line": 446,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_91": {
+   "how": "neighbor",
+   "line": 446,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_92": {
+   "how": "latex",
+   "line": 450,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_93": {
+   "how": "latex",
+   "line": 452,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_94": {
+   "how": "neighbor",
+   "line": 452,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_95": {
+   "how": "neighbor",
+   "line": 452,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_96": {
+   "how": "latex",
+   "line": 466,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_97": {
+   "how": "latex",
+   "line": 468,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_98": {
+   "how": "latex",
+   "line": 470,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_99": {
+   "how": "latex",
+   "line": 472,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_100": {
+   "how": "latex",
+   "line": 480,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_101": {
+   "how": "latex",
+   "line": 482,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_102": {
+   "how": "latex",
+   "line": 488,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_103": {
+   "how": "latex",
+   "line": 490,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_104": {
+   "how": "latex",
+   "line": 496,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_105": {
+   "how": "latex",
+   "line": 498,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_106": {
+   "how": "latex",
+   "line": 500,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_107": {
+   "how": "latex",
+   "line": 502,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_108": {
+   "how": "latex",
+   "line": 508,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_109": {
+   "how": "latex",
+   "line": 512,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_110": {
+   "how": "latex",
+   "line": 514,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_111": {
+   "how": "latex",
+   "line": 518,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_112": {
+   "how": "latex",
+   "line": 522,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_113": {
+   "how": "latex",
+   "line": 524,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_114": {
+   "how": "neighbor",
+   "line": 524,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_115": {
+   "how": "latex",
+   "line": 532,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_116": {
+   "how": "latex",
+   "line": 538,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_117": {
+   "how": "latex",
+   "line": 540,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_118": {
+   "how": "latex",
+   "line": 542,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_119": {
+   "how": "latex",
+   "line": 544,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_120": {
+   "how": "neighbor",
+   "line": 544,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_121": {
+   "how": "neighbor",
+   "line": 558,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_122": {
+   "how": "latex",
+   "line": 558,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_123": {
+   "how": "latex",
+   "line": 581,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_124": {
+   "how": "latex",
+   "line": 432,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_125": {
+   "how": "latex",
+   "line": 585,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_126": {
+   "how": "latex",
+   "line": 591,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_127": {
+   "how": "latex",
+   "line": 593,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_128": {
+   "how": "neighbor",
+   "line": 593,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_129": {
+   "how": "latex",
+   "line": 601,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_130": {
+   "how": "neighbor",
+   "line": 601,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_131": {
+   "how": "neighbor",
+   "line": 601,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_132": {
+   "how": "neighbor",
+   "line": 601,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_133": {
+   "how": "latex",
+   "line": 629,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.3"
+  },
+  "ent_134": {
+   "how": "neighbor",
+   "line": 629,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_135": {
+   "how": "neighbor",
+   "line": 629,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_136": {
+   "how": "latex",
+   "line": 677,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.5"
+  },
+  "ent_137": {
+   "how": "neighbor",
+   "line": 677,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_138": {
+   "how": "latex",
+   "line": 703,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.6"
+  },
+  "ent_139": {
+   "how": "latex",
+   "line": 713,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.6"
+  },
+  "ent_140": {
+   "how": "neighbor",
+   "line": 713,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_141": {
+   "how": "latex",
+   "line": 719,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.6"
+  },
+  "ent_142": {
+   "how": "latex",
+   "line": 715,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.6"
+  },
+  "ent_143": {
+   "how": "neighbor",
+   "line": 715,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_144": {
+   "how": "latex",
+   "line": 731,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.1"
+  },
+  "ent_145": {
+   "how": "latex",
+   "line": 737,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.1"
+  },
+  "ent_146": {
+   "how": "latex",
+   "line": 745,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.1"
+  },
+  "ent_147": {
+   "how": "neighbor",
+   "line": 745,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_148": {
+   "how": "latex",
+   "line": 755,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.2"
+  },
+  "ent_149": {
+   "how": "neighbor",
+   "line": 755,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_150": {
+   "how": "latex",
+   "line": 769,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.2"
+  },
+  "ent_151": {
+   "how": "latex",
+   "line": 713,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.6"
+  },
+  "ent_152": {
+   "how": "latex",
+   "line": 775,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.2"
+  },
+  "ent_153": {
+   "how": "latex",
+   "line": 432,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_154": {
+   "how": "latex",
+   "line": 785,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.2"
+  },
+  "ent_155": {
+   "how": "neighbor",
+   "line": 785,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_156": {
+   "how": "latex",
+   "line": 809,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_157": {
+   "how": "latex",
+   "line": 812,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_158": {
+   "how": "latex",
+   "line": 818,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_159": {
+   "how": "latex",
+   "line": 826,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_160": {
+   "how": "latex",
+   "line": 830,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_161": {
+   "how": "latex",
+   "line": 832,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.4"
+  },
+  "ent_162": {
+   "how": "neighbor",
+   "line": 832,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_163": {
+   "how": "neighbor",
+   "line": 832,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_164": {
+   "how": "neighbor",
+   "line": 862,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_165": {
+   "how": "latex",
+   "line": 862,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": "定理2.4"
+  },
+  "ent_166": {
+   "how": "latex",
+   "line": 866,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": "定理2.4"
+  },
+  "ent_167": {
+   "how": "latex",
+   "line": 874,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_168": {
+   "how": "latex",
+   "line": 878,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_169": {
+   "how": "latex",
+   "line": 884,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_170": {
+   "how": "latex",
+   "line": 892,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_171": {
+   "how": "neighbor",
+   "line": 892,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_172": {
+   "how": "latex",
+   "line": 904,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": "例題2.7"
+  },
+  "ent_173": {
+   "how": "neighbor",
+   "line": 904,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_174": {
+   "how": "neighbor",
+   "line": 904,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_175": {
+   "how": "latex",
+   "line": 934,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": "例題2.7"
+  },
+  "ent_176": {
+   "how": "neighbor",
+   "line": 934,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": null
+  },
+  "ent_177": {
+   "how": "latex",
+   "line": 954,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": null
+  },
+  "ent_178": {
+   "how": "latex",
+   "line": 960,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": null
+  },
+  "ent_179": {
+   "how": "neighbor",
+   "line": 960,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": null
+  },
+  "ent_180": {
+   "how": "latex",
+   "line": 974,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": null
+  },
+  "ent_181": {
+   "how": "latex",
+   "line": 978,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": null
+  },
+  "ent_182": {
+   "how": "latex",
+   "line": 980,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": null
+  },
+  "ent_183": {
+   "how": "latex",
+   "line": 982,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": "例題2.9"
+  },
+  "ent_184": {
+   "how": "latex",
+   "line": 982,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "1次変換の合成",
+   "label": "例題2.9"
+  },
+  "ent_185": {
+   "how": "latex",
+   "line": 715,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "例題2.6"
+  },
+  "ent_186": {
+   "how": "latex",
+   "line": 996,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "逆変換",
+   "label": null
+  },
+  "ent_187": {
+   "how": "latex",
+   "line": 1002,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "逆変換",
+   "label": "例題2.9"
+  },
+  "ent_188": {
+   "how": "latex",
+   "line": 1004,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "逆変換",
+   "label": "例題2.9"
+  },
+  "ent_189": {
+   "how": "neighbor",
+   "line": 1022,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "空間の1次変換",
+   "label": null
+  },
+  "ent_190": {
+   "how": "latex",
+   "line": 1022,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "空間の1次変換",
+   "label": null
+  },
+  "ent_191": {
+   "how": "neighbor",
+   "line": 1022,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "空間の1次変換",
+   "label": null
+  },
+  "ent_192": {
+   "how": "neighbor",
+   "line": 1022,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "空間の1次変換",
+   "label": null
+  },
+  "ent_193": {
+   "how": "latex",
+   "line": 753,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.2"
+  },
+  "ent_194": {
+   "how": "latex",
+   "line": 1058,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_195": {
+   "how": "latex",
+   "line": 1060,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_196": {
+   "how": "neighbor",
+   "line": 1060,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_197": {
+   "how": "latex",
+   "line": 1068,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_198": {
+   "how": "latex",
+   "line": 1076,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_199": {
+   "how": "latex",
+   "line": 1080,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_200": {
+   "how": "latex",
+   "line": 1086,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_201": {
+   "how": "neighbor",
+   "line": 1086,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_202": {
+   "how": "latex",
+   "line": 1100,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_203": {
+   "how": "latex",
+   "line": 1106,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_204": {
+   "how": "neighbor",
+   "line": 1106,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_205": {
+   "how": "latex",
+   "line": 1054,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "２次行列式",
+   "label": null
+  },
+  "ent_206": {
+   "how": "latex",
+   "line": 1126,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_207": {
+   "how": "latex",
+   "line": 1126,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_208": {
+   "how": "neighbor",
+   "line": 1126,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_209": {
+   "how": "neighbor",
+   "line": 1126,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_210": {
+   "how": "latex",
+   "line": 480,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_211": {
+   "how": "latex",
+   "line": 1196,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": null
+  },
+  "ent_212": {
+   "how": "latex",
+   "line": 1200,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.2"
+  },
+  "ent_213": {
+   "how": "neighbor",
+   "line": 1200,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": null
+  },
+  "ent_214": {
+   "how": "latex",
+   "line": 1210,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.2"
+  },
+  "ent_215": {
+   "how": "latex",
+   "line": 1219,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.3"
+  },
+  "ent_216": {
+   "how": "latex",
+   "line": 1223,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.3"
+  },
+  "ent_217": {
+   "how": "latex",
+   "line": 1225,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.3"
+  },
+  "ent_218": {
+   "how": "latex",
+   "line": 1236,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.4"
+  },
+  "ent_219": {
+   "how": "latex",
+   "line": 1164,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": "定理3.1"
+  },
+  "ent_220": {
+   "how": "section_only",
+   "line": null,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "行列式の性質",
+   "label": null
+  },
+  "ent_221": {
+   "how": "latex",
+   "line": 1270,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_222": {
+   "how": "latex",
+   "line": 1272,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_223": {
+   "how": "latex",
+   "line": 1274,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_224": {
+   "how": "latex",
+   "line": 1279,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_225": {
+   "how": "latex",
+   "line": 1281,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_226": {
+   "how": "latex",
+   "line": 1283,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_227": {
+   "how": "latex",
+   "line": 1289,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_228": {
+   "how": "latex",
+   "line": 1293,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_229": {
+   "how": "latex",
+   "line": 1297,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_230": {
+   "how": "latex",
+   "line": 1301,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_231": {
+   "how": "latex",
+   "line": 1305,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_232": {
+   "how": "latex",
+   "line": 1309,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.6"
+  },
+  "ent_233": {
+   "how": "neighbor",
+   "line": 1309,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": null
+  },
+  "ent_234": {
+   "how": "latex",
+   "line": 1317,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の性質",
+   "label": "定理3.7"
+  },
+  "ent_235": {
+   "how": "latex",
+   "line": 1341,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法",
+   "label": null
+  },
+  "ent_236": {
+   "how": "latex",
+   "line": 595,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_237": {
+   "how": "latex",
+   "line": 591,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": null
+  },
+  "ent_238": {
+   "how": "section_only",
+   "line": null,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "行列式の計算法",
+   "label": null
+  },
+  "ent_239": {
+   "how": "latex",
+   "line": 1357,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法",
+   "label": "例題3.2"
+  },
+  "ent_240": {
+   "how": "latex",
+   "line": 1357,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法",
+   "label": "例題3.2"
+  },
+  "ent_241": {
+   "how": "latex",
+   "line": 1382,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法",
+   "label": "例題3.3"
+  },
+  "ent_242": {
+   "how": "latex",
+   "line": 1388,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法",
+   "label": "例題3.3"
+  },
+  "ent_243": {
+   "how": "latex",
+   "line": 1396,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法",
+   "label": "例題3.3"
+  },
+  "ent_244": {
+   "how": "latex",
+   "line": 1402,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "行列式の計算法",
+   "label": "例題3.3"
+  },
+  "ent_245": {
+   "how": "neighbor",
+   "line": 1422,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": null
+  },
+  "ent_246": {
+   "how": "latex",
+   "line": 1422,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": null
+  },
+  "ent_247": {
+   "how": "latex",
+   "line": 1422,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": null
+  },
+  "ent_248": {
+   "how": "latex",
+   "line": 1106,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_249": {
+   "how": "latex",
+   "line": 1436,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": "定理3.8"
+  },
+  "ent_250": {
+   "how": "latex",
+   "line": 1438,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": "定理3.8"
+  },
+  "ent_251": {
+   "how": "neighbor",
+   "line": 1438,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": null
+  },
+  "ent_252": {
+   "how": "neighbor",
+   "line": 1438,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": null
+  },
+  "ent_253": {
+   "how": "latex",
+   "line": 1456,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": "定理3.8"
+  },
+  "ent_254": {
+   "how": "latex",
+   "line": 1458,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": "定理3.8"
+  },
+  "ent_255": {
+   "how": "latex",
+   "line": 1464,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": "定理3.9"
+  },
+  "ent_256": {
+   "how": "latex",
+   "line": 1466,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": "定理3.9"
+  },
+  "ent_257": {
+   "how": "neighbor",
+   "line": 1466,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子",
+   "label": null
+  },
+  "ent_258": {
+   "how": "latex",
+   "line": 1560,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "例題3.5"
+  },
+  "ent_259": {
+   "how": "latex",
+   "line": 1564,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "例題3.5"
+  },
+  "ent_260": {
+   "how": "latex",
+   "line": 1576,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": null
+  },
+  "ent_261": {
+   "how": "latex",
+   "line": 1580,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": null
+  },
+  "ent_262": {
+   "how": "latex",
+   "line": 1584,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": null
+  },
+  "ent_263": {
+   "how": "latex",
+   "line": 1598,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": "例題1.2"
+  },
+  "ent_264": {
+   "how": "latex",
+   "line": 1602,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": "例題1.2"
+  },
+  "ent_265": {
+   "how": "latex",
+   "line": 1606,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": "例題1.2"
+  },
+  "ent_266": {
+   "how": "latex",
+   "line": 1613,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": "例題1.2"
+  },
+  "ent_267": {
+   "how": "latex",
+   "line": 1630,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "平面ベクトルの内積",
+   "label": null
+  },
+  "ent_268": {
+   "how": "latex",
+   "line": 1647,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_269": {
+   "how": "latex",
+   "line": 1649,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_270": {
+   "how": "latex",
+   "line": 1651,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_271": {
+   "how": "latex",
+   "line": 1653,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_272": {
+   "how": "latex",
+   "line": 1655,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_273": {
+   "how": "latex",
+   "line": 1659,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_274": {
+   "how": "latex",
+   "line": 1665,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_275": {
+   "how": "neighbor",
+   "line": 1665,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_276": {
+   "how": "latex",
+   "line": 1673,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_277": {
+   "how": "neighbor",
+   "line": 1673,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": null
+  },
+  "ent_278": {
+   "how": "latex",
+   "line": 1690,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": "例題1.3"
+  },
+  "ent_279": {
+   "how": "latex",
+   "line": 1696,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": "例題1.3"
+  },
+  "ent_280": {
+   "how": "latex",
+   "line": 1698,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "内積の性質",
+   "label": "例題1.3"
+  },
+  "ent_281": {
+   "how": "latex",
+   "line": 1706,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの内積",
+   "label": null
+  },
+  "ent_282": {
+   "how": "latex",
+   "line": 1714,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの内積",
+   "label": null
+  },
+  "ent_283": {
+   "how": "latex",
+   "line": 1718,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの内積",
+   "label": "例題1.4"
+  },
+  "ent_284": {
+   "how": "latex",
+   "line": 1742,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの内積",
+   "label": "例題1.5"
+  },
+  "ent_285": {
+   "how": "latex",
+   "line": 1746,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの内積",
+   "label": "例題1.5"
+  },
+  "ent_286": {
+   "how": "latex",
+   "line": 1764,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_287": {
+   "how": "latex",
+   "line": 1762,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_288": {
+   "how": "latex",
+   "line": 1766,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_289": {
+   "how": "latex",
+   "line": 1782,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_290": {
+   "how": "latex",
+   "line": 1784,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_291": {
+   "how": "latex",
+   "line": 1786,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_292": {
+   "how": "latex",
+   "line": 1788,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_293": {
+   "how": "latex",
+   "line": 1788,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_294": {
+   "how": "latex",
+   "line": 1790,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_295": {
+   "how": "latex",
+   "line": 1792,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_296": {
+   "how": "latex",
+   "line": 1802,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_297": {
+   "how": "latex",
+   "line": 1802,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_298": {
+   "how": "latex",
+   "line": 1802,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_299": {
+   "how": "latex",
+   "line": 1820,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_300": {
+   "how": "latex",
+   "line": 1822,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_301": {
+   "how": "latex",
+   "line": 1824,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_302": {
+   "how": "latex",
+   "line": 1828,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_303": {
+   "how": "latex",
+   "line": 1838,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.6"
+  },
+  "ent_304": {
+   "how": "latex",
+   "line": 1854,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_305": {
+   "how": "latex",
+   "line": 1856,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": null
+  },
+  "ent_306": {
+   "how": "latex",
+   "line": 1868,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.7"
+  },
+  "ent_307": {
+   "how": "latex",
+   "line": 1882,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_308": {
+   "how": "latex",
+   "line": 1886,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_309": {
+   "how": "neighbor",
+   "line": 1886,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_310": {
+   "how": "latex",
+   "line": 1896,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_311": {
+   "how": "latex",
+   "line": 1896,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_312": {
+   "how": "latex",
+   "line": 1902,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_313": {
+   "how": "latex",
+   "line": 1908,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_314": {
+   "how": "latex",
+   "line": 1910,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_315": {
+   "how": "latex",
+   "line": 1913,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.1"
+  },
+  "ent_316": {
+   "how": "latex",
+   "line": 1926,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.1"
+  },
+  "ent_317": {
+   "how": "latex",
+   "line": 1934,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.1"
+  },
+  "ent_318": {
+   "how": "latex",
+   "line": 1896,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_319": {
+   "how": "latex",
+   "line": 1942,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.1"
+  },
+  "ent_320": {
+   "how": "latex",
+   "line": 1950,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.1"
+  },
+  "ent_321": {
+   "how": "latex",
+   "line": 1952,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.1"
+  },
+  "ent_322": {
+   "how": "latex",
+   "line": 1950,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.1"
+  },
+  "ent_323": {
+   "how": "latex",
+   "line": 1968,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_324": {
+   "how": "latex",
+   "line": 1977,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": null
+  },
+  "ent_325": {
+   "how": "latex",
+   "line": 1986,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.2"
+  },
+  "ent_326": {
+   "how": "latex",
+   "line": 1987,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "1次独立性・1次従属性",
+   "label": "定理4.2"
+  },
+  "ent_327": {
+   "how": "latex",
+   "line": 1993,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_328": {
+   "how": "latex",
+   "line": 2001,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_329": {
+   "how": "latex",
+   "line": 2013,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_330": {
+   "how": "latex",
+   "line": 2019,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_331": {
+   "how": "latex",
+   "line": 2029,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_332": {
+   "how": "latex",
+   "line": 2035,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.1"
+  },
+  "ent_333": {
+   "how": "latex",
+   "line": 2041,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.1"
+  },
+  "ent_334": {
+   "how": "latex",
+   "line": 2046,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.1"
+  },
+  "ent_335": {
+   "how": "latex",
+   "line": 2052,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.1"
+  },
+  "ent_336": {
+   "how": "latex",
+   "line": 2056,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.1"
+  },
+  "ent_337": {
+   "how": "latex",
+   "line": 2062,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.1"
+  },
+  "ent_338": {
+   "how": "latex",
+   "line": 2064,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.1"
+  },
+  "ent_339": {
+   "how": "neighbor",
+   "line": 2064,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_340": {
+   "how": "neighbor",
+   "line": 2064,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_341": {
+   "how": "latex",
+   "line": 2076,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_342": {
+   "how": "latex",
+   "line": 2078,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_343": {
+   "how": "latex",
+   "line": 2080,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_344": {
+   "how": "latex",
+   "line": 2086,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_345": {
+   "how": "neighbor",
+   "line": 2086,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_346": {
+   "how": "neighbor",
+   "line": 2086,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_347": {
+   "how": "latex",
+   "line": 2086,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_348": {
+   "how": "latex",
+   "line": 2105,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_349": {
+   "how": "latex",
+   "line": 2107,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_350": {
+   "how": "latex",
+   "line": 2111,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_351": {
+   "how": "neighbor",
+   "line": 2111,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": null
+  },
+  "ent_352": {
+   "how": "latex",
+   "line": 2129,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.2"
+  },
+  "ent_353": {
+   "how": "latex",
+   "line": 2135,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.2"
+  },
+  "ent_354": {
+   "how": "latex",
+   "line": 2137,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.2"
+  },
+  "ent_355": {
+   "how": "latex",
+   "line": 2143,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.2"
+  },
+  "ent_356": {
+   "how": "latex",
+   "line": 2149,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.2"
+  },
+  "ent_357": {
+   "how": "latex",
+   "line": 2155,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.2"
+  },
+  "ent_358": {
+   "how": "latex",
+   "line": 2161,
+   "sec_no": "4.2",
+   "sec_title": "固有値・固有ベクトル",
+   "sub": "",
+   "label": "例題4.2"
+  },
+  "ent_359": {
+   "how": "neighbor",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_360": {
+   "how": "neighbor",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_361": {
+   "how": "latex",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": "定理4.3"
+  },
+  "ent_362": {
+   "how": "neighbor",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_363": {
+   "how": "neighbor",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_364": {
+   "how": "neighbor",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_365": {
+   "how": "neighbor",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_366": {
+   "how": "neighbor",
+   "line": 2187,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_367": {
+   "how": "latex",
+   "line": 2239,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": "定理4.4"
+  },
+  "ent_368": {
+   "how": "latex",
+   "line": 2249,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": "定理4.4"
+  },
+  "ent_369": {
+   "how": "latex",
+   "line": 2256,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": "定理4.4"
+  },
+  "ent_370": {
+   "how": "latex",
+   "line": 2258,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": "定理4.4"
+  },
+  "ent_371": {
+   "how": "latex",
+   "line": 2260,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": "定理4.4"
+  },
+  "ent_372": {
+   "how": "neighbor",
+   "line": 2260,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "行列の対角化",
+   "label": null
+  },
+  "ent_373": {
+   "how": "neighbor",
+   "line": 2274,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "対角化の応用",
+   "label": null
+  },
+  "ent_374": {
+   "how": "latex",
+   "line": 2274,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "対角化の応用",
+   "label": null
+  },
+  "ent_375": {
+   "how": "neighbor",
+   "line": 2274,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "対角化の応用",
+   "label": null
+  },
+  "ent_376": {
+   "how": "neighbor",
+   "line": 2274,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "対角化の応用",
+   "label": null
+  },
+  "ent_377": {
+   "how": "neighbor",
+   "line": 2274,
+   "sec_no": "4.3",
+   "sec_title": "行列の対角化とその応用",
+   "sub": "対角化の応用",
+   "label": null
+  },
+  "ent_378": {
+   "how": "neighbor",
+   "line": 2344,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_379": {
+   "how": "latex",
+   "line": 2344,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_380": {
+   "how": "neighbor",
+   "line": 2344,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_381": {
+   "how": "latex",
+   "line": 2356,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_382": {
+   "how": "latex",
+   "line": 2368,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_383": {
+   "how": "latex",
+   "line": 2370,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_384": {
+   "how": "latex",
+   "line": 2372,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_385": {
+   "how": "latex",
+   "line": 2374,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_386": {
+   "how": "neighbor",
+   "line": 2374,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_387": {
+   "how": "latex",
+   "line": 2390,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_388": {
+   "how": "latex",
+   "line": 2396,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_389": {
+   "how": "neighbor",
+   "line": 2396,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_390": {
+   "how": "latex",
+   "line": 2410,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_391": {
+   "how": "latex",
+   "line": 2412,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_392": {
+   "how": "neighbor",
+   "line": 2412,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_393": {
+   "how": "latex",
+   "line": 2412,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_394": {
+   "how": "latex",
+   "line": 2414,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_395": {
+   "how": "latex",
+   "line": 2414,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_396": {
+   "how": "latex",
+   "line": 2416,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素数",
+   "label": null
+  },
+  "ent_397": {
+   "how": "neighbor",
+   "line": 2430,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_398": {
+   "how": "neighbor",
+   "line": 2430,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_399": {
+   "how": "latex",
+   "line": 2430,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_400": {
+   "how": "latex",
+   "line": 2432,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_401": {
+   "how": "latex",
+   "line": 2434,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_402": {
+   "how": "latex",
+   "line": 2438,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_403": {
+   "how": "latex",
+   "line": 2442,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_404": {
+   "how": "latex",
+   "line": 2450,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_405": {
+   "how": "latex",
+   "line": 2454,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_406": {
+   "how": "latex",
+   "line": 2460,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_407": {
+   "how": "latex",
+   "line": 2464,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_408": {
+   "how": "latex",
+   "line": 2469,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_409": {
+   "how": "latex",
+   "line": 2473,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_410": {
+   "how": "latex",
+   "line": 2477,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_411": {
+   "how": "latex",
+   "line": 2483,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_412": {
+   "how": "latex",
+   "line": 2494,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_413": {
+   "how": "latex",
+   "line": 2504,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_414": {
+   "how": "latex",
+   "line": 2506,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_415": {
+   "how": "latex",
+   "line": 2504,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_416": {
+   "how": "latex",
+   "line": 2506,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_417": {
+   "how": "latex",
+   "line": 2524,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_418": {
+   "how": "latex",
+   "line": 2528,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "複素平面",
+   "label": null
+  },
+  "ent_419": {
+   "how": "neighbor",
+   "line": 2941,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_420": {
+   "how": "latex",
+   "line": 2941,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_421": {
+   "how": "neighbor",
+   "line": 2941,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_422": {
+   "how": "neighbor",
+   "line": 2941,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_423": {
+   "how": "latex",
+   "line": 2951,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_424": {
+   "how": "latex",
+   "line": 2953,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_425": {
+   "how": "latex",
+   "line": 2955,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_426": {
+   "how": "neighbor",
+   "line": 2955,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_427": {
+   "how": "latex",
+   "line": 2969,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_428": {
+   "how": "latex",
+   "line": 2980,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_429": {
+   "how": "neighbor",
+   "line": 2980,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_430": {
+   "how": "latex",
+   "line": 2992,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_431": {
+   "how": "neighbor",
+   "line": 2992,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_432": {
+   "how": "latex",
+   "line": 2992,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_433": {
+   "how": "latex",
+   "line": 2998,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_434": {
+   "how": "latex",
+   "line": 3000,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_435": {
+   "how": "latex",
+   "line": 3012,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_436": {
+   "how": "latex",
+   "line": 3012,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_437": {
+   "how": "latex",
+   "line": 2998,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "部分空間",
+   "label": null
+  },
+  "ent_438": {
+   "how": "latex",
+   "line": 3034,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_439": {
+   "how": "latex",
+   "line": 3042,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_440": {
+   "how": "neighbor",
+   "line": 3042,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_441": {
+   "how": "latex",
+   "line": 3050,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_442": {
+   "how": "latex",
+   "line": 3054,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_443": {
+   "how": "latex",
+   "line": 3058,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_444": {
+   "how": "latex",
+   "line": 3060,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_445": {
+   "how": "latex",
+   "line": 3062,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_446": {
+   "how": "latex",
+   "line": 3064,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_447": {
+   "how": "latex",
+   "line": 3066,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_448": {
+   "how": "neighbor",
+   "line": 3066,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_449": {
+   "how": "latex",
+   "line": 3075,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_450": {
+   "how": "latex",
+   "line": 3079,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_451": {
+   "how": "latex",
+   "line": 3081,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_452": {
+   "how": "latex",
+   "line": 3083,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "基底と次元",
+   "label": null
+  },
+  "ent_453": {
+   "how": "neighbor",
+   "line": 3095,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_454": {
+   "how": "latex",
+   "line": 3095,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_455": {
+   "how": "latex",
+   "line": 3097,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_456": {
+   "how": "neighbor",
+   "line": 3097,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_457": {
+   "how": "neighbor",
+   "line": 3097,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_458": {
+   "how": "latex",
+   "line": 3115,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_459": {
+   "how": "neighbor",
+   "line": 3115,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_460": {
+   "how": "latex",
+   "line": 432,
+   "sec_no": "2.1",
+   "sec_title": "行列とその演算",
+   "sub": "",
+   "label": null
+  },
+  "ent_461": {
+   "how": "latex",
+   "line": 3115,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_462": {
+   "how": "latex",
+   "line": 3141,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_463": {
+   "how": "neighbor",
+   "line": 3141,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_464": {
+   "how": "neighbor",
+   "line": 3141,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_465": {
+   "how": "neighbor",
+   "line": 3141,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_466": {
+   "how": "neighbor",
+   "line": 3141,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_467": {
+   "how": "latex",
+   "line": 3157,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_468": {
+   "how": "neighbor",
+   "line": 3157,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_469": {
+   "how": "neighbor",
+   "line": 3157,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_470": {
+   "how": "neighbor",
+   "line": 3157,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_471": {
+   "how": "latex",
+   "line": 3191,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_472": {
+   "how": "latex",
+   "line": 3179,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_473": {
+   "how": "latex",
+   "line": 3181,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_474": {
+   "how": "latex",
+   "line": 3205,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_475": {
+   "how": "latex",
+   "line": 3207,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_476": {
+   "how": "latex",
+   "line": 3215,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_477": {
+   "how": "latex",
+   "line": 3215,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "線形写像",
+   "label": null
+  },
+  "ent_478": {
+   "how": "neighbor",
+   "line": 3233,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_479": {
+   "how": "neighbor",
+   "line": 3233,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_480": {
+   "how": "latex",
+   "line": 3233,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_481": {
+   "how": "latex",
+   "line": 3237,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_482": {
+   "how": "latex",
+   "line": 3241,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_483": {
+   "how": "neighbor",
+   "line": 3241,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_484": {
+   "how": "neighbor",
+   "line": 3241,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_485": {
+   "how": "latex",
+   "line": 3261,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_486": {
+   "how": "latex",
+   "line": 3261,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "放物線",
+   "label": null
+  },
+  "ent_487": {
+   "how": "neighbor",
+   "line": 3275,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_488": {
+   "how": "neighbor",
+   "line": 3275,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_489": {
+   "how": "latex",
+   "line": 3275,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_490": {
+   "how": "latex",
+   "line": 3277,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_491": {
+   "how": "latex",
+   "line": 3281,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_492": {
+   "how": "latex",
+   "line": 3293,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_493": {
+   "how": "latex",
+   "line": 3297,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_494": {
+   "how": "latex",
+   "line": 3299,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_495": {
+   "how": "latex",
+   "line": 3299,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_496": {
+   "how": "neighbor",
+   "line": 3299,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_497": {
+   "how": "latex",
+   "line": 3313,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_498": {
+   "how": "neighbor",
+   "line": 3313,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_499": {
+   "how": "latex",
+   "line": 3323,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_500": {
+   "how": "latex",
+   "line": 3327,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "楕円",
+   "label": null
+  },
+  "ent_501": {
+   "how": "neighbor",
+   "line": 3341,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_502": {
+   "how": "neighbor",
+   "line": 3341,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_503": {
+   "how": "latex",
+   "line": 3341,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_504": {
+   "how": "latex",
+   "line": 3343,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_505": {
+   "how": "latex",
+   "line": 3347,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_506": {
+   "how": "latex",
+   "line": 3355,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_507": {
+   "how": "latex",
+   "line": 3360,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_508": {
+   "how": "latex",
+   "line": 3362,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_509": {
+   "how": "latex",
+   "line": 3364,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_510": {
+   "how": "neighbor",
+   "line": 3364,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_511": {
+   "how": "latex",
+   "line": 3372,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_512": {
+   "how": "latex",
+   "line": 3374,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_513": {
+   "how": "latex",
+   "line": 3380,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_514": {
+   "how": "neighbor",
+   "line": 3380,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_515": {
+   "how": "neighbor",
+   "line": 3380,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "双曲線",
+   "label": null
+  },
+  "ent_516": {
+   "how": "neighbor",
+   "line": 3398,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の平行移動",
+   "label": null
+  },
+  "ent_517": {
+   "how": "neighbor",
+   "line": 3398,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の平行移動",
+   "label": null
+  },
+  "ent_518": {
+   "how": "latex",
+   "line": 3398,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の平行移動",
+   "label": null
+  },
+  "ent_519": {
+   "how": "latex",
+   "line": 3402,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の平行移動",
+   "label": null
+  },
+  "ent_520": {
+   "how": "latex",
+   "line": 3406,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の平行移動",
+   "label": null
+  },
+  "ent_521": {
+   "how": "neighbor",
+   "line": 3406,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の平行移動",
+   "label": null
+  },
+  "ent_522": {
+   "how": "latex",
+   "line": 3428,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_523": {
+   "how": "latex",
+   "line": 3432,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_524": {
+   "how": "latex",
+   "line": 3440,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_525": {
+   "how": "latex",
+   "line": 3444,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_526": {
+   "how": "latex",
+   "line": 3448,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_527": {
+   "how": "latex",
+   "line": 3450,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_528": {
+   "how": "neighbor",
+   "line": 3450,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_529": {
+   "how": "latex",
+   "line": 3460,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_530": {
+   "how": "latex",
+   "line": 753,
+   "sec_no": "2.2",
+   "sec_title": "連立１次方程式",
+   "sub": "",
+   "label": "定理2.2"
+  },
+  "ent_531": {
+   "how": "latex",
+   "line": 3464,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_532": {
+   "how": "latex",
+   "line": 3464,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_533": {
+   "how": "latex",
+   "line": 3468,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_534": {
+   "how": "latex",
+   "line": 3474,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_535": {
+   "how": "latex",
+   "line": 3478,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_536": {
+   "how": "latex",
+   "line": 3489,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_537": {
+   "how": "latex",
+   "line": 3493,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_538": {
+   "how": "latex",
+   "line": 3495,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_539": {
+   "how": "latex",
+   "line": 3497,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_540": {
+   "how": "latex",
+   "line": 3499,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_541": {
+   "how": "latex",
+   "line": 3501,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_542": {
+   "how": "latex",
+   "line": 3503,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_543": {
+   "how": "latex",
+   "line": 3505,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_544": {
+   "how": "latex",
+   "line": 3507,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_545": {
+   "how": "latex",
+   "line": 3507,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_546": {
+   "how": "latex",
+   "line": 3511,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_547": {
+   "how": "latex",
+   "line": 3511,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_548": {
+   "how": "latex",
+   "line": 3515,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_549": {
+   "how": "latex",
+   "line": 3517,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の1次変換",
+   "label": null
+  },
+  "ent_550": {
+   "how": "latex",
+   "line": 932,
+   "sec_no": "2.3",
+   "sec_title": "１次変換",
+   "sub": "",
+   "label": "例題2.7"
+  },
+  "ent_551": {
+   "how": "latex",
+   "line": 3527,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_552": {
+   "how": "latex",
+   "line": 3533,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_553": {
+   "how": "latex",
+   "line": 3547,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_554": {
+   "how": "latex",
+   "line": 3551,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_555": {
+   "how": "neighbor",
+   "line": 3551,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_556": {
+   "how": "latex",
+   "line": 3557,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_557": {
+   "how": "latex",
+   "line": 3575,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_558": {
+   "how": "neighbor",
+   "line": 3575,
+   "sec_no": "付録B",
+   "sec_title": "付録B 2次曲線",
+   "sub": "2次曲線の分類",
+   "label": null
+  },
+  "ent_559": {
+   "how": "latex",
+   "line": 1100,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_560": {
+   "how": "latex",
+   "line": 1106,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_561": {
+   "how": "neighbor",
+   "line": 1106,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_562": {
+   "how": "neighbor",
+   "line": 1106,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_563": {
+   "how": "neighbor",
+   "line": 1106,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_564": {
+   "how": "latex",
+   "line": 1122,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_565": {
+   "how": "latex",
+   "line": 1126,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_566": {
+   "how": "neighbor",
+   "line": 1126,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_567": {
+   "how": "latex",
+   "line": 1132,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_568": {
+   "how": "latex",
+   "line": 1132,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_569": {
+   "how": "latex",
+   "line": 1132,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_570": {
+   "how": "neighbor",
+   "line": 1132,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_571": {
+   "how": "latex",
+   "line": 1160,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": "定理3.1"
+  },
+  "ent_572": {
+   "how": "latex",
+   "line": 1164,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": "定理3.1"
+  },
+  "ent_573": {
+   "how": "neighbor",
+   "line": 1164,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": null
+  },
+  "ent_574": {
+   "how": "latex",
+   "line": 1164,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": "定理3.1"
+  },
+  "ent_575": {
+   "how": "latex",
+   "line": 1164,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": "定理3.1"
+  },
+  "ent_576": {
+   "how": "latex",
+   "line": 1174,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": "定理3.1"
+  },
+  "ent_577": {
+   "how": "latex",
+   "line": 1174,
+   "sec_no": "3.1",
+   "sec_title": "行列式の定義とその計算（2次・3次）",
+   "sub": "一般の行列式",
+   "label": "定理3.1"
+  },
+  "ent_578": {
+   "how": "latex",
+   "line": 1485,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "定理3.10"
+  },
+  "ent_579": {
+   "how": "latex",
+   "line": 1487,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "定理3.10"
+  },
+  "ent_580": {
+   "how": "latex",
+   "line": 1493,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "定理3.10"
+  },
+  "ent_581": {
+   "how": "latex",
+   "line": 1509,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "定理3.8"
+  },
+  "ent_582": {
+   "how": "latex",
+   "line": 1527,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "例題3.4"
+  },
+  "ent_583": {
+   "how": "neighbor",
+   "line": 1527,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": null
+  },
+  "ent_584": {
+   "how": "latex",
+   "line": 1537,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "定理3.11"
+  },
+  "ent_585": {
+   "how": "neighbor",
+   "line": 1537,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": null
+  },
+  "ent_586": {
+   "how": "latex",
+   "line": 1549,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "定理3.11"
+  },
+  "ent_587": {
+   "how": "neighbor",
+   "line": 1549,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": null
+  },
+  "ent_588": {
+   "how": "latex",
+   "line": 1560,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "例題3.5"
+  },
+  "ent_589": {
+   "how": "latex",
+   "line": 1564,
+   "sec_no": "3.2",
+   "sec_title": "行列の余因子展開とその応用",
+   "sub": "余因子展開の応用",
+   "label": "例題3.5"
+  },
+  "ent_590": {
+   "how": "latex",
+   "line": 2538,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_591": {
+   "how": "latex",
+   "line": 2544,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_592": {
+   "how": "latex",
+   "line": 2548,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_593": {
+   "how": "latex",
+   "line": 2552,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_594": {
+   "how": "latex",
+   "line": 2562,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_595": {
+   "how": "latex",
+   "line": 2570,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_596": {
+   "how": "latex",
+   "line": 2572,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_597": {
+   "how": "latex",
+   "line": 2581,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_598": {
+   "how": "latex",
+   "line": 2587,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_599": {
+   "how": "neighbor",
+   "line": 2587,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_600": {
+   "how": "latex",
+   "line": 2607,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_601": {
+   "how": "latex",
+   "line": 2609,
+   "sec_no": "付録C",
+   "sec_title": "付録C　複素数",
+   "sub": "オイラーの公式",
+   "label": null
+  },
+  "ent_602": {
+   "how": "neighbor",
+   "line": 2644,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": null
+  },
+  "ent_603": {
+   "how": "latex",
+   "line": 2644,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_604": {
+   "how": "latex",
+   "line": 2650,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_605": {
+   "how": "latex",
+   "line": 2653,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_606": {
+   "how": "latex",
+   "line": 2657,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_607": {
+   "how": "latex",
+   "line": 2659,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_608": {
+   "how": "latex",
+   "line": 2663,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_609": {
+   "how": "latex",
+   "line": 2663,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_610": {
+   "how": "neighbor",
+   "line": 2663,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": null
+  },
+  "ent_611": {
+   "how": "latex",
+   "line": 2675,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.9"
+  },
+  "ent_612": {
+   "how": "latex",
+   "line": 2680,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.9"
+  },
+  "ent_613": {
+   "how": "latex",
+   "line": 2681,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.9"
+  },
+  "ent_614": {
+   "how": "latex",
+   "line": 2682,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.9"
+  },
+  "ent_615": {
+   "how": "neighbor",
+   "line": 2703,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": null
+  },
+  "ent_616": {
+   "how": "latex",
+   "line": 2703,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.10"
+  },
+  "ent_617": {
+   "how": "latex",
+   "line": 2710,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.10"
+  },
+  "ent_618": {
+   "how": "neighbor",
+   "line": 2710,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": null
+  },
+  "ent_619": {
+   "how": "neighbor",
+   "line": 2710,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": null
+  },
+  "ent_620": {
+   "how": "latex",
+   "line": 2716,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.10"
+  },
+  "ent_621": {
+   "how": "latex",
+   "line": 2720,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.10"
+  },
+  "ent_622": {
+   "how": "latex",
+   "line": 2726,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.11"
+  },
+  "ent_623": {
+   "how": "latex",
+   "line": 1864,
+   "sec_no": "1.2",
+   "sec_title": "ベクトルの内積と外積",
+   "sub": "空間ベクトルの外積",
+   "label": "例題1.7"
+  },
+  "ent_624": {
+   "how": "latex",
+   "line": 2734,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.11"
+  },
+  "ent_625": {
+   "how": "latex",
+   "line": 2738,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.11"
+  },
+  "ent_626": {
+   "how": "latex",
+   "line": 2740,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.11"
+  },
+  "ent_627": {
+   "how": "latex",
+   "line": 2742,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "平面の方程式",
+   "label": "例題1.11"
+  },
+  "ent_628": {
+   "how": "latex",
+   "line": 2644,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "座標平面における直線の方程式",
+   "label": "例題1.8"
+  },
+  "ent_629": {
+   "how": "latex",
+   "line": 2754,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_630": {
+   "how": "latex",
+   "line": 2759,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_631": {
+   "how": "latex",
+   "line": 2765,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_632": {
+   "how": "latex",
+   "line": 2769,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_633": {
+   "how": "latex",
+   "line": 2773,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_634": {
+   "how": "latex",
+   "line": 2787,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_635": {
+   "how": "latex",
+   "line": 2793,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_636": {
+   "how": "latex",
+   "line": 2797,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_637": {
+   "how": "neighbor",
+   "line": 2797,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_638": {
+   "how": "latex",
+   "line": 2807,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.12"
+  },
+  "ent_639": {
+   "how": "latex",
+   "line": 2811,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.12"
+  },
+  "ent_640": {
+   "how": "latex",
+   "line": 2813,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.12"
+  },
+  "ent_641": {
+   "how": "latex",
+   "line": 2817,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.12"
+  },
+  "ent_642": {
+   "how": "neighbor",
+   "line": 2817,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": null
+  },
+  "ent_643": {
+   "how": "latex",
+   "line": 2819,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.13"
+  },
+  "ent_644": {
+   "how": "latex",
+   "line": 2819,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.13"
+  },
+  "ent_645": {
+   "how": "latex",
+   "line": 2831,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.13"
+  },
+  "ent_646": {
+   "how": "latex",
+   "line": 2835,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.13"
+  },
+  "ent_647": {
+   "how": "latex",
+   "line": 2839,
+   "sec_no": "1.3",
+   "sec_title": "平面と直線の方程式",
+   "sub": "直線の方程式",
+   "label": "例題1.13"
+  },
+  "ent_648": {
+   "how": "latex",
+   "line": 2845,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム　2次変数関数 $ax+by+c$ のグラフ",
+   "label": null
+  },
+  "ent_649": {
+   "how": "latex",
+   "line": 2847,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム　2次変数関数 $ax+by+c$ のグラフ",
+   "label": null
+  },
+  "ent_650": {
+   "how": "latex",
+   "line": 2851,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム　2次変数関数 $ax+by+c$ のグラフ",
+   "label": null
+  },
+  "ent_651": {
+   "how": "latex",
+   "line": 2855,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "コラム　2次変数関数 $ax+by+c$ のグラフ",
+   "label": null
+  },
+  "ent_652": {
+   "how": "latex",
+   "line": 1882,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_653": {
+   "how": "latex",
+   "line": 1886,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_654": {
+   "how": "neighbor",
+   "line": 1886,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_655": {
+   "how": "neighbor",
+   "line": 1886,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_656": {
+   "how": "latex",
+   "line": 1890,
+   "sec_no": "4.1",
+   "sec_title": "1次独立性・1次従属性",
+   "sub": "",
+   "label": null
+  },
+  "ent_657": {
+   "how": "latex",
+   "line": 2889,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_658": {
+   "how": "neighbor",
+   "line": 2889,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_659": {
+   "how": "latex",
+   "line": 2891,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_660": {
+   "how": "neighbor",
+   "line": 2891,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_661": {
+   "how": "latex",
+   "line": 2903,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_662": {
+   "how": "latex",
+   "line": 2905,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_663": {
+   "how": "latex",
+   "line": 2907,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_664": {
+   "how": "latex",
+   "line": 2909,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_665": {
+   "how": "latex",
+   "line": 2913,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_666": {
+   "how": "latex",
+   "line": 2915,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_667": {
+   "how": "latex",
+   "line": 2917,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_668": {
+   "how": "latex",
+   "line": 2919,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_669": {
+   "how": "latex",
+   "line": 2929,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_670": {
+   "how": "latex",
+   "line": 2931,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  },
+  "ent_671": {
+   "how": "latex",
+   "line": 2933,
+   "sec_no": null,
+   "sec_title": "",
+   "sub": "ベクトル空間",
+   "label": null
+  }
+ }
+}

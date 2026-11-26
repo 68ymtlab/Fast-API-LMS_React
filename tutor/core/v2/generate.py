@@ -1,0 +1,386 @@
+"""M6 回答の生成（設計書 7章）：計算の説明（プレースホルダ）と、概念・手順・理由の回答。"""
+from __future__ import annotations
+
+import re
+import time
+
+import sympy as sp
+
+from calc._common import parse_entry
+from calc.schema import CalcResult, ExtractedProblem
+
+from . import prompts_v2 as P
+from .verify import (
+    PLACEHOLDER_RE,
+    allowed_set,
+    char_count,
+    check_numbers,
+    cut_to_limit,
+    numbers_in_text,
+    remove_forbidden,
+)
+
+CHAR_LIMIT = 800
+CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+OP_JA = {
+    "det": "行列式", "inverse": "逆行列", "solve": "連立1次方程式の解", "rank": "rank（階数）",
+    "rref": "掃き出し法の結果", "eigen": "固有値・固有ベクトル", "diagonalize": "対角化", "power": "累乗",
+    "product": "積", "transpose": "転置", "independence": "1次独立・従属", "inner": "内積", "cross": "外積",
+    "norm": "大きさ（ノルム）", "unsupported": "（未対応の操作）",
+}
+SPECIAL_JA = {
+    "none": "ふつうの場合", "no_inverse": "逆行列がない（det = 0）", "no_solution": "解がない",
+    "infinite_solutions": "解が無数にある", "not_square": "正方行列でない（定義されない）",
+    "not_diagonalizable": "対角化できない", "complex_eigen": "固有値が複素数", "not_factorable": "有理数の範囲で因数分解できない（近似）",
+    "too_large": "大きすぎて手順を出さない", "timeout": "時間内に計算が終わらない", "unsupported": "未対応",
+}
+
+_LAM = sp.Symbol("lambda")
+
+
+# ---------------------------------------------------------------------------
+# LaTeX
+# ---------------------------------------------------------------------------
+
+def latex_entry(s) -> str:
+    s = str(s)
+    try:
+        return sp.latex(parse_entry(s))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        expr = sp.sympify(s.replace("λ", "lam").replace("−", "-"), locals={"lam": _LAM, "I": sp.I})
+        return sp.latex(expr)
+    except Exception:  # noqa: BLE001
+        return f"\\text{{{s}}}"
+
+
+def latex_matrix(M) -> str:
+    rows = [" & ".join(latex_entry(x) for x in row) for row in M]
+    return "\\begin{pmatrix}" + " \\\\ ".join(rows) + "\\end{pmatrix}"
+
+
+def latex_vector(v) -> str:
+    return "\\begin{pmatrix}" + " \\\\ ".join(latex_entry(x) for x in v) + "\\end{pmatrix}"
+
+
+def echo_latex(p: ExtractedProblem) -> str:
+    parts = []
+    for k, M in p.matrices.items():
+        if k == "vectors":
+            parts.append(",\\ ".join(f"\\boldsymbol{{a}}_{{{i + 1}}} = {latex_vector(v)}" for i, v in enumerate(M)))
+        elif k == "Ab":
+            parts.append(f"(A\\,|\\,\\boldsymbol{{b}}) = {latex_matrix(M)}")
+        else:
+            parts.append(f"{k} = {latex_matrix(M)}")
+    for k, v in p.vectors.items():
+        parts.append(f"\\boldsymbol{{{k}}} = {latex_vector(v)}")
+    if p.params.get("n"):
+        parts.append(f"n = {p.params['n']}")
+    return ",\\quad ".join(parts)
+
+
+def _value_latex(st) -> str:
+    if st.latex:
+        return st.latex.replace("λ", "\\lambda ")
+    if st.value is None:
+        return ""
+    s = latex_entry(st.value)
+    return s
+
+
+# ---------------------------------------------------------------------------
+# プレースホルダ
+# ---------------------------------------------------------------------------
+
+def placeholders(problem: ExtractedProblem, res: CalcResult) -> dict[str, tuple[str, str]]:
+    """名前 → (中身, 種類)。種類は matrix（別行の数式）/ math（行内の数式）/ text（文）。"""
+    ph: dict[str, tuple[str, str]] = {}
+    for k, M in problem.matrices.items():
+        if k == "vectors":
+            ph["vectors"] = (",\\ ".join(f"\\boldsymbol{{a}}_{{{i + 1}}} = {latex_vector(v)}" for i, v in enumerate(M)), "matrix")
+        else:
+            ph[k] = (latex_matrix(M), "matrix")
+    for k, v in problem.vectors.items():
+        ph[k if k not in ph else f"vec_{k}"] = (latex_vector(v), "matrix")
+    for st in res.steps:
+        if st.before:
+            ph[f"{st.id}.before"] = (latex_matrix(st.before), "matrix")
+        if st.after:
+            ph[f"{st.id}.after"] = (latex_matrix(st.after), "matrix")
+        if st.value is not None:
+            if st.latex or re.fullmatch(r"[-0-9/λ*+ ().√a-zA-Z^]+", st.value or ""):
+                ph[f"{st.id}.value"] = (_value_latex(st), "math")
+            else:
+                ph[f"{st.id}.value"] = (st.value, "text")
+        if st.ops:
+            ph[f"{st.id}.ops"] = ("、".join(st.ops), "text")
+    if res.answer_latex:
+        ph["answer"] = (res.answer_latex, "math")
+    else:
+        ph["answer"] = (res.answer, "text")
+    ph["answer_text"] = (res.answer, "text")
+    checks = _human_checks(res)
+    ph["check"] = ("。".join(checks[:2]) + ("。" if checks else ""), "text") if checks else ("", "text")
+    return ph
+
+
+def _human_checks(res) -> list[str]:
+    """Checks worth showing a learner (drop internal sympy cross-checks such as 'Matrix.det() = 0')."""
+    out = []
+    for c in res.checks:
+        if not (c.ok and c.detail) or str(c.method).startswith("sympy") or "Matrix." in c.detail:
+            continue
+        out.append(c.detail.rstrip("。"))
+    return out
+
+
+_TOKEN_RE = re.compile(r"\\\$|\$\$|\$|\{\{\s*[A-Za-z_][\w.]*\s*\}\}")
+
+
+def render(text: str, ph: dict[str, tuple[str, str]]) -> tuple[str, list[str]]:
+    """プレースホルダを値で埋める。数式の中か外かを見て、$ の付け方を変える。未定義の名前を返す。"""
+    unknown: list[str] = []
+    out: list[str] = []
+    pos = 0
+    display = inline = False
+    for m in _TOKEN_RE.finditer(text):
+        out.append(text[pos:m.start()])
+        tok = m.group(0)
+        pos = m.end()
+        if tok == "\\$":
+            out.append(tok)
+        elif tok == "$$":
+            display = not display
+            out.append(tok)
+        elif tok == "$":
+            inline = not inline
+            out.append(tok)
+        else:
+            name = PLACEHOLDER_RE.fullmatch(tok).group(1)
+            if name not in ph:
+                unknown.append(name)
+                out.append("")
+                continue
+            val, kind = ph[name]
+            in_math = display or inline
+            if in_math:
+                out.append(f"\\text{{{val}}}" if kind == "text" else val)
+            elif kind == "text":
+                out.append(val)
+            elif kind == "matrix":
+                line_start = text.rfind("\n", 0, m.start()) + 1
+                line_end = text.find("\n", m.end())
+                line = text[line_start: len(text) if line_end < 0 else line_end]
+                alone = PLACEHOLDER_RE.sub("", line).strip(" *:：-→=") == ""
+                out.append(f"$${val}$$" if alone else f"${val}$")
+            else:
+                out.append(f"${val}$")
+    out.append(text[pos:])
+    rendered = "".join(out)
+    rendered = re.sub(r"。{2,}", "。", rendered)
+    rendered = re.sub(r"(?m)^\s*(?:検算|確認)\s*[:：]?\s*(?:として)?[、,]?\s*$\n?", "", rendered)
+    rendered = re.sub(r"\$\$\s*\$\$", "", rendered)
+    return rendered, unknown
+
+
+# ---------------------------------------------------------------------------
+# 計算の説明
+# ---------------------------------------------------------------------------
+
+def _step_lines(res: CalcResult, ph: dict) -> list[str]:
+    lines = []
+    for i, st in enumerate(res.steps):
+        mark = CIRCLED[i] if i < len(CIRCLED) else f"({i + 1})"
+        bits = [f"{mark} [{st.id}] {st.label}"]
+        if st.ops:
+            bits.append(f"変形: {{{{{st.id}.ops}}}}（中身: {'、'.join(st.ops)}）")
+        if f"{st.id}.after" in ph:
+            bits.append(f"結果の行列: {{{{{st.id}.after}}}}")
+        if f"{st.id}.value" in ph:
+            bits.append(f"値: {{{{{st.id}.value}}}}（中身: {st.value}）")
+        lines.append(" / ".join(bits))
+    return lines
+
+
+def calc_allowed(problem: ExtractedProblem, res: CalcResult) -> set[str]:
+    vals = list(res.allowed_values)
+    for st in res.steps:
+        vals.append(st.label)
+        vals.extend(st.ops)
+    vals.append(res.answer)
+    for c in res.checks:
+        vals.append(c.detail)
+    for M in problem.matrices.values():
+        for row in M:
+            vals.extend(row if isinstance(row, list) else [row])
+    for v in problem.vectors.values():
+        vals.extend(v)
+    vals.extend(problem.params.values())
+    return allowed_set(vals)
+
+
+def deterministic_calc_text(problem: ExtractedProblem, res: CalcResult) -> str:
+    """LLM を通さない定型文（手順をそのまま並べる）。検証に2回失敗したときの差し替え。"""
+    op_ja = OP_JA.get(res.operation, res.operation)
+    lines = [f"次の{op_ja}を求めます。", "", f"$${echo_latex(problem)}$$", ""]
+    for i, st in enumerate(res.steps):
+        mark = CIRCLED[i] if i < len(CIRCLED) else f"({i + 1})"
+        lines.append(f"**{mark} {st.label}**")
+        if st.ops:
+            lines.append("、".join(st.ops))
+        if st.after:
+            lines += ["", f"$${latex_matrix(st.after)}$$"]
+        elif st.value is not None and st.value not in "".join(st.ops):
+            v = _value_latex(st)
+            lines.append(f"$${v}$$" if v and not v.startswith("\\text") else st.value)
+        lines.append("")
+    if res.answer_latex and res.special_case == "none":
+        lines.append(f"**答え**　${res.answer_latex}$")
+    else:
+        lines.append(f"**答え**　{res.answer}")
+    checks = _human_checks(res)
+    if checks:
+        lines += ["", "検算：" + "。".join(checks[:2]) + "。"]
+    return "\n".join(lines).strip()
+
+
+# 計算エンジンが使った方法ごとの「方針の1文」。モデルに任せると、手順と違う方法（上三角行列など）を方針に書いた
+METHOD_POLICY = {
+    ("det", "textbook"): ("1列目の (1,1) 以外を0にして次数を下げることを繰り返し、2次の行列式まで下げて計算する"
+                          "（教科書の行列式の計算法）", "三角"),
+    ("det", "triangular"): ("行基本変形で上三角行列にして、対角成分の積を求める", None),
+    ("det", "sarrus"): ("サラスの方法で計算する", None),
+}
+
+
+def _policy(res: CalcResult) -> tuple[str, str | None] | None:
+    method = (res.structured or {}).get("method") if isinstance(res.structured, dict) else None
+    return METHOD_POLICY.get((res.operation, method))
+
+
+def explain_calc(llm, problem: ExtractedProblem, res: CalcResult, *, mode: str = "normal",
+                 previous: str | None = None) -> tuple[str, dict, dict]:
+    """(text_md, verify_info, timings)。数の照合に2回失敗したら定型文に差し替える。"""
+    timings = {"generate": 0, "verify": 0}
+    ph = placeholders(problem, res)
+    allowed = calc_allowed(problem, res)
+    info: dict = {"attempts": [], "regenerations": 0, "fallback": False, "shortened": False,
+                  "allowed_count": len(allowed)}
+    if not res.steps:
+        text = deterministic_calc_text(problem, res)
+        info.update(ok=True, reason="no_steps_template", fallback=True)
+        return text, info, timings
+
+    step_lines = _step_lines(res, ph)
+    names = sorted(ph)
+    extra = ""
+    if mode == "detail":
+        extra = P.DETAIL_INSTRUCTION
+    elif mode == "shorter":
+        extra = P.SHORTER_INSTRUCTION
+    if previous and mode != "normal":
+        extra += "\n\n直前の説明（プレースホルダは同じものを使うこと）:\n" + previous
+    pol = _policy(res)
+    if pol:
+        extra += (f"\n\n方針の1文は、手順で使った方法をそのまま言う：「{pol[0]}」。"
+                  "手順に無い方法の名前を方針や説明に書かない。")
+    user = P.calc_user(OP_JA.get(res.operation, res.operation), SPECIAL_JA.get(res.special_case, res.special_case),
+                       res.answer, step_lines, [f"{{{{{n}}}}}" for n in names], extra)
+
+    raw = None
+    for attempt in range(2):
+        t0 = time.monotonic()
+        raw = llm.text("calc_explain", P.CALC_SYSTEM, user, max_tokens=1400, temperature=0.2)
+        timings["generate"] += int((time.monotonic() - t0) * 1000)
+        t0 = time.monotonic()
+        raw, forbidden = remove_forbidden(raw)
+        chk = check_numbers(raw, allowed)
+        rendered, unknown = render(raw, ph)
+        n_chars = char_count(rendered)
+        ok = chk["ok"] and not unknown and bool(raw.strip())
+        if pol and pol[1] and pol[1] in raw:  # 手順と違う方法の名前（例：教科書の方法なのに「三角行列」）
+            ok = False
+            unknown = unknown + [f"方法の名前「{pol[1]}…」は手順に無い"]
+        timings["verify"] += int((time.monotonic() - t0) * 1000)
+        info["attempts"].append({"numbers_found": chk["numbers_found"], "not_allowed": chk["not_allowed"],
+                                 "unknown_placeholders": unknown, "forbidden": forbidden, "char_count": n_chars,
+                                 "ok": ok})
+        if ok and n_chars > CHAR_LIMIT and not info["shortened"]:
+            info["shortened"] = True
+            t0 = time.monotonic()
+            raw2 = llm.text("shorten", P.REWRITE_SYSTEM,
+                            P.rewrite_user(raw, P.SHORTEN_INSTRUCTION.format(limit=700)), max_tokens=1400)
+            timings["generate"] += int((time.monotonic() - t0) * 1000)
+            chk2 = check_numbers(raw2, allowed)
+            r2, unk2 = render(raw2, ph)
+            if chk2["ok"] and not unk2 and char_count(r2) <= CHAR_LIMIT:
+                rendered, n_chars = r2, char_count(r2)
+            else:
+                ok = False
+                info["attempts"].append({"numbers_found": chk2["numbers_found"], "not_allowed": chk2["not_allowed"],
+                                         "unknown_placeholders": unk2, "char_count": char_count(r2), "ok": False,
+                                         "note": "shorten"})
+        if ok:
+            info.update(ok=True, numbers_found=chk["numbers_found"], not_allowed=[], char_count=n_chars)
+            return rendered, info, timings
+        if attempt == 0:
+            info["regenerations"] += 1
+            bad = chk["not_allowed"] + [f"{{{{{u}}}}}" for u in unknown]
+            user = user + "\n\n" + P.FIX_NUMBERS_INSTRUCTION.format(bad="、".join(bad) or "（なし）")
+    info.update(ok=False, fallback=True, not_allowed=info["attempts"][-1]["not_allowed"])
+    return deterministic_calc_text(problem, res), info, timings
+
+
+# ---------------------------------------------------------------------------
+# 概念・手順・理由（テンプレート A / B / C）
+# ---------------------------------------------------------------------------
+
+def enforce_length(llm, text: str, *, context: str = "", limit: int = CHAR_LIMIT) -> tuple[str, dict]:
+    info = {"initial_chars": char_count(text), "shorten_calls": 0, "cut": False}
+    if info["initial_chars"] <= limit:
+        info["final_chars"] = info["initial_chars"]
+        return text, info
+    info["shorten_calls"] = 1
+    text2 = llm.text("shorten", P.REWRITE_SYSTEM,
+                     P.rewrite_user(text, P.SHORTEN_INSTRUCTION.format(limit=limit - 100)), max_tokens=1600)
+    text2, _ = remove_forbidden(text2)
+    if text2.strip() and char_count(text2) <= limit:
+        info["final_chars"] = char_count(text2)
+        return text2, info
+    base = text2 if text2.strip() else text
+    cut = cut_to_limit(base, limit)
+    info["cut"] = True
+    info["final_chars"] = char_count(cut)
+    return cut, info
+
+
+def answer_text(llm, route: str, question: str, context: str, sections: list[str], *,
+                extra: str = "", mode: str = "full", missing: str = "") -> tuple[str, dict]:
+    """mode は教科書に答えがあるかの判定（full / partial / none）。温度は 0（同じ抜粋で回ごとに方法が変わるのを防ぐ）。"""
+    from .cite import split_refs
+
+    raw = llm.text(f"answer_{route}", P.answer_system(route, mode, missing),
+                   P.answer_user(question, context, sections, extra, mode=mode),
+                   max_tokens=1600, temperature=0.0)
+    raw, refs = split_refs(raw)
+    cleaned, forbidden = remove_forbidden(raw)
+    text, length = enforce_length(llm, cleaned, context=context)
+    text, _ = split_refs(text)
+    return text, {"forbidden_removed": forbidden, "length": length, "refs": refs,
+                  "numbers_logged": numbers_in_text(text)[:40], "char_count": char_count(text)}
+
+
+def rewrite_text(llm, previous: str, mode: str, context: str = "", extra: str = "") -> tuple[str, dict]:
+    instr = P.DETAIL_INSTRUCTION if mode == "detail" else P.SHORTER_INSTRUCTION
+    if extra:
+        instr = instr + "\n" + extra
+    from .cite import split_refs
+
+    raw = llm.text(f"rewrite_{mode}", P.REWRITE_SYSTEM, P.rewrite_user(previous, instr, context[:3000]),
+                   max_tokens=1600, temperature=0.3)
+    raw, _ = split_refs(raw)
+    cleaned, forbidden = remove_forbidden(raw)
+    text, length = enforce_length(llm, cleaned, context=context)
+    return text, {"forbidden_removed": forbidden, "length": length, "char_count": char_count(text),
+                  "numbers_logged": numbers_in_text(text)[:40]}

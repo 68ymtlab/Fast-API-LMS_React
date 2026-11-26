@@ -1,0 +1,243 @@
+"""教科書の根拠単位（338塊、ベンチ v2 の units_v2_fixed.json）で検索する。
+
+なぜ:
+  本番の RAG は LLM が抜き出したエンティティ（672件、要約1行＋数式）を検索しており、教科書の位置を持たず、
+  見出しの崩れも引き継いでいた。338塊は教科書本文を定義・定理・証明・例題・解答・例・注・説明で区切ったもので、
+  見出しの階層は直してあり、例題と解答の組も分かる。
+  ベンチ v2（dev 576問、答えられる@5）では、塊を ruri-v3-reranker-310m で全件並べ替えて例題と解答を組にする
+  方式（rr_all_pair）が 0.917、bge-m3 上位50件だけを並べ替える方式（winner_v1）が 0.877 だった。
+
+データ:
+  tutor/data/units/units_v2.json（研究側 rag/decisionrag/bench_v2/units_v2_fixed.json の写し）。
+  教科書の本文そのものなので git には入れない（tutor/data/units/.gitignore）。sync_from_agents.sh が写す。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+from pathlib import Path
+
+_DATA: dict | None = None
+_LOCK = threading.Lock()
+
+LABEL_RE = re.compile(r"(?m)^[ \u3000]*(?:\*\*)?(例題|定理|定義|系|問)[ \u3000]*([0-9０-９]+)[.．]([0-9０-９]+)")
+Z2H = str.maketrans("０１２３４５６７８９．", "0123456789.")
+
+
+def units_path() -> Path:
+    p = os.environ.get("TUTOR_UNITS_FILE")
+    if p:
+        return Path(p)
+    return Path(__file__).resolve().parents[2] / "data" / "units" / "units_v2.json"
+
+
+def available() -> bool:
+    return units_path().exists()
+
+
+def _strip_en(t: str) -> str:
+    """「行列式の計算法（calculation method of determinants）」→「行列式の計算法」"""
+    t = (t or "").strip()
+    return re.sub(r"[（(][^（）()]*[A-Za-z][^（）()]*[）)]\s*$", "", t).strip()
+
+
+def _sec(section: str) -> tuple[str | None, str]:
+    """「3.1　行列式の定義とその計算（2次・3次）」→ ("3.1", "行列式の定義とその計算（2次・3次）")"""
+    s = (section or "").strip()
+    m = re.match(r"^([0-9０-９]+[.．][0-9０-９]+)[\s　]*(.*)$", s)
+    if m:
+        return m.group(1).translate(Z2H), _strip_en(m.group(2).replace("（発展）", "").strip())
+    m = re.match(r"^([A-C](?:\.[0-9])?)[\s　]+(.*)$", s)  # 付録 A / B.1 / C
+    if m:
+        return f"付録{m.group(1)}", _strip_en(m.group(2))
+    return None, _strip_en(s)
+
+
+def _label(text: str) -> str | None:
+    m = LABEL_RE.search((text or "")[:400])  # 行頭の「例題4.2」など（前置きの文の後に来ることがある）
+    if not m:
+        return None
+    return f"{m.group(1)}{int(m.group(2).translate(Z2H))}.{int(m.group(3).translate(Z2H))}"
+
+
+def figures_path() -> Path:
+    return units_path().with_name("figures.json")
+
+
+def _load_figures() -> list[dict]:
+    try:
+        return json.loads(figures_path().read_text(encoding="utf-8")).get("figures") or []
+    except (OSError, ValueError):
+        return []
+
+
+def _build(units: list[dict], figures: list[dict] | None = None) -> dict:
+    order = [u["uid"] for u in units]
+    by = {u["uid"]: u for u in units}
+    # 例題の直後の解答・証明を組にする（ベンチ v2 の 31_pair_baselines.py と同じ決め方）
+    partner = {a: b for a, b in zip(order, order[1:])
+               if by[a]["kind"] == "例題" and by[b]["kind"] in ("解答", "証明")}
+    parent = {b: a for a, b in partner.items()}
+    loc = {}
+    for u in units:
+        sec_no, sec_title = _sec(u.get("section", ""))
+        lab = _label(u.get("text", ""))
+        if not lab and u["uid"] in parent:  # 解答は例題の番号で呼ぶ
+            lab = _label(by[parent[u["uid"]]].get("text", ""))
+        loc[u["uid"]] = {"sec_no": sec_no, "sec_title": sec_title, "sub": _strip_en(u.get("subsection", "")),
+                         "label": lab, "kind": u.get("kind", ""), "chapter": u.get("chapter", "")}
+    figs_by_uid: dict[str, list[dict]] = {}
+    fig_by_id: dict[str, dict] = {}
+    for f in figures or []:
+        figs_by_uid.setdefault(f["uid"], []).append(f)
+        fig_by_id[f["id"]] = f
+    return {"units": units, "order": order, "by": by, "partner": partner, "parent": parent, "loc": loc,
+            "figs_by_uid": figs_by_uid, "fig_by_id": fig_by_id}
+
+
+def data() -> dict:
+    global _DATA
+    with _LOCK:
+        if _DATA is None:
+            raw = json.loads(units_path().read_text(encoding="utf-8"))
+            _DATA = _build(raw["units"] if isinstance(raw, dict) else raw, _load_figures())
+        return _DATA
+
+
+def set_data(units: list[dict] | None, figures: list[dict] | None = None) -> None:
+    """テスト用：塊（と図）を差しかえる（None で次に使うとき読み直す）。"""
+    global _DATA
+    with _LOCK:
+        _DATA = _build(units, figures) if units is not None else None
+
+
+def examples_for(uid: str) -> list[str]:
+    """説明・定理・定義の塊のあとに、同じ小見出しで最初に出てくる例題と、その解答（教科書の例をそのまま使うため）。"""
+    d = data()
+    if uid not in d["by"] or d["by"][uid].get("kind") not in ("説明", "定理", "定義", "注"):
+        return []
+    sub = d["by"][uid].get("subsection", "")
+    sec = d["by"][uid].get("section", "")
+    i = d["order"].index(uid)
+    for u in d["order"][i + 1:]:
+        x = d["by"][u]
+        if x.get("subsection", "") != sub or x.get("section", "") != sec:
+            break
+        if x.get("kind") == "例題":
+            return [u] + ([d["partner"][u]] if u in d["partner"] else [])
+    return []
+
+
+_TEXT_CACHE: dict = {}
+
+
+def term_in_textbook(term: str) -> bool | None:
+    """用語が教科書の本文に一度でも出てくるか（NFKC で比べる）。塊が無ければ None（判断しない）。"""
+    import unicodedata
+
+    t = unicodedata.normalize("NFKC", (term or "").strip())
+    t = re.sub(r"[（(].*?[）)]|って.*$|とは.*$|の(意味|定義|求め方|計算).*$", "", t).strip()
+    if len(t) < 2 or not available():
+        return None
+    d = data()
+    key = id(d)
+    if _TEXT_CACHE.get("key") != key:
+        _TEXT_CACHE.update(key=key, text=unicodedata.normalize("NFKC", "\n".join(
+            u.get("text", "") + u.get("subsection", "") + u.get("section", "") for u in d["units"])))
+    return t in _TEXT_CACHE["text"]
+
+
+def pairup(ranking: list[str]) -> list[str]:
+    """例題の直後にその解答を置く（解答が先に来たら例題を前に置く）。"""
+    d = data()
+    out, seen = [], set()
+    for u in ranking:
+        if u in seen:
+            continue
+        a = d["parent"].get(u, u)
+        grp = [a, d["partner"][a]] if a in d["partner"] else [u]
+        for x in grp:
+            if x not in seen:
+                out.append(x)
+                seen.add(x)
+    return out
+
+
+def result(uid: str, score: float | None = None) -> dict:
+    """検索結果1件（DeepRAGSearcher の結果と同じ鍵も持たせる）。"""
+    d = data()
+    u, loc = d["by"][uid], d["loc"][uid]
+    return {"entity_id": uid, "uid": uid, "type": u.get("kind", ""), "content": u.get("text", ""), "latex": "",
+            "section": loc["sub"] or loc["sec_title"], "sec_no": loc["sec_no"], "sec_title": loc["sec_title"],
+            "sub": loc["sub"], "label": loc["label"], "rerank_score": score if score is not None else 0.0,
+            "source": "units_v2", "figures": list(d["figs_by_uid"].get(uid, []))}
+
+
+def passage(uid: str) -> dict:
+    """出典の本文。例題なら解答も、解答なら例題も並べる。"""
+    d = data()
+    if uid not in d["by"]:
+        raise KeyError(uid)
+    a = d["parent"].get(uid, uid)
+    group = [a, d["partner"][a]] if a in d["partner"] else [uid]
+    loc = d["loc"][uid]
+    parts = []
+    focus = 0
+    for i, x in enumerate(group):
+        if x == uid:
+            focus = i
+        k = d["by"][x].get("kind", "")
+        txt = d["by"][x].get("text", "")
+        parts.append({"uid": x, "kind": k, "md": txt,
+                      "figures": [{"id": f["id"], "path": f["path"], "caption": f["caption"]}
+                                  for f in d["figs_by_uid"].get(x, [])]})
+    head = [loc["sec_no"] or "", loc["sub"] or loc["sec_title"], loc["label"] or ""]
+    return {"title": " ".join(h for h in head if h).strip(), "parts": parts, "focus": focus,
+            "chapter": loc["chapter"], "section": loc["sec_title"]}
+
+
+# ---------------------------------------------------------------------------
+# 検索
+# ---------------------------------------------------------------------------
+
+class UnitSearcher:
+    """全塊を ruri-v3-reranker-310m で並べ替え、例題と解答を組にして上位を返す（ベンチ v2 の rr_all_pair）。"""
+
+    def __init__(self, rerank=None):
+        self._rerank = rerank or _vllm_rerank
+        data()
+
+    def search(self, query: str, top_k: int = 5, generate_answer: bool = False,
+               allow_fail_decompose: bool = False, **_kw) -> dict:
+        d = data()
+        docs = [d["by"][u].get("text", "") for u in d["order"]]
+        scores = self._rerank(query, docs)
+        sc = {d["order"][i]: s for i, s in enumerate(scores)}
+        ranking = pairup(sorted(d["order"], key=lambda u: -sc[u]))
+        results = [result(u, sc[u]) for u in ranking[:top_k]]
+        return {"results": results, "context": "", "knowledge_mode": "units_v2", "ranking": ranking}
+
+
+def _vllm_rerank(query: str, docs: list[str]) -> list[float]:
+    """本番の DeepRAGSearcher と同じ経路（vllm-manager /rerank）で、全文書の点数を返す。"""
+    import deeprag_search as DS
+
+    payload = {"model": os.environ.get("TUTOR_RERANK_MODEL", "cl-nagoya/ruri-v3-reranker-310m"),
+               "query": query, "documents": docs}
+    url = f"{DS.VLLM_MANAGER_URL.rstrip('/')}/rerank"
+    last = None
+    for headers in ({"Authorization": f"Bearer {DS.VLLM_MANAGER_TOKEN}"},
+                    {"Authorization": f"Bearer {DS.LLM_API_KEY}"}):
+        try:
+            res = DS._http_json_post(url, payload, headers=headers, timeout=DS.RERANK_TIMEOUT_SEC)
+            out = [0.0] * len(docs)
+            for r in res.get("results") or []:
+                i = int(r["index"])
+                if i < len(out):
+                    out[i] = float(r["relevance_score"])
+            return out
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+    raise RuntimeError(f"rerank failed: {last}")

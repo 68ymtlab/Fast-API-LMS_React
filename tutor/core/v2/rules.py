@@ -1,0 +1,85 @@
+"""教科書の用語表と食い違う書き方を、規則で見つける（検査 3）。
+
+調査（rag/reports/tutor_v2_det_answer_investigation.md、tutor_v2_think_vs_nothink/）で実際に出た誤りから作った:
+- 行基本変形の番号の取り違え（モデルの事前知識は Ⅰ と Ⅲ が教科書と逆）
+- 「入れ替え（Ⅲ）でも行列式の値は変わらない」
+- 「三角行列（対角成分以外が0）」（それは対角行列）
+- 「ピボットは左下がり」（右下がり）
+見つかったら、正しい書き方を添えて1回だけ書き直させる。規則は見つかった誤りに合わせて足していく。
+"""
+from __future__ import annotations
+
+import re
+
+# 行基本変形の中身の見分け（文の一部から）
+_SWAP = re.compile(r"入れ替|入れかえ|入替|交換|↔|\\leftrightarrow")
+_ADD = re.compile(r"加え|足す|足し|加算|[＋+]\s*\d*\s*×?|行\s*[−\-]\s*\d*\s*×?\s*\d*\s*行")
+_SCALE = re.compile(r"(?<!の)(?:[kｋ]|定数|\d+)\s*倍(?:する|にする|して)|行\s*×\s*\(?[−\-]?\d")
+_KIND = {"Ⅰ": "add", "Ⅱ": "scale", "Ⅲ": "swap"}
+_RIGHT = {"add": "i 行に j 行の k 倍を加える", "scale": "i 行を k 倍する", "swap": "i 行と j 行を入れ替える"}
+_NAME = {"add": "Ⅰ", "scale": "Ⅱ", "swap": "Ⅲ"}
+
+# 「入れ替え（Ⅰ）」「Ⅰ（i 行と j 行を入れ替える）」「Ⅰ: …」の形
+_LABEL_AFTER = re.compile(r"([^。\n（(]{2,30})[（(]\s*(?:行基本変形\s*)?(Ⅰ|Ⅱ|Ⅲ)\s*[）)]")
+_LABEL_BEFORE = re.compile(r"(?:行基本変形|操作)?\s*(Ⅰ|Ⅱ|Ⅲ)\s*(?:[（(]([^）)]{2,30})[）)]|[:：]\s*([^。\n]{2,30}))")
+
+
+def _kind_of(desc: str) -> str | None:
+    d = desc or ""
+    if _SWAP.search(d):
+        return "swap"
+    if _ADD.search(d):
+        return "add"
+    if _SCALE.search(d):
+        return "scale"
+    return None
+
+
+def check(text: str) -> list[dict]:
+    """見つかった食い違い [{rule, found, fix}]。"""
+    t = text or ""
+    out: list[dict] = []
+    seen = set()
+
+    def add(rule, found, fix):
+        key = (rule, found[:40])
+        if key not in seen:
+            seen.add(key)
+            out.append({"rule": rule, "found": found.strip()[:80], "fix": fix})
+
+    for m in _LABEL_AFTER.finditer(t):
+        desc, roman = m.group(1), m.group(2)
+        k = _kind_of(desc[-16:])
+        if k and k != _KIND[roman]:
+            add("row_op_label", m.group(0),
+                f"教科書では「{_RIGHT[k]}」は行基本変形 {_NAME[k]}（{roman} は「{_RIGHT[_KIND[roman]]}」）")
+    for m in _LABEL_BEFORE.finditer(t):
+        roman, desc = m.group(1), (m.group(2) or m.group(3) or "")
+        k = _kind_of(desc[:16])
+        if k and k != _KIND[roman]:
+            add("row_op_label", m.group(0),
+                f"教科書では行基本変形 {roman} は「{_RIGHT[_KIND[roman]]}」（「{_RIGHT[k]}」は {_NAME[k]}）")
+
+    sents = [x for x in re.split(r"[。\n]", t) if x.strip()]
+    for i, sent in enumerate(sents):
+        window = "".join(sents[max(0, i - 2):i + 1])  # 入れ替えの話が直前の文（間に数式の行があってもよい）にある場合も見る
+        mentions_swap = re.search(r"入れ替|入れかえ|交換|Ⅲ", window) or \
+            re.search(r"3\.6[^。]*[（(,，、]\s*3\s*[）)]", sent)  # 定理3.6 (3) は入れ替え
+        if mentions_swap and re.search(r"行列式", sent) and \
+                re.search(r"(値|行列式)は?\s*(?:が)?\s*変わ(?:らない|らず|りません|らなかった)", sent) and \
+                not re.search(r"Ⅰ[^Ⅲ]*変わ[らり]|加え[^。]*変わ[らり]|足[しす][^。]*変わ[らり]", sent) and \
+                not (re.search(r"3\.6\s*[（(]\s*1\s*[）)]", sent) and not re.search(r"[（(,，、]\s*3\s*[）)]", sent)):
+            # 定理3.6 (1)（加える操作）だけを根拠に挙げている文は正しい
+            add("swap_det", sent, "行の入れ替え（Ⅲ）をすると、行列式の値は −1 倍になる（定理3.6 (3)）")
+        if re.search(r"三角行列\s*[（(]\s*対角成分以外", sent) or re.search(r"対角成分以外[^。]{0,12}0[^。]{0,8}三角行列", sent):
+            add("triangular_def", sent, "三角行列は対角成分より下（または上）がすべて 0 の行列。対角成分以外がすべて 0 なのは対角行列")
+        if re.search(r"ピボット[^。]{0,20}左下がり", sent):
+            add("pivot_direction", sent, "階段形のピボット（各行の最初の 0 でない成分）は、下の行ほど右にずれる（右下がり）")
+    return out
+
+
+def feedback(violations: list[dict]) -> str:
+    lines = ["次の書き方は教科書と食い違っています。直して書き直してください（ほかの部分は変えなくてよい）:"]
+    for v in violations:
+        lines.append(f"- 「{v['found']}」→ {v['fix']}")
+    return "\n".join(lines)
