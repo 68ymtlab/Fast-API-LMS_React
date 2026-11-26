@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%226%22 fill=%22%232f5bd3%22/%3E%3C/svg%3E">
+<title>tutor_v2 プレイグラウンド</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/app.js"></script>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="side-head">
+      <div class="brand"><span class="brand-dot"></span>tutor_v2</div>
+      <div class="brand-sub">プレイグラウンド</div>
+    </div>
+    <button id="reset-btn" class="side-btn" type="button">＋ 新しい会話（リセット）</button>
+    <div class="side-section">
+      <div class="side-label">試す質問</div>
+      <ul id="samples"></ul>
+    </div>
+    <div class="side-section">
+      <div class="side-label">図</div>
+      <label class="side-check"><input type="checkbox" id="pref-inline-figs" checked> 回答に教科書の図を入れる</label>
+      <label class="side-check"><input type="checkbox" id="pref-source-figs" checked> 出典に図を表示する</label>
+      <button id="unhide-figs" type="button" class="side-link" hidden>隠した図を元に戻す（<span id="hidden-count">0</span>）</button>
+    </div>
+    <div class="side-foot">
+      <div id="backend-status" class="backend-status">バックエンド: 確認中…</div>
+      <div class="session-line">セッション: <code id="session-id"></code></div>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header id="topbar">
+      <div class="title">AI チューター（第2版の設計を試す）</div>
+      <div class="top-actions">
+        <button id="debug-toggle" type="button" class="pill-btn" aria-pressed="false">デバッグ表示</button>
+      </div>
+    </header>
+
+    <div id="scroll">
+      <div id="messages" class="column"></div>
+    </div>
+
+    <div id="composer-wrap">
+      <div class="column">
+        <div id="grid-panel" class="grid-panel" hidden>
+          <div class="grid-head">
+            <span class="grid-title">行列を入力</span>
+            <label>名前 <input id="grid-name" value="A" maxlength="3" class="grid-small"></label>
+            <label>行 <select id="grid-rows"></select></label>
+            <label>列 <select id="grid-cols"></select></label>
+            <label>操作
+              <select id="grid-op">
+                <option value="">（指定しない）</option>
+                <option value="det">行列式</option>
+                <option value="inverse">逆行列</option>
+                <option value="rank">階数</option>
+                <option value="solve">連立方程式を解く（拡大係数行列）</option>
+                <option value="eigen">固有値・固有ベクトル</option>
+                <option value="diagonalize">対角化</option>
+              </select>
+            </label>
+            <button id="grid-close" type="button" class="icon-btn" title="閉じる">×</button>
+          </div>
+          <div class="grid-body">
+            <div id="grid-cells" class="grid-cells"></div>
+            <div class="grid-side">
+              <div id="grid-preview" class="grid-preview"></div>
+              <div class="grid-hint">整数・分数（3/4）・小数（0.5）・文字（a, -2a）が使えます。Tab で次のマスへ。</div>
+              <div class="grid-paste">
+                <input id="grid-paste" placeholder="まとめて貼る: 1 2 3 / 2 5 3 / 1 0 8">
+                <button id="grid-paste-btn" type="button" class="pill-btn">反映</button>
+              </div>
+            </div>
+          </div>
+          <div class="grid-foot">
+            <span id="grid-error" class="grid-error"></span>
+            <button id="grid-clear" type="button" class="pill-btn">クリア</button>
+            <button id="grid-send" type="button" class="primary-btn">この行列を送る</button>
+          </div>
+        </div>
+
+        <form id="composer">
+          <button id="grid-open" type="button" class="grid-open-btn" title="行列を入力">▦ 行列を入力</button>
+          <textarea id="input" rows="1" placeholder="質問を書いてください（Enter で送信、Shift+Enter で改行）"></textarea>
+          <button id="send-btn" type="submit" class="send-btn" title="送信">↑</button>
+        </form>
+        <p class="footnote">AI は間違えることがあります。大事な所は教科書で確かめてください。</p>
+      </div>
+    </div>
+  </main>
+
+  <aside id="source" hidden>
+    <div class="debug-head">
+      <span>出典</span>
+      <span id="source-title" class="debug-turn"></span>
+      <button id="source-close" type="button" class="icon-btn" title="閉じる">×</button>
+    </div>
+    <div id="source-body" class="source-body"></div>
+  </aside>
+
+  <aside id="debug" hidden>
+    <div class="debug-head">
+      <span>デバッグ</span>
+      <span id="debug-turn" class="debug-turn"></span>
+      <button id="debug-close" type="button" class="icon-btn" title="閉じる">×</button>
+    </div>
+    <div id="debug-summary" class="debug-summary"></div>
+    <div class="debug-tabs">
+      <button type="button" data-tab="debug" class="active">debug</button>
+      <button type="button" data-tab="response">応答全体</button>
+      <button type="button" data-tab="request">要求</button>
+      <button type="button" data-tab="state">状態</button>
+    </div>
+    <pre id="debug-json" class="debug-json"></pre>
+  </aside>
+</div>
+</body>
+</html>
