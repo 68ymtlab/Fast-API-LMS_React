@@ -65,7 +65,7 @@ class DetTextbookTest(unittest.TestCase):
         s = res.steps
         self.assertEqual(s[0].ops, ["2行 + 1行 × (−1)", "3行 + 1行 × (−1)", "4行 + 1行 × (−1)"])
         self.assertEqual(s[1].after, [["2", "2", "2"], ["2", "4", "4"], ["2", "4", "6"]])
-        self.assertEqual(s[2].ops[:3], ["2 ↶ 1行", "2 ↶ 2行", "2 ↶ 3行"])
+        self.assertEqual(s[2].ops[:3], ["1行から 2 をくくり出す（2 ↶ 1行）", "2行から 2 をくくり出す（2 ↶ 2行）", "3行から 2 をくくり出す（2 ↶ 3行）"])
         self.assertIn("2 × 2 × 2 = 8", s[2].ops[3])
         self.assertEqual(s[2].value, "8")
         self.assertEqual(s[2].after, [["1", "1", "1"], ["1", "2", "2"], ["1", "2", "3"]])

@@ -372,6 +372,10 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         return ctx.short(MSG_CHECK_WORK, "check_work_without_object")
 
     ok, why = CL.gate(st, tj, text)
+    if ok and tj.get("term_only"):
+        # 用語の意味だけを聞く質問は、聞き返さずに答える（一行の定義と選択肢だけだと、普段の生成AIと比べて
+        # 一度で答えが得られず、速さ・分かりやすさで負ける）。続きの方向は回答の後の「もっと詳しく」で深められる
+        ok, why = False, "term_only_answer_directly"
     if ok:  # 教科書に一度も出てこない用語なら、教科書の節を選択肢にした聞き返しはしない（判定で「教科書外」になる）
         from . import units as UN
 

@@ -14,6 +14,9 @@ from __future__ import annotations
 from . import cite
 
 SCORE_GATE = 0.05
+# 検索の 1 位がこれ以上なのに「none」と判定されたら「partial」にする（教科書の関連する内容で答え、足りない所だけを知らせる）。
+# 例：「固有値が重解のときは」「行列式が 0 の意味」で、関連の強い節（0.8〜0.99）があるのに「教科書外」と知らせていた
+STRONG_SCORE = 0.8
 MAX_CHARS_PER_UNIT = 1500
 
 SYSTEM = """あなたは、教科書の抜粋に質問の答えが書かれているかを判定する係です。答えを作る必要はありません。
@@ -65,6 +68,10 @@ def judge(llm, question: str, results: list[dict]) -> dict:
     verdict = d["verdict"]
     if verdict in ("full", "partial") and not sup:
         sup = [0]
+    if verdict == "none" and r0_has_score(results) and top >= STRONG_SCORE:
+        strong = [i for i, r in enumerate(results[:3]) if float(r.get("rerank_score") or 0) >= STRONG_SCORE]
+        return {"verdict": "partial", "support": strong[:2] or [0], "missing": (d.get("missing") or "").strip()[:80],
+                "gated": f"none_with_strong_hit>={STRONG_SCORE}", "top_score": top}
     if verdict == "none":
         sup = []
     return {"verdict": verdict, "support": sup[:2], "missing": (d.get("missing") or "").strip()[:80],

@@ -20,9 +20,9 @@ from .verify import (
     remove_forbidden,
 )
 
-# 回答の長さ：書く前の指示で 500 字程度を目安にし、超えたときの書き直しは 700 字から（上限だけ下げると書き直しが増えて遅くなる）
-CHAR_LIMIT = 700
-DETAIL_LIMIT = 800  # 「もっと詳しく」の書き直し
+# 回答の長さ：書く前の指示で 500〜800 字を目安にし、超えたときの書き直しは 900 字から（上限だけ下げると書き直しが増えて遅くなる）
+CHAR_LIMIT = 900
+DETAIL_LIMIT = 1100  # 「もっと詳しく」の書き直し
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 OP_JA = {
     "det": "行列式", "inverse": "逆行列", "solve": "連立1次方程式の解", "rank": "rank（階数）",
@@ -126,7 +126,11 @@ def placeholders(problem: ExtractedProblem, res: CalcResult) -> dict[str, tuple[
     ph["answer_text"] = (res.answer, "text")
     checks = _human_checks(res)
     # 検算は完結した文にする（「答えは −2 です。1行目で余因子展開しても −2。」のように切れた文にならないように）
-    ph["check"] = ("（検算：" + "。".join(f"{c} になります" for c in checks[:2]) + "。）", "text") if checks else ("", "text")
+    def _sent(c: str) -> str:
+        # 「…しても 0」のように値で終わるなら「になります」を足す。「…成り立つ」「…になる」のように文で終わるならそのまま
+        return c if re.search(r"(?:る|つ|た|い|す|ます)$", c) else f"{c} になります"
+
+    ph["check"] = ("（検算：" + "。".join(_sent(c) for c in checks[:2]) + "。）", "text") if checks else ("", "text")
     return ph
 
 

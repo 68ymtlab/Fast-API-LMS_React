@@ -246,9 +246,20 @@ def for_calc(problem: ExtractedProblem, res) -> dict | None:
 # モデルへの指示と、前後の文の確かめ
 # ---------------------------------------------------------------------------
 
+def _example_desc(plan: dict) -> str:
+    d = plan.get("data") or {}
+    if d.get("A"):
+        A = d["A"]
+        return "A = (" + " / ".join(" ".join(_num(x) for x in row) for row in A) + ")"
+    steps = d.get("steps") or []
+    return steps[0].get("text", "") if steps else ""
+
+
 def prompt_block(plan: dict) -> str:
+    ex = _example_desc(plan)
     return "\n".join([
         f"システムが描いた図（必ず1回使う）: [[fig:{plan['id']}]] … {plan['caption']}",
+        f"  図の例: {ex}（図の中にも表示される）。図の数（交点・固有値など）を、本文の別の例の答えとして書かない。",
         f"  見るポイント: {plan['look']}",
         f"  分かること: {plan['learn']}",
         "図の使い方:",

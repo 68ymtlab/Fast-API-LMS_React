@@ -7,12 +7,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 
+from v2 import figures as FG  # noqa: E402
 from v2 import mathtext as MT  # noqa: E402
 from v2 import rules as RL  # noqa: E402
 
 
 def rules_of(text: str) -> set[str]:
     return {v["rule"] for v in RL.check(text)}
+
+
+class FigureListTests(unittest.TestCase):
+    def test_template_figure_candidates_are_skipped(self):
+        # 例の数が合わず作り直す経路で、システムが描く図（ref が無い）が混ざっても落ちない
+        cands = [{"id": "F28", "caption": "教科書の図", "ref": 1}, {"id": "T1", "caption": "動く図", "template": True}]
+        out = FG.context_lines(cands)
+        self.assertIn("F28", out)
+        self.assertNotIn("T1", out)
+        self.assertEqual(FG.context_lines([{"id": "T1", "caption": "動く図", "template": True}]), "")
 
 
 class TermRuleTests(unittest.TestCase):

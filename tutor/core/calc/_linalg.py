@@ -417,7 +417,8 @@ def det_textbook(M, rec: Recorder | None):
             ks = {g for _, g in facs}
             label = (f"{rows_txt}から共通因子 {facs[0][1]} をくくり出す" if len(ks) == 1
                      else f"{rows_txt}から共通因子をくくり出す")
-            ops = [f"{g} ↶ {i + 1}行" for i, g in facs]
+            # 教科書の記法「k ↶ i行」に、言葉の説明を添える（記号だけでは学生に読めない）
+            ops = [f"{i + 1}行から {g} をくくり出す（{g} ↶ {i + 1}行）" for i, g in facs]
             if F != facs[0][1]:
                 parts = ([paren(F_before)] if F_before != 1 else []) + [str(g) for _, g in facs]
                 ops.append(f"前に出る数：{' × '.join(parts)} = {disp(F)}")
@@ -449,7 +450,7 @@ def det_textbook(M, rec: Recorder | None):
                 k = ch[1]
                 cur[0] = [simp(x / k) for x in cur[0]]
                 F = simp(F * k)
-                add(f"1行から {disp(k)} をくくり出して (1,1) 成分を1にする", [f"{disp(k)} ↶ 1行", f"前に出る数：{disp(F)}"],
+                add(f"1行から {disp(k)} をくくり出して (1,1) 成分を1にする", [f"1行から {disp(k)} をくくり出す（{disp(k)} ↶ 1行）", f"前に出る数：{disp(F)}"],
                     before, cur, value=fmt(F))
             elif ch[0] == "add":
                 j, k = ch[1], ch[2]

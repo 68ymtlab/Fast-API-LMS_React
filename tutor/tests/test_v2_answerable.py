@@ -39,10 +39,15 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(llm.calls[0]["kwargs"]["temperature"], 0.0)
 
     def test_none_has_no_support_and_full_without_support_gets_top(self):
-        d = AJ.judge(LLM(FakeLLM(answerable=verdict("none", [1])), "m"), "q", [unit("V1", .9)])
-        self.assertEqual(d["support"], [])
+        d = AJ.judge(LLM(FakeLLM(answerable=verdict("none", [1])), "m"), "q", [unit("V1", .5)])
+        self.assertEqual((d["verdict"], d["support"]), ("none", []))
         d = AJ.judge(LLM(FakeLLM(answerable=verdict("full", [])), "m"), "q", [unit("V1", .9)])
         self.assertEqual(d["support"], [0])
+
+    def test_none_with_strong_hit_becomes_partial(self):
+        # 関連の強い塊（0.8 以上）があるのに「none」なら、教科書の内容で答えて足りない所だけを知らせる
+        d = AJ.judge(LLM(FakeLLM(answerable=verdict("none", [])), "m"), "q", [unit("V1", .95), unit("V2", .85), unit("V3", .3)])
+        self.assertEqual((d["verdict"], d["support"]), ("partial", [0, 1]))
 
     def test_judge_failure_falls_back_to_partial(self):
         d = AJ.judge(LLM(FakeLLM(answerable="これはJSONではない"), "m"), "q", [unit("V1", .9)])

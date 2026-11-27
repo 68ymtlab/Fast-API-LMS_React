@@ -31,6 +31,7 @@ def candidates(results: list[dict], hidden: set[str] | frozenset = frozenset()) 
 
 def context_lines(cands: list[dict]) -> str:
     """モデルに渡す図の一覧（抜粋の番号つき）。"""
+    cands = [f for f in cands if not f.get("template") and "ref" in f]  # システムが描く図は figplan が別に渡す
     if not cands:
         return ""
     lines = ["使ってよい教科書の図（中身は説明文のとおり。役に立つときだけ使う）:"]

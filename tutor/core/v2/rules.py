@@ -63,6 +63,9 @@ def check(text: str) -> list[dict]:
     if re.search(r"\|\|\s*[A-Z]\s*\|\|", t):
         add("abs_det", re.search(r"[^。\n]{0,30}\|\|\s*[A-Z]\s*\|\|[^。\n]{0,10}", t).group(0),
             "行列式の絶対値は ||A|| と書かない（ノルムに見える）。「|A| の絶対値」と言葉で書く")
+    m_foreign = re.search(r"[^\n]{0,20}[\uac00-\ud7af\u1100-\u11ff\u0400-\u04ff\u0e00-\u0e7f][^\n]{0,10}", t)
+    if m_foreign:
+        add("foreign_script", m_foreign.group(0), "日本語以外の文字（韓国語など）が混ざっている。日本語で書く")
     sents = [x for x in re.split(r"[。\n]", t) if x.strip()]
     for i, sent in enumerate(sents):
         window = "".join(sents[max(0, i - 2):i + 1])  # 入れ替えの話が直前の文（間に数式の行があってもよい）にある場合も見る

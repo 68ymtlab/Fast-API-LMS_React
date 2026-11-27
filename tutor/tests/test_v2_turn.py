@@ -136,8 +136,9 @@ def classify_json(**over) -> str:
     return json.dumps(d, ensure_ascii=False)
 
 
+# 何を聞きたいかがはっきりしない質問（用語だけの質問は、聞き返さずに答えるので term_only=False）
 EIGEN_TERM = classify_json(
-    goal="other", goal_clear=False, term_only=True, topic="固有値", search_query="固有値",
+    goal="other", goal_clear=False, term_only=False, topic="固有値", search_query="固有値",
     interpretations=[
         {"label": "Ax=λx が図で何を意味するか", "query": "固有値 意味 Ax=λx", "goal": "image"},
         {"label": "固有方程式で固有値を求める手順", "query": "固有値 求め方 固有方程式", "goal": "procedure"},

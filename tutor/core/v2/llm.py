@@ -30,13 +30,15 @@ def default_model() -> str:
     return LLM_MODEL
 
 
-def _extra_body(response_format: dict | None) -> dict[str, Any]:
+def _extra_body(response_format: dict | None, thinking: bool = False) -> dict[str, Any]:
     try:
         from deeprag_search import LLM_EXTRA_BODY
         extra = dict(LLM_EXTRA_BODY)
     except Exception:  # noqa: BLE001 - 依存が読めない環境（テスト）でも thinking は切る
         extra = {"chat_template_kwargs": {"enable_thinking": False}}
     extra.setdefault("chat_template_kwargs", {"enable_thinking": False})
+    if thinking:  # 考える設定（誤りの確認など、時間をかけてよい仕事だけ）
+        extra["chat_template_kwargs"] = {**extra["chat_template_kwargs"], "enable_thinking": True}
     if response_format is not None:
         extra["response_format"] = response_format
     return extra
@@ -67,7 +69,8 @@ class LLM:
         return self._model
 
     def text(self, task: str, system: str, user: str, *, max_tokens: int = 1200,
-             temperature: float = 0.2, response_format: dict | None = None, on_delta=None) -> str:
+             temperature: float = 0.2, response_format: dict | None = None, on_delta=None,
+             thinking: bool = False) -> str:
         """on_delta: 書いている途中の本文（思考の部分を除いた、その時点までの全文）を受け取る関数。0.25 秒ごとに呼ぶ。"""
         t0 = time.monotonic()
         stream = self.client.chat.completions.create(
@@ -77,7 +80,7 @@ class LLM:
             temperature=temperature,
             max_tokens=max_tokens,
             stream=True,
-            extra_body=_extra_body(response_format),
+            extra_body=_extra_body(response_format, thinking),
         )
         parts: list[str] = []
         last_emit = 0.0
