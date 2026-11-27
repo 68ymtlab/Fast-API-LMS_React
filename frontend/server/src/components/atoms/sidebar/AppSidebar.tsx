@@ -1,8 +1,8 @@
 import { ChevronUp, LogOut, User2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type FC, memo, useEffect, useState } from "react";
 import { signOut } from "next-auth/react";
+import { type FC, memo, useEffect, useState } from "react";
 
 import {
 	DropdownMenu,
@@ -123,12 +123,16 @@ export const AppSidebar: FC<Props> = memo((props) => {
 		<Sidebar>
 			<SidebarContent className={showGroupLabels ? "pt-3 gap-2" : "pt-3 gap-0"}>
 				{showGroupLabels ? (
-					contentGroups.map((group, groupIndex) => renderGroup(group, groupIndex))
+					contentGroups.map((group, groupIndex) =>
+						renderGroup(group, groupIndex),
+					)
 				) : (
 					<SidebarGroup className="p-0">
 						<SidebarGroupContent>
 							<SidebarMenu className="gap-2">
-								{renderMenuItems(contentGroups.flatMap((group) => group.groupItems))}
+								{renderMenuItems(
+									contentGroups.flatMap((group) => group.groupItems),
+								)}
 							</SidebarMenu>
 						</SidebarGroupContent>
 					</SidebarGroup>
@@ -145,7 +149,9 @@ export const AppSidebar: FC<Props> = memo((props) => {
 								<SidebarMenuButton className="h-9 px-2.5 justify-start">
 									<User2 className="size-4 shrink-0" />
 									<span className="leading-none">
-										{userProfile?.display_name || userProfile?.username || "ユーザー"}
+										{userProfile?.display_name ||
+											userProfile?.username ||
+											"ユーザー"}
 									</span>
 									<ChevronUp className="ml-auto" />
 								</SidebarMenuButton>

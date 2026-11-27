@@ -125,6 +125,7 @@ export const StudentBreadcrumbInline = memo(() => {
 
 			{/* ホーム */}
 			<button
+				type="button"
 				onClick={() => router.push("/home")}
 				className="flex items-center gap-1 hover:text-gray-600 transition-colors"
 			>
@@ -148,14 +149,17 @@ export const StudentBreadcrumbInline = memo(() => {
 				<>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<button
+						type="button"
 						onClick={() => router.push(`/course/${paths[1]}`)}
 						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
 					>
-						<Book className="size-3.5" />コース
+						<Book className="size-3.5" />
+						コース
 					</button>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<FileText className="size-3.5" />課題提出
+						<FileText className="size-3.5" />
+						課題提出
 					</span>
 				</>
 			)}
@@ -165,14 +169,17 @@ export const StudentBreadcrumbInline = memo(() => {
 				<>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<button
+						type="button"
 						onClick={() => router.push(`/course/${courseId}`)}
 						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
 					>
-						<Book className="size-3.5" />コース
+						<Book className="size-3.5" />
+						コース
 					</button>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<FileText className="size-3.5" />教科書ページ
+						<FileText className="size-3.5" />
+						教科書ページ
 					</span>
 				</>
 			)}
@@ -182,145 +189,195 @@ export const StudentBreadcrumbInline = memo(() => {
 				<>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<button
+						type="button"
 						onClick={() => router.push(`/course/${paths[1]}`)}
 						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
 					>
-						<Book className="size-3.5" />コース
+						<Book className="size-3.5" />
+						コース
 					</button>
 					{courseId && currentLessonId && (
 						<>
 							<ChevronRight className="size-3.5 mx-0.5" />
 							<button
-								onClick={() => router.push(`/lesson/${courseId}/${currentLessonId}/1`)}
+								type="button"
+								onClick={() =>
+									router.push(`/lesson/${courseId}/${currentLessonId}/1`)
+								}
 								className="flex items-center gap-1 hover:text-gray-600 transition-colors"
 							>
-								<FileText className="size-3.5" />教科書ページ
+								<FileText className="size-3.5" />
+								教科書ページ
 							</button>
 						</>
 					)}
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<ListChecks className="size-3.5" />演習問題一覧
+						<ListChecks className="size-3.5" />
+						演習問題一覧
 					</span>
 				</>
 			)}
 
 			{/* /weekflows/[course_id]/[week_id]/set/[set_id]（演習セット） */}
-			{paths[0] === "weekflows" && paths[1] && paths[2] && paths[3] === "set" && paths[4] && (
-				<>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<button
-						type="button"
-						onClick={() => router.push(`/course/${paths[1]}`)}
-						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-					>
-						<Book className="size-3.5" />コース
-					</button>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<button
-						type="button"
-						onClick={() => router.push(`/weekflows/${paths[1]}/${paths[2]}`)}
-						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-					>
-						<ListChecks className="size-3.5" />演習問題一覧
-					</button>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<ListChecks className="size-3.5" />演習問題
-					</span>
-				</>
-			)}
+			{paths[0] === "weekflows" &&
+				paths[1] &&
+				paths[2] &&
+				paths[3] === "set" &&
+				paths[4] && (
+					<>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<button
+							type="button"
+							onClick={() => router.push(`/course/${paths[1]}`)}
+							className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+						>
+							<Book className="size-3.5" />
+							コース
+						</button>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<button
+							type="button"
+							onClick={() => router.push(`/weekflows/${paths[1]}/${paths[2]}`)}
+							className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+						>
+							<ListChecks className="size-3.5" />
+							演習問題一覧
+						</button>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<span className="flex items-center gap-1 text-gray-600 font-medium">
+							<ListChecks className="size-3.5" />
+							演習問題
+						</span>
+					</>
+				)}
 
 			{/* /weekflows/[course_id]/[week_id]/[flow_id]/session */}
-			{paths[0] === "weekflows" && paths[1] && paths[2] && paths[3] && paths[4] === "session" && (
-				<>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<button
-						onClick={() => router.push(`/course/${paths[1]}`)}
-						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-					>
-						<Book className="size-3.5" />コース
-					</button>
-					{courseId && currentLessonId && (
-						<>
-							<ChevronRight className="size-3.5 mx-0.5" />
-							<button
-								onClick={() => router.push(`/lesson/${courseId}/${currentLessonId}/1`)}
-								className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-							>
-								<FileText className="size-3.5" />教科書ページ
-							</button>
-						</>
-					)}
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<button
-						onClick={() => router.push(`/weekflows/${paths[1]}/${paths[2]}`)}
-						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-					>
-						<ListChecks className="size-3.5" />演習問題一覧
-					</button>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<Pencil className="size-3.5" />演習問題
-					</span>
-				</>
-			)}
+			{paths[0] === "weekflows" &&
+				paths[1] &&
+				paths[2] &&
+				paths[3] &&
+				paths[4] === "session" && (
+					<>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<button
+							type="button"
+							onClick={() => router.push(`/course/${paths[1]}`)}
+							className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+						>
+							<Book className="size-3.5" />
+							コース
+						</button>
+						{courseId && currentLessonId && (
+							<>
+								<ChevronRight className="size-3.5 mx-0.5" />
+								<button
+									type="button"
+									onClick={() =>
+										router.push(`/lesson/${courseId}/${currentLessonId}/1`)
+									}
+									className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+								>
+									<FileText className="size-3.5" />
+									教科書ページ
+								</button>
+							</>
+						)}
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<button
+							type="button"
+							onClick={() => router.push(`/weekflows/${paths[1]}/${paths[2]}`)}
+							className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+						>
+							<ListChecks className="size-3.5" />
+							演習問題一覧
+						</button>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<span className="flex items-center gap-1 text-gray-600 font-medium">
+							<Pencil className="size-3.5" />
+							演習問題
+						</span>
+					</>
+				)}
 
 			{/* /weekflows/[course_id]/[week_id]/[flow_id]/completion/[session_id] */}
-			{paths[0] === "weekflows" && paths[1] && paths[2] && paths[3] && paths[4] === "completion" && paths[5] && (
-				<>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<button
-						onClick={() => router.push(`/course/${paths[1]}`)}
-						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-					>
-						<Book className="size-3.5" />コース
-					</button>
-					{courseId && currentLessonId && (
-						<>
-							<ChevronRight className="size-3.5 mx-0.5" />
-							<button
-								onClick={() => router.push(`/lesson/${courseId}/${currentLessonId}/1`)}
-								className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-							>
-								<FileText className="size-3.5" />教科書ページ
-							</button>
-						</>
-					)}
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<button
-						onClick={() => router.push(`/weekflows/${paths[1]}/${paths[2]}`)}
-						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-					>
-						<ListChecks className="size-3.5" />演習問題一覧
-					</button>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<button
-						onClick={() => router.push(`/weekflows/${paths[1]}/${paths[2]}/${paths[3]}/session`)}
-						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
-					>
-						<Pencil className="size-3.5" />演習問題
-					</button>
-					<ChevronRight className="size-3.5 mx-0.5" />
-					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<MessageCircle className="size-3.5" />フィードバック
-					</span>
-				</>
-			)}
+			{paths[0] === "weekflows" &&
+				paths[1] &&
+				paths[2] &&
+				paths[3] &&
+				paths[4] === "completion" &&
+				paths[5] && (
+					<>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<button
+							type="button"
+							onClick={() => router.push(`/course/${paths[1]}`)}
+							className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+						>
+							<Book className="size-3.5" />
+							コース
+						</button>
+						{courseId && currentLessonId && (
+							<>
+								<ChevronRight className="size-3.5 mx-0.5" />
+								<button
+									type="button"
+									onClick={() =>
+										router.push(`/lesson/${courseId}/${currentLessonId}/1`)
+									}
+									className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+								>
+									<FileText className="size-3.5" />
+									教科書ページ
+								</button>
+							</>
+						)}
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<button
+							type="button"
+							onClick={() => router.push(`/weekflows/${paths[1]}/${paths[2]}`)}
+							className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+						>
+							<ListChecks className="size-3.5" />
+							演習問題一覧
+						</button>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<button
+							type="button"
+							onClick={() =>
+								router.push(
+									`/weekflows/${paths[1]}/${paths[2]}/${paths[3]}/session`,
+								)
+							}
+							className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+						>
+							<Pencil className="size-3.5" />
+							演習問題
+						</button>
+						<ChevronRight className="size-3.5 mx-0.5" />
+						<span className="flex items-center gap-1 text-gray-600 font-medium">
+							<MessageCircle className="size-3.5" />
+							フィードバック
+						</span>
+					</>
+				)}
 
 			{/* /coursescore/[course_id] */}
 			{paths[0] === "coursescore" && paths[1] && (
 				<>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<button
+						type="button"
 						onClick={() => router.push(`/course/${paths[1]}`)}
 						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
 					>
-						<Book className="size-3.5" />コース
+						<Book className="size-3.5" />
+						コース
 					</button>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<BarChart2 className="size-3.5" />学習状況照会
+						<BarChart2 className="size-3.5" />
+						学習状況照会
 					</span>
 				</>
 			)}
@@ -330,7 +387,8 @@ export const StudentBreadcrumbInline = memo(() => {
 				<>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<Users className="size-3.5" />プロフィール
+						<Users className="size-3.5" />
+						プロフィール
 					</span>
 				</>
 			)}
@@ -340,7 +398,8 @@ export const StudentBreadcrumbInline = memo(() => {
 				<>
 					<ChevronRight className="size-3.5 mx-0.5" />
 					<span className="flex items-center gap-1 text-gray-600 font-medium">
-						<Settings className="size-3.5" />設定
+						<Settings className="size-3.5" />
+						設定
 					</span>
 				</>
 			)}
@@ -348,22 +407,20 @@ export const StudentBreadcrumbInline = memo(() => {
 	);
 });
 
-const StudentLayoutInner = memo(
-	({ children }: { children: ReactNode }) => {
-		return (
-			<div className="flex min-h-screen">
-				{/* min-h-screen: 長いページでも背景が途中で切れないようにする（以前は h-screen） */}
-				<AppSidebar sidebarGroups={sidebarGroups} />
-				<SidebarInset className="bg-gray-100">
-					{/* 各ページの min-h-screen にヘッダー分(3rem)が足されて常に少しスクロールしていたのを防ぐ */}
-					<main className="flex-1 w-full min-w-0 pt-12 [&_.min-h-screen]:min-h-[calc(100dvh-3rem)]">
-						{children}
-					</main>
-				</SidebarInset>
-			</div>
-		);
-	},
-);
+const StudentLayoutInner = memo(({ children }: { children: ReactNode }) => {
+	return (
+		<div className="flex min-h-screen">
+			{/* min-h-screen: 長いページでも背景が途中で切れないようにする（以前は h-screen） */}
+			<AppSidebar sidebarGroups={sidebarGroups} />
+			<SidebarInset className="bg-gray-100">
+				{/* 各ページの min-h-screen にヘッダー分(3rem)が足されて常に少しスクロールしていたのを防ぐ */}
+				<main className="flex-1 w-full min-w-0 pt-12 [&_.min-h-screen]:min-h-[calc(100dvh-3rem)]">
+					{children}
+				</main>
+			</SidebarInset>
+		</div>
+	);
+});
 
 const StudentLayout = memo(({ children }: { children: ReactNode }) => {
 	return (

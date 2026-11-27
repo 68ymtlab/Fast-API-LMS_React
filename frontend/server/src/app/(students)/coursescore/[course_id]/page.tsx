@@ -258,7 +258,9 @@ const Page = () => {
 	}, [scoreValues]);
 
 	const latestAttempt = lineData.at(-1);
-	const latestScore = latestAttempt ? Number.parseFloat(latestAttempt.grade) : null;
+	const latestScore = latestAttempt
+		? Number.parseFloat(latestAttempt.grade)
+		: null;
 	const hasBarData = barLabels.length > 0 && scoreValues.length > 0;
 	const hasTrendData = lineData.length > 0;
 
@@ -508,7 +510,9 @@ const Page = () => {
 									</CardHeader>
 									<CardContent>
 										<p className="text-2xl font-semibold text-slate-900">
-											{averageScore !== null ? formatPercent(averageScore) : "-"}
+											{averageScore !== null
+												? formatPercent(averageScore)
+												: "-"}
 										</p>
 									</CardContent>
 								</Card>

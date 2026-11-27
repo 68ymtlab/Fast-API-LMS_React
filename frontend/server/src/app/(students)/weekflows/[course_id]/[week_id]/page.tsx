@@ -97,39 +97,35 @@ const WeekFlowsPage = () => {
 
 	if (sessionError) {
 		return (
-			<>
-				<main>
-					<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
-						<div className="container mx-auto px-4 py-8">
-							<h2 className="text-2xl font-bold text-red-600 mb-4">
-								セッションエラー
-							</h2>
-							<p>ログインが必要です。</p>
-						</div>
+			<main>
+				<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
+					<div className="container mx-auto px-4 py-8">
+						<h2 className="text-2xl font-bold text-red-600 mb-4">
+							セッションエラー
+						</h2>
+						<p>ログインが必要です。</p>
 					</div>
-				</main>
-			</>
+				</div>
+			</main>
 		);
 	}
 
 	if (loading) {
 		return (
-			<>
-				<main>
-					<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
-						<div className="container mx-auto px-4 py-8">
-							<p>読み込み中...</p>
-						</div>
+			<main>
+				<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
+					<div className="container mx-auto px-4 py-8">
+						<p>読み込み中...</p>
 					</div>
-				</main>
-			</>
+				</div>
+			</main>
 		);
 	}
 
 	return (
 		<>
-			<TcAccessTime 
-				page="student_weekflows" 
+			<TcAccessTime
+				page="student_weekflows"
 				details={JSON.stringify({ course_id, week_id })}
 			/>
 			<main>
@@ -145,7 +141,9 @@ const WeekFlowsPage = () => {
 										: `第${week.lesson_number}回`}
 								</p>
 							)}
-							<h1 className="text-2xl sm:text-3xl font-bold mb-2">演習問題一覧</h1>
+							<h1 className="text-2xl sm:text-3xl font-bold mb-2">
+								演習問題一覧
+							</h1>
 							<p className="text-sm text-gray-600">
 								演習セットはこのコース全体で共通です。
 							</p>
@@ -155,11 +153,17 @@ const WeekFlowsPage = () => {
 						<div className="space-y-6">
 							{setsError ? (
 								<Card className="w-full">
-									<CardContent className="pt-6 flex flex-col items-center gap-3" role="alert">
+									<CardContent
+										className="pt-6 flex flex-col items-center gap-3"
+										role="alert"
+									>
 										<p className="text-center text-red-700">
 											演習セットを読み込めませんでした。通信環境を確認して、もう一度お試しください。
 										</p>
-										<Button variant="outline" onClick={() => setReloadKey((k) => k + 1)}>
+										<Button
+											variant="outline"
+											onClick={() => setReloadKey((k) => k + 1)}
+										>
 											再読み込み
 										</Button>
 									</CardContent>
@@ -168,7 +172,9 @@ const WeekFlowsPage = () => {
 								exerciseSets.map((set, index) => (
 									<Card key={set.id} className="w-full">
 										<CardHeader>
-											<CardTitle>{set.title || `演習セット${index + 1}`}</CardTitle>
+											<CardTitle>
+												{set.title || `演習セット${index + 1}`}
+											</CardTitle>
 											<CardDescription>
 												{set.description || "演習セットの説明がありません"}
 											</CardDescription>
@@ -180,17 +186,23 @@ const WeekFlowsPage = () => {
 												</p>
 												{set.due_date && (
 													<p className="text-sm font-medium text-red-500">
-														回答期限: {new Date(set.due_date).toLocaleString("ja-JP")}
-														{new Date(set.due_date) < new Date() && " (期限切れ)"}
+														回答期限:{" "}
+														{new Date(set.due_date).toLocaleString("ja-JP")}
+														{new Date(set.due_date) < new Date() &&
+															" (期限切れ)"}
 													</p>
 												)}
 											</div>
 											<Button
 												onClick={() => handleStartSet(set.id)}
-												disabled={!!set.due_date && new Date(set.due_date) < new Date()}
+												disabled={
+													!!set.due_date && new Date(set.due_date) < new Date()
+												}
 												className="w-auto max-sm:h-11"
 											>
-												{!!set.due_date && new Date(set.due_date) < new Date() ? "解答期限切れ" : "このセットを解く"}
+												{!!set.due_date && new Date(set.due_date) < new Date()
+													? "解答期限切れ"
+													: "このセットを解く"}
 											</Button>
 										</CardContent>
 									</Card>

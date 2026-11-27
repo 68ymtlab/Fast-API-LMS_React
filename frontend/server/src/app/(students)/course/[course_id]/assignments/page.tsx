@@ -85,8 +85,12 @@ export default function StudentAssignmentsPage() {
 	const [lessons, setLessons] = useState<Lesson[]>([]);
 	const [assignments, setAssignments] = useState<Assignment[]>([]);
 	const [loading, setLoading] = useState(true);
-	const [expandedLessons, setExpandedLessons] = useState<Set<number>>(new Set());
-	const [expandedAssignments, setExpandedAssignments] = useState<Set<number>>(new Set());
+	const [expandedLessons, setExpandedLessons] = useState<Set<number>>(
+		new Set(),
+	);
+	const [expandedAssignments, setExpandedAssignments] = useState<Set<number>>(
+		new Set(),
+	);
 	const [expandedAssignmentDetails, setExpandedAssignmentDetails] = useState<
 		Set<number>
 	>(new Set());
@@ -94,8 +98,12 @@ export default function StudentAssignmentsPage() {
 	// 提出用ステート（課題IDごと）
 	const [uploadingId, setUploadingId] = useState<number | null>(null);
 	const [uploadError, setUploadError] = useState<Record<number, string>>({});
-	const [uploadSuccess, setUploadSuccess] = useState<Record<number, boolean>>({});
-	const [selectedFiles, setSelectedFiles] = useState<Record<number, File | null>>({});
+	const [uploadSuccess, setUploadSuccess] = useState<Record<number, boolean>>(
+		{},
+	);
+	const [selectedFiles, setSelectedFiles] = useState<
+		Record<number, File | null>
+	>({});
 	const fileInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
 	// 提出履歴
@@ -104,6 +112,7 @@ export default function StudentAssignmentsPage() {
 	>({});
 	const [historyLoading, setHistoryLoading] = useState<Set<number>>(new Set());
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 取得関数は courseId と state の更新関数しか使わないため、courseId が変わったときだけ取得し直す
 	useEffect(() => {
 		if (courseId) fetchData();
 	}, [courseId]);
@@ -132,13 +141,17 @@ export default function StudentAssignmentsPage() {
 				}
 			}),
 		);
-		setAssignments(all.sort((a, b) => a.display_order - b.display_order) as any);
+		setAssignments(
+			all.sort((a, b) => a.display_order - b.display_order) as any,
+		);
 	};
 
 	const fetchHistory = async (assignmentId: number) => {
 		setHistoryLoading((prev) => new Set(prev).add(assignmentId));
 		try {
-			const res = await axios.get(`/assignments/${assignmentId}/my-submissions`);
+			const res = await axios.get(
+				`/assignments/${assignmentId}/my-submissions`,
+			);
 			setHistoryByAssignment((prev) => ({
 				...prev,
 				[assignmentId]: res.data,
@@ -213,8 +226,7 @@ export default function StudentAssignmentsPage() {
 			const detail = e?.response?.data?.detail;
 			setUploadError((prev) => ({
 				...prev,
-				[a.id]:
-					typeof detail === "string" ? detail : "提出に失敗しました",
+				[a.id]: typeof detail === "string" ? detail : "提出に失敗しました",
 			}));
 		} finally {
 			setUploadingId(null);
@@ -279,7 +291,8 @@ export default function StudentAssignmentsPage() {
 							const submittedInLesson = lAssignments.filter(
 								(a) => !!a.my_submission,
 							).length;
-							const unsubmittedInLesson = lAssignments.length - submittedInLesson;
+							const unsubmittedInLesson =
+								lAssignments.length - submittedInLesson;
 							const isExpanded = expandedLessons.has(lesson.id);
 							return (
 								<Card key={lesson.id} className="shadow-sm">
@@ -324,8 +337,9 @@ export default function StudentAssignmentsPage() {
 													overdue && !a.allow_late_submission;
 												const isUploading = uploadingId === a.id;
 												const isAssignExpanded = expandedAssignments.has(a.id);
-												const isDetailExpanded =
-													expandedAssignmentDetails.has(a.id);
+												const isDetailExpanded = expandedAssignmentDetails.has(
+													a.id,
+												);
 
 												return (
 													<div
@@ -429,7 +443,9 @@ export default function StudentAssignmentsPage() {
 																		setExpandedAssignmentDetails(next);
 																	}}
 																>
-																	{isDetailExpanded ? "詳細を閉じる" : "詳細を表示"}
+																	{isDetailExpanded
+																		? "詳細を閉じる"
+																		: "詳細を表示"}
 																	{isDetailExpanded ? (
 																		<ChevronDown className="w-3 h-3 ml-1" />
 																	) : (
@@ -457,14 +473,23 @@ export default function StudentAssignmentsPage() {
 																				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
 																					<p className="font-semibold text-green-700 flex items-center gap-1">
 																						<CheckCircle className="w-3.5 h-3.5" />
-																						提出済 (第{a.my_submission.submission_number}版)
+																						提出済 (第
+																						{a.my_submission.submission_number}
+																						版)
 																					</p>
 																					<p className="text-gray-600">
 																						{a.my_submission.original_filename}{" "}
-																						({fmtFileSize(a.my_submission.file_size_bytes)})
+																						(
+																						{fmtFileSize(
+																							a.my_submission.file_size_bytes,
+																						)}
+																						)
 																					</p>
 																					<p className="text-gray-500">
-																						提出: {fmtDate(a.my_submission.submitted_at)}
+																						提出:{" "}
+																						{fmtDate(
+																							a.my_submission.submitted_at,
+																						)}
 																					</p>
 																				</div>
 																				{a.my_submission.teacher_comment && (
@@ -477,7 +502,9 @@ export default function StudentAssignmentsPage() {
 																				<Button
 																					size="sm"
 																					variant="outline"
-																					onClick={() => handleDownload(a.my_submission!)}
+																					onClick={() =>
+																						handleDownload(a.my_submission!)
+																					}
 																					className="text-xs"
 																				>
 																					<Download className="w-3.5 h-3.5 mr-1" />
@@ -488,7 +515,9 @@ export default function StudentAssignmentsPage() {
 																					variant="ghost"
 																					className="text-xs text-gray-500"
 																					onClick={async () => {
-																						const next = new Set(expandedAssignments);
+																						const next = new Set(
+																							expandedAssignments,
+																						);
 																						if (isAssignExpanded) {
 																							next.delete(a.id);
 																						} else {
@@ -517,22 +546,26 @@ export default function StudentAssignmentsPage() {
 																						<Loader2 className="w-4 h-4 animate-spin text-gray-400" />
 																					</div>
 																				) : (
-																					(historyByAssignment[a.id] || []).map((h) => (
-																						<div
-																							key={h.id}
-																							className={`flex items-center justify-between text-xs rounded px-2 py-1 ${
-																								h.is_latest
-																									? "bg-green-100 text-green-800"
-																									: "bg-gray-100 text-gray-500"
-																							}`}
-																						>
-																							<span>
-																								第{h.submission_number}版:{" "}
-																								{h.original_filename}
-																							</span>
-																							<span>{fmtDate(h.submitted_at)}</span>
-																						</div>
-																					))
+																					(historyByAssignment[a.id] || []).map(
+																						(h) => (
+																							<div
+																								key={h.id}
+																								className={`flex items-center justify-between text-xs rounded px-2 py-1 ${
+																									h.is_latest
+																										? "bg-green-100 text-green-800"
+																										: "bg-gray-100 text-gray-500"
+																								}`}
+																							>
+																								<span>
+																									第{h.submission_number}版:{" "}
+																									{h.original_filename}
+																								</span>
+																								<span>
+																									{fmtDate(h.submitted_at)}
+																								</span>
+																							</div>
+																						),
+																					)
 																				)}
 																			</div>
 																		)}
@@ -543,7 +576,9 @@ export default function StudentAssignmentsPage() {
 																{!cannotSubmit && (
 																	<div className="border-t border-gray-100 px-5 py-4">
 																		<p className="text-xs font-semibold text-gray-600 mb-2">
-																			{a.my_submission ? "再提出" : "ファイルを提出"}
+																			{a.my_submission
+																				? "再提出"
+																				: "ファイルを提出"}
 																		</p>
 																		<div className="flex items-center gap-3">
 																			<label
@@ -551,8 +586,10 @@ export default function StudentAssignmentsPage() {
 																				onDragOver={(e) => e.preventDefault()}
 																				onDrop={(e) => {
 																					e.preventDefault();
-																					const dropped = e.dataTransfer.files?.[0];
-																					if (dropped) handleFileChange(a.id, dropped);
+																					const dropped =
+																						e.dataTransfer.files?.[0];
+																					if (dropped)
+																						handleFileChange(a.id, dropped);
 																				}}
 																				className="flex-1 min-w-0 flex items-center gap-2 border-2 border-dashed border-gray-300 hover:border-primary/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 rounded-lg px-4 py-3 cursor-pointer transition-colors text-sm text-gray-500 hover:text-primary"
 																			>
@@ -577,7 +614,9 @@ export default function StudentAssignmentsPage() {
 																				/>
 																			</label>
 																			<Button
-																				disabled={!selectedFiles[a.id] || isUploading}
+																				disabled={
+																					!selectedFiles[a.id] || isUploading
+																				}
 																				onClick={() => handleSubmit(a)}
 																				className="flex-shrink-0"
 																			>

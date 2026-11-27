@@ -43,7 +43,9 @@ export function AnnouncementsDialog({
 	const [isDetailOpen, setIsDetailOpen] = useState(false);
 
 	const notifyUnreadCount = (list: Announcement[]) => {
-		const unreadCount = list.filter((announcement) => !announcement.is_read).length;
+		const unreadCount = list.filter(
+			(announcement) => !announcement.is_read,
+		).length;
 		onUnreadChange?.(unreadCount);
 	};
 
@@ -75,6 +77,7 @@ export function AnnouncementsDialog({
 		}
 	};
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 取得関数は state の更新関数と親のコールバックしか使わないため、開いたときだけ取得する
 	useEffect(() => {
 		if (open) {
 			fetchAnnouncements();
@@ -93,7 +96,9 @@ export function AnnouncementsDialog({
 						a.id === announcement.id ? { ...a, is_read: true } : a,
 					);
 					notifyUnreadCount(nextAnnouncements);
-					const updated = nextAnnouncements.find((a) => a.id === announcement.id);
+					const updated = nextAnnouncements.find(
+						(a) => a.id === announcement.id,
+					);
 					if (updated) {
 						setSelectedAnnouncement(updated);
 					}
@@ -106,7 +111,9 @@ export function AnnouncementsDialog({
 	};
 
 	const handleMarkAllAsRead = async () => {
-		const unreadAnnouncements = announcements.filter((announcement) => !announcement.is_read);
+		const unreadAnnouncements = announcements.filter(
+			(announcement) => !announcement.is_read,
+		);
 		if (unreadAnnouncements.length === 0) return;
 
 		try {
@@ -148,12 +155,14 @@ export function AnnouncementsDialog({
 
 	const makePreviewText = (content: string) => {
 		return content
-			.replace(/[#*_`>\-\[\]\(\)]/g, "")
+			.replace(/[#*_`>\-[\]()]/g, "")
 			.replace(/\s+/g, " ")
 			.trim();
 	};
 
-	const unreadCount = announcements.filter((announcement) => !announcement.is_read).length;
+	const unreadCount = announcements.filter(
+		(announcement) => !announcement.is_read,
+	).length;
 	const visibleAnnouncements =
 		listMode === "unread"
 			? announcements.filter((announcement) => !announcement.is_read)
@@ -235,7 +244,8 @@ export function AnnouncementsDialog({
 													</p>
 												</div>
 												<p className="mt-1 text-[11px] text-muted-foreground">
-													{formatDate(announcement.send_date_time)} ・ {announcement.sender}
+													{formatDate(announcement.send_date_time)} ・{" "}
+													{announcement.sender}
 												</p>
 												<p className="mt-1 text-xs text-muted-foreground line-clamp-1">
 													{makePreviewText(announcement.content)}
@@ -277,12 +287,14 @@ export function AnnouncementsDialog({
 							<div className="max-h-[60vh] overflow-y-auto pr-1">
 								<div className="rounded-md bg-muted/40 p-4">
 									<div className="prose prose-sm max-w-none leading-7">
-										<ReactMarkdown>{selectedAnnouncement.content}</ReactMarkdown>
+										<ReactMarkdown>
+											{selectedAnnouncement.content}
+										</ReactMarkdown>
 									</div>
 								</div>
 								<div className="mt-4 border-t pt-3 text-xs text-muted-foreground">
-									表示期間: {processDate(selectedAnnouncement.start_date_time)} ～{" "}
-									{processDate(selectedAnnouncement.end_date_time)}
+									表示期間: {processDate(selectedAnnouncement.start_date_time)}{" "}
+									～ {processDate(selectedAnnouncement.end_date_time)}
 								</div>
 							</div>
 						</>

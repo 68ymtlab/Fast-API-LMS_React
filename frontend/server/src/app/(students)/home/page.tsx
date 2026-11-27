@@ -62,9 +62,9 @@ const RESUME_EXPIRY_DAYS = 30;
 const StudentHome = () => {
 	const router = useRouter();
 	const [openDialog, setOpenDialog] = useState(false);
-	const [onboardingStorageKey, setOnboardingStorageKey] = useState<string | null>(
-		null,
-	);
+	const [onboardingStorageKey, setOnboardingStorageKey] = useState<
+		string | null
+	>(null);
 	const [loadingButtons, setLoadingButtons] = useState<{
 		[key: string]: boolean;
 	}>({});
@@ -81,7 +81,8 @@ const StudentHome = () => {
 	const resumeCourse = useMemo(
 		() =>
 			resumeSnapshot
-				? subjects.find((subject) => subject.id === resumeSnapshot.courseId) ?? null
+				? (subjects.find((subject) => subject.id === resumeSnapshot.courseId) ??
+					null)
 				: null,
 		[resumeSnapshot, subjects],
 	);
@@ -132,21 +133,24 @@ const StudentHome = () => {
 			setIsCoursesLoading(true);
 			setCoursesError(false);
 
-			const [coursesResult, userResult] =
-				await Promise.allSettled([
-					apiClient.get<CourseApi[]>("/courses/me/enrolled"),
-					apiClient.get<UserMeResponse>("/users/me"),
-				]);
+			const [coursesResult, userResult] = await Promise.allSettled([
+				apiClient.get<CourseApi[]>("/courses/me/enrolled"),
+				apiClient.get<UserMeResponse>("/users/me"),
+			]);
 
 			if (!active) return;
 
-			if (coursesResult.status === "fulfilled" && coursesResult.value.status === 200) {
+			if (
+				coursesResult.status === "fulfilled" &&
+				coursesResult.value.status === 200
+			) {
 				const courses = coursesResult.value.data;
 				const formattedSubjects: SubjectCard[] = courses
 					.filter((course) => (course.id ?? course.course_id) != null)
 					.map((course) => ({
 						id: (course.id ?? course.course_id) as number,
-						title: course.subject?.subject_name ?? course.subject_name ?? "科目",
+						title:
+							course.subject?.subject_name ?? course.subject_name ?? "科目",
 						course: course.course_name ?? "コース未設定",
 						term: course.subject?.semester?.name ?? course.period ?? "",
 					}));
@@ -157,7 +161,10 @@ const StudentHome = () => {
 				setCoursesError(true);
 			}
 
-			if (userResult.status === "fulfilled" && userResult.value.status === 200) {
+			if (
+				userResult.status === "fulfilled" &&
+				userResult.value.status === 200
+			) {
 				const user = userResult.value.data;
 				setUsername(user.display_name ?? user.username ?? user.email ?? "");
 
@@ -225,7 +232,9 @@ const StudentHome = () => {
 				return;
 			}
 
-			const hasEnrolledCourse = subjects.some((subject) => subject.id === courseId);
+			const hasEnrolledCourse = subjects.some(
+				(subject) => subject.id === courseId,
+			);
 			if (!hasEnrolledCourse) {
 				setResumeSnapshot(null);
 				return;
@@ -290,13 +299,17 @@ const StudentHome = () => {
 											}
 										})
 									}
-									disabled={!canResumeLearning || loadingButtons["resume-learning"]}
+									disabled={
+										!canResumeLearning || loadingButtons["resume-learning"]
+									}
 								>
 									<Play className="h-4 w-4" />
 									{loadingButtons["resume-learning"] ? (
 										<Loader2 className="h-4 w-4 animate-spin" />
+									) : resumeSnapshot ? (
+										"続きから学ぶ"
 									) : (
-										resumeSnapshot ? "続きから学ぶ" : "学習を始める"
+										"学習を始める"
 									)}
 									<ArrowRight className="h-4 w-4" />
 								</Button>
@@ -307,7 +320,9 @@ const StudentHome = () => {
 					<section className="space-y-4">
 						<div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
 							<div>
-								<h2 className="text-xl font-semibold text-slate-800 sm:text-2xl">学習科目</h2>
+								<h2 className="text-xl font-semibold text-slate-800 sm:text-2xl">
+									学習科目
+								</h2>
 								<p className="text-sm text-slate-600 max-sm:hidden">
 									学習開始・進捗確認・シラバス確認ができます。
 								</p>
@@ -334,7 +349,10 @@ const StudentHome = () => {
 							</div>
 						) : coursesError ? (
 							<Card className="border-red-200 bg-white/80">
-								<CardContent className="flex flex-col items-center gap-3 py-14 text-center" role="alert">
+								<CardContent
+									className="flex flex-col items-center gap-3 py-14 text-center"
+									role="alert"
+								>
 									<h3 className="text-lg font-semibold text-red-700">
 										受講中の科目を読み込めませんでした
 									</h3>
@@ -404,19 +422,27 @@ const StudentHome = () => {
 													type="button"
 													variant="outline"
 													className="h-8 rounded-md px-2.5 text-xs text-slate-600 max-sm:h-11 max-sm:text-sm"
-													onClick={() => router.push(`/coursescore/${subject.id}`)}
+													onClick={() =>
+														router.push(`/coursescore/${subject.id}`)
+													}
 												>
 													<BarChart className="h-3.5 w-3.5" />
-													<span>成績<span className="max-sm:hidden">照会</span></span>
+													<span>
+														成績<span className="max-sm:hidden">照会</span>
+													</span>
 												</Button>
 												<Button
 													type="button"
 													variant="outline"
 													className="h-8 rounded-md px-2.5 text-xs text-slate-600 max-sm:h-11 max-sm:text-sm"
-													onClick={() => router.push(`/course/${subject.id}/syllabus`)}
+													onClick={() =>
+														router.push(`/course/${subject.id}/syllabus`)
+													}
 												>
 													<BookText className="h-3.5 w-3.5" />
-													<span>シラバス<span className="max-sm:hidden">照会</span></span>
+													<span>
+														シラバス<span className="max-sm:hidden">照会</span>
+													</span>
 												</Button>
 											</div>
 											<Button

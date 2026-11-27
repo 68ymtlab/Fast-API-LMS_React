@@ -3,7 +3,12 @@
 import { useCallback, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+	Dialog,
+	DialogContent,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import PageIntroduction from "./01_PageIntroduction";
 import InitialPasswordChange from "./02_InitialPasswordChange";
 import SystemOverview from "./03_SystemOverview";
@@ -58,7 +63,10 @@ const onboardingDialog = ({
 
 	return (
 		<Dialog open={open_dialog} onOpenChange={setOpenDialog}>
-			<DialogContent aria-describedby={undefined} className="!max-w-none w-[94vw] sm:w-[90vw] max-h-[95vh] overflow-y-auto rounded-xl bg-white shadow-2xl p-4 pb-0 sm:p-8 sm:pb-0 border border-slate-200">
+			<DialogContent
+				aria-describedby={undefined}
+				className="!max-w-none w-[94vw] sm:w-[90vw] max-h-[95vh] overflow-y-auto rounded-xl bg-white shadow-2xl p-4 pb-0 sm:p-8 sm:pb-0 border border-slate-200"
+			>
 				<DialogHeader>
 					{/* アクセシビリティ用のタイトル（画面上では非表示） */}
 					<DialogTitle className="sr-only">

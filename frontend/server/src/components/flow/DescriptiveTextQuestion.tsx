@@ -52,11 +52,10 @@ const DescriptiveTextQuestion: React.FC<DescriptiveTextQuestionProps> = ({
 		setAnswer(existingAnswer?.answer || "");
 	}, [blank_answers, page_content.blank_id]);
 
-	// Reset state when props change
+	// 問題（page_content / blank_answers）が切り替わったら正誤表示をリセットする
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 問題が切り替わったときだけ実行する（値は使わない）
 	useEffect(() => {
-		if (!isAnswered) {
-			setIsCorrect(null);
-		}
+		setIsCorrect(null);
 		setIsAnswered(false);
 	}, [page_content, blank_answers]);
 

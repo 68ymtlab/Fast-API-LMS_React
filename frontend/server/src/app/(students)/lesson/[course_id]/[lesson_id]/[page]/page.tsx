@@ -3,11 +3,11 @@
 import { useParams, useRouter } from "next/navigation";
 import {
 	memo,
+	type MouseEvent as ReactMouseEvent,
 	useCallback,
 	useEffect,
 	useRef,
 	useState,
-	type MouseEvent as ReactMouseEvent,
 } from "react";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
 import { TutorChat } from "@/components/students/tutor/TutorChat";
@@ -51,14 +51,12 @@ function resolveMarkerColor(color: string | null | undefined): string {
 }
 
 function removeHighlights(container: HTMLElement) {
-	container
-		.querySelectorAll("span[data-textbook-marker]")
-		.forEach((span) => {
-			const parent = span.parentNode;
-			if (!parent) return;
-			while (span.firstChild) parent.insertBefore(span.firstChild, span);
-			parent.removeChild(span);
-		});
+	container.querySelectorAll("span[data-textbook-marker]").forEach((span) => {
+		const parent = span.parentNode;
+		if (!parent) return;
+		while (span.firstChild) parent.insertBefore(span.firstChild, span);
+		parent.removeChild(span);
+	});
 	container
 		.querySelectorAll<HTMLElement>("[data-textbook-marker-math='true']")
 		.forEach((el) => {
@@ -90,7 +88,11 @@ function isIgnoredForMarker(node: Node): boolean {
 }
 
 function getMarkerTextNodes(container: HTMLElement): Text[] {
-	const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+	const walker = document.createTreeWalker(
+		container,
+		NodeFilter.SHOW_TEXT,
+		null,
+	);
 	const nodes: Text[] = [];
 	let node = walker.nextNode() as Text | null;
 	while (node) {
@@ -108,7 +110,10 @@ function getMarkerFullText(container: HTMLElement): string {
 		.join("");
 }
 
-function getMathJaxContainerIndex(container: HTMLElement, node: Node): number | null {
+function getMathJaxContainerIndex(
+	container: HTMLElement,
+	node: Node,
+): number | null {
 	const base =
 		node.nodeType === Node.ELEMENT_NODE
 			? (node as Element)
@@ -146,7 +151,9 @@ function getSingleMathJaxIndexFromRange(
 	container: HTMLElement,
 	range: Range,
 ): number | null {
-	const mathEls = Array.from(container.querySelectorAll<HTMLElement>("mjx-container"));
+	const mathEls = Array.from(
+		container.querySelectorAll<HTMLElement>("mjx-container"),
+	);
 	const hit = mathEls
 		.map((el, idx) => ({ el, idx }))
 		.filter(({ el }) => {
@@ -164,7 +171,9 @@ function getMathJaxIndexesFromRange(
 	container: HTMLElement,
 	range: Range,
 ): number[] {
-	const mathEls = Array.from(container.querySelectorAll<HTMLElement>("mjx-container"));
+	const mathEls = Array.from(
+		container.querySelectorAll<HTMLElement>("mjx-container"),
+	);
 	return mathEls
 		.map((el, idx) => ({ el, idx }))
 		.filter(({ el }) => {
@@ -193,7 +202,8 @@ function boundaryToTextOffset(
 	) {
 		for (const node of nodes) {
 			const len = node.nodeValue?.length ?? 0;
-			if (node === boundaryNode) return acc + Math.min(Math.max(boundaryOffset, 0), len);
+			if (node === boundaryNode)
+				return acc + Math.min(Math.max(boundaryOffset, 0), len);
 			acc += len;
 		}
 		return null;
@@ -307,9 +317,7 @@ function findMarkerPositionInFullText(
 		);
 		const prefixOk =
 			!marker.text_prefix ||
-			normalizeSpaces(rawPrefix).endsWith(
-				normalizeSpaces(marker.text_prefix),
-			);
+			normalizeSpaces(rawPrefix).endsWith(normalizeSpaces(marker.text_prefix));
 		const suffixOk =
 			!marker.text_suffix ||
 			normalizeSpaces(rawSuffix).startsWith(
@@ -377,9 +385,7 @@ function createRangeFromOffsets(
 }
 
 // note フィールドからオフセット情報をパース（新規マーカー用）
-function parseMarkerNote(
-	note: string | null,
-): {
+function parseMarkerNote(note: string | null): {
 	offsets: { start: number; end: number } | null;
 	mathIndex: number | null;
 	mathIndexes: number[];
@@ -400,11 +406,11 @@ function parseMarkerNote(
 				? { start: parsed.s, end: parsed.e }
 				: null;
 		const mathIndex =
-			typeof parsed.mjx === "number" && parsed.mjx >= 0
-				? parsed.mjx
-				: null;
+			typeof parsed.mjx === "number" && parsed.mjx >= 0 ? parsed.mjx : null;
 		const mathIndexes = Array.isArray(parsed.mjx_list)
-			? parsed.mjx_list.filter((v): v is number => typeof v === "number" && v >= 0)
+			? parsed.mjx_list.filter(
+					(v): v is number => typeof v === "number" && v >= 0,
+				)
 			: [];
 		return { offsets, mathIndex, mathIndexes };
 	} catch {
@@ -499,11 +505,15 @@ function applyHighlightsToDOM(
 				const normRendered = normalizeSpaces(rendered);
 
 				// オフセットが明らかにおかしい（極端に短い/長い or 内容が全然違う）場合は無効として扱う
-				const tooShort = normRendered.length < Math.min(normTarget.length * 0.4, normTarget.length - 10);
+				const tooShort =
+					normRendered.length <
+					Math.min(normTarget.length * 0.4, normTarget.length - 10);
 				const tooLong = normRendered.length > normTarget.length + 300;
 				const headMatch =
 					normTarget.length <= 30 ||
-					normRendered.startsWith(normTarget.slice(0, Math.min(30, normTarget.length)));
+					normRendered.startsWith(
+						normTarget.slice(0, Math.min(30, normTarget.length)),
+					);
 
 				if (tooShort || tooLong || !headMatch) {
 					range = null;
@@ -527,7 +537,8 @@ function applyHighlightsToDOM(
 
 		// 最後の安全装置：レンダリングされた範囲が極端に長すぎる場合はスキップ（ページ全体が塗られるのを防ぐ）
 		const finalRendered = range.toString();
-		if (normalizeSpaces(finalRendered).length > normTarget.length + 400) continue;
+		if (normalizeSpaces(finalRendered).length > normTarget.length + 400)
+			continue;
 
 		const spanAttrs = (span: HTMLSpanElement) => {
 			span.setAttribute("data-textbook-marker", "true");
@@ -662,7 +673,9 @@ const MARKER_COLOR_OPTIONS = [
 // -----------------------------------------------------------------------
 const TextbookContent = memo(function TextbookContent({
 	text,
-}: { text: string }) {
+}: {
+	text: string;
+}) {
 	return (
 		<MathJaxSetup>
 			<MathJax text={text} />
@@ -708,7 +721,9 @@ function countSatisfiedMarkers(
 		const hasOffsets = !!noteInfo.offsets;
 		const ok =
 			hasRequiredMathHighlight &&
-			(!hasOffsets || hasTextHighlight || marker.exact_text.startsWith("[math:"));
+			(!hasOffsets ||
+				hasTextHighlight ||
+				marker.exact_text.startsWith("[math:"));
 		if (ok) satisfied += 1;
 	}
 	return satisfied;
@@ -733,12 +748,15 @@ const LessonPage = () => {
 	const [tutorOpen, setTutorOpen] = useState(false);
 	const [showMarkerHint, setShowMarkerHint] = useState(true);
 	const [popup, setPopup] = useState<PopupState | null>(null);
-	const [contextMenu, setContextMenu] = useState<MarkerContextMenuState | null>(null);
+	const [contextMenu, setContextMenu] = useState<MarkerContextMenuState | null>(
+		null,
+	);
 	const [markerSaving, setMarkerSaving] = useState(false);
 	const [markerMessage, setMarkerMessage] = useState<string | null>(null);
 	const [deletingMarkerIds, setDeletingMarkerIds] = useState<number[]>([]);
 	const [updatingMarkerIds, setUpdatingMarkerIds] = useState<number[]>([]);
-	const [selectedMarkerColor, setSelectedMarkerColor] = useState<string>("yellow");
+	const [selectedMarkerColor, setSelectedMarkerColor] =
+		useState<string>("yellow");
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const popupRef = useRef<HTMLDivElement | null>(null);
 	const contextMenuRef = useRef<HTMLDivElement | null>(null);
@@ -813,7 +831,7 @@ const LessonPage = () => {
 	// ページ番号が変わったら現在のページを更新
 	useEffect(() => {
 		if (pages.length > 0) {
-			const pageIndex = Number.parseInt(page) - 1;
+			const pageIndex = Number.parseInt(page, 10) - 1;
 			if (pageIndex >= 0 && pageIndex < pages.length) {
 				const selectedPage = pages[pageIndex];
 				setCurrentPage(selectedPage);
@@ -865,50 +883,55 @@ const LessonPage = () => {
 		}
 	}, []);
 
-	const scheduleApplyHighlights = useCallback((reason: "content" | "markers") => {
-		clearApplyRetry();
+	const scheduleApplyHighlights = useCallback(
+		(reason: "content" | "markers") => {
+			clearApplyRetry();
 
-		let attempt = 0;
-		const maxAttempts = reason === "content" ? 12 : 6;
+			let attempt = 0;
+			const maxAttempts = reason === "content" ? 12 : 6;
 
-		const run = () => {
-			applyHighlights();
+			const run = () => {
+				applyHighlights();
 
-			const container = containerRef.current;
-			if (!container) return;
+				const container = containerRef.current;
+				if (!container) return;
 
-			const markerCount = markersRef.current.length;
-			if (markerCount === 0) return;
+				const markerCount = markersRef.current.length;
+				if (markerCount === 0) return;
 
-			const satisfiedCount = countSatisfiedMarkers(
-				container,
-				markersRef.current,
-			);
-			if (satisfiedCount >= markerCount) return;
+				const satisfiedCount = countSatisfiedMarkers(
+					container,
+					markersRef.current,
+				);
+				if (satisfiedCount >= markerCount) return;
 
-			if (attempt >= maxAttempts) {
-				console.warn("[marker] highlight apply retry exceeded", {
-					reason,
-					markerCount,
-					satisfiedCount,
-				});
-				return;
-			}
+				if (attempt >= maxAttempts) {
+					console.warn("[marker] highlight apply retry exceeded", {
+						reason,
+						markerCount,
+						satisfiedCount,
+					});
+					return;
+				}
 
-			attempt += 1;
-			const delay = reason === "content" ? 120 : 80;
-			applyRetryTimerRef.current = setTimeout(run, delay);
-		};
+				attempt += 1;
+				const delay = reason === "content" ? 120 : 80;
+				applyRetryTimerRef.current = setTimeout(run, delay);
+			};
 
-		applyRetryRafRef.current = requestAnimationFrame(run);
-	}, [applyHighlights, clearApplyRetry]);
+			applyRetryRafRef.current = requestAnimationFrame(run);
+		},
+		[applyHighlights, clearApplyRetry],
+	);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 本文（content）が変わったときにマーカーを付け直すためのきっかけ（値は使わない）
 	useEffect(() => {
 		// MathJax描画完了の揺らぎに備えて、content更新時は短時間リトライで適用
 		scheduleApplyHighlights("content");
 		return clearApplyRetry;
 	}, [content, scheduleApplyHighlights, clearApplyRetry]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: マーカー（markers）が変わったときに付け直すためのきっかけ（値は使わない）
 	useEffect(() => {
 		// markers更新直後はDOM確定前のことがあるため、即時 + 短時間リトライで補強
 		scheduleApplyHighlights("markers");
@@ -917,131 +940,140 @@ const LessonPage = () => {
 	// ----------------------------------------------------------------
 	// テキスト選択でポップアップ表示（マウスカーソル付近に出す）
 	// ----------------------------------------------------------------
-	const openMarkerPopupFromSelection = useCallback((cursor?: {
-		x: number;
-		y: number;
-	}) => {
-		if (!markerMode) {
-			// モードオフ時は何もしない
-			return;
-		}
-
-		const container = containerRef.current;
-		if (!container) {
-			return;
-		}
-
-		const sel = window.getSelection();
-		if (!sel || sel.rangeCount === 0) {
-			return;
-		}
-
-		const range = sel.getRangeAt(0);
-		const inContainer =
-			container.contains(range.commonAncestorContainer) ||
-			(container.contains(range.startContainer) &&
-				container.contains(range.endContainer));
-		if (!inContainer) return;
-
-		const fullText = getMarkerFullText(container);
-		const offsets = rangeToTextOffsets(container, range);
-		const startMathIndex = getMathJaxContainerIndex(container, range.startContainer);
-		const endMathIndex = getMathJaxContainerIndex(container, range.endContainer);
-		const mathJaxIndexByBoundary =
-			startMathIndex !== null && startMathIndex === endMathIndex
-				? startMathIndex
-				: null;
-		const mathJaxIndexes = getMathJaxIndexesFromRange(container, range);
-		const mathJaxIndex =
-			mathJaxIndexByBoundary ??
-			(mathJaxIndexes.length === 1
-				? mathJaxIndexes[0]
-				: getSingleMathJaxIndexFromRange(container, range));
-
-		let exactText = sel.toString().trim();
-		if (!exactText) {
-			exactText = range.toString().trim();
-		}
-		if (!exactText) {
-			try {
-				exactText = range.cloneContents().textContent?.trim() ?? "";
-			} catch {
-				// clone失敗時は次のフォールバックへ
+	const openMarkerPopupFromSelection = useCallback(
+		(cursor?: { x: number; y: number }) => {
+			if (!markerMode) {
+				// モードオフ時は何もしない
+				return;
 			}
-		}
-		if (!exactText && offsets) {
-			// Selection API が空文字を返すケースでも、可視テキスト基準の範囲文字列で補完
-			exactText = fullText.slice(offsets.start, offsets.end).trim();
-		}
-		if (!exactText && mathJaxIndex !== null) {
-			const mathEl = getMathJaxContainerByIndex(container, mathJaxIndex);
-			exactText = getMathJaxReadableText(mathEl);
-		}
-		if (!exactText && mathJaxIndexes.length > 0) {
-			exactText = mathJaxIndexes
-				.map((idx) =>
-					getMathJaxReadableText(getMathJaxContainerByIndex(container, idx)),
-				)
-				.filter(Boolean)
-				.join(" ");
-		}
-		if (!exactText && mathJaxIndex !== null) {
-			// ここまで空文字の場合でも、MathJax選択として扱えるよう保存キーを作る
-			exactText = `[math:${mathJaxIndex}]`;
-		}
-		if (!exactText && mathJaxIndexes.length > 0) {
-			exactText = `[math-list:${mathJaxIndexes.join(",")}]`;
-		}
-		if (!exactText) {
-			setPopup(null);
-			return;
-		}
-		// オフセット計算が失敗しても、選択文字列が取れていればポップアップは表示する
-		// （長い数式・特殊DOMで boundary 計算が不安定なケースの取りこぼし防止）
-		const startOffset = offsets?.start ?? null;
-		const endOffset = offsets?.end ?? null;
-		// offsets がある場合は、保存用の exactText を本文基準で統一する
-		// （MathJax可読文字列優先だと本文が欠けて保存され、再適用で数式だけになる）
-		if (typeof startOffset === "number" && typeof endOffset === "number") {
-			const fromOffsets = fullText.slice(startOffset, endOffset).trim();
-			if (fromOffsets) exactText = fromOffsets;
-		}
-		const textPrefix =
-			typeof startOffset === "number"
-				? fullText.slice(Math.max(0, startOffset - 20), startOffset)
-				: "";
-		const textSuffix =
-			typeof endOffset === "number"
-				? fullText.slice(endOffset, endOffset + 20)
-				: "";
 
-		// マウスカーソル位置を基準にポップアップ表示位置を決定
-		// ポップアップは position: fixed なので、スクロール量は足さない（client 座標をそのまま使う）
-		const rect = range.getBoundingClientRect();
-		const cursorX = cursor?.x ?? rect.right;
-		const cursorY = cursor?.y ?? rect.bottom;
-		const popupTop = Math.max(8, cursorY + 8);
-		const popupLeft = Math.min(
-			Math.max(8, cursorX + 8),
-			window.innerWidth - 220,
-		);
+			const container = containerRef.current;
+			if (!container) {
+				return;
+			}
 
-		setPopup({
-			exactText,
-			textPrefix,
-			textSuffix,
-			top: popupTop,
-			left: popupLeft,
-			startOffset,
-			endOffset,
-			mathJaxIndex,
-			mathJaxIndexes,
-		});
-	}, [markerMode]);
+			const sel = window.getSelection();
+			if (!sel || sel.rangeCount === 0) {
+				return;
+			}
 
-	const handleMouseUp = useCallback((e: ReactMouseEvent<HTMLDivElement>) => {
-		openMarkerPopupFromSelection({ x: e.clientX, y: e.clientY });
-	}, [openMarkerPopupFromSelection]);
+			const range = sel.getRangeAt(0);
+			const inContainer =
+				container.contains(range.commonAncestorContainer) ||
+				(container.contains(range.startContainer) &&
+					container.contains(range.endContainer));
+			if (!inContainer) return;
+
+			const fullText = getMarkerFullText(container);
+			const offsets = rangeToTextOffsets(container, range);
+			const startMathIndex = getMathJaxContainerIndex(
+				container,
+				range.startContainer,
+			);
+			const endMathIndex = getMathJaxContainerIndex(
+				container,
+				range.endContainer,
+			);
+			const mathJaxIndexByBoundary =
+				startMathIndex !== null && startMathIndex === endMathIndex
+					? startMathIndex
+					: null;
+			const mathJaxIndexes = getMathJaxIndexesFromRange(container, range);
+			const mathJaxIndex =
+				mathJaxIndexByBoundary ??
+				(mathJaxIndexes.length === 1
+					? mathJaxIndexes[0]
+					: getSingleMathJaxIndexFromRange(container, range));
+
+			let exactText = sel.toString().trim();
+			if (!exactText) {
+				exactText = range.toString().trim();
+			}
+			if (!exactText) {
+				try {
+					exactText = range.cloneContents().textContent?.trim() ?? "";
+				} catch {
+					// clone失敗時は次のフォールバックへ
+				}
+			}
+			if (!exactText && offsets) {
+				// Selection API が空文字を返すケースでも、可視テキスト基準の範囲文字列で補完
+				exactText = fullText.slice(offsets.start, offsets.end).trim();
+			}
+			if (!exactText && mathJaxIndex !== null) {
+				const mathEl = getMathJaxContainerByIndex(container, mathJaxIndex);
+				exactText = getMathJaxReadableText(mathEl);
+			}
+			if (!exactText && mathJaxIndexes.length > 0) {
+				exactText = mathJaxIndexes
+					.map((idx) =>
+						getMathJaxReadableText(getMathJaxContainerByIndex(container, idx)),
+					)
+					.filter(Boolean)
+					.join(" ");
+			}
+			if (!exactText && mathJaxIndex !== null) {
+				// ここまで空文字の場合でも、MathJax選択として扱えるよう保存キーを作る
+				exactText = `[math:${mathJaxIndex}]`;
+			}
+			if (!exactText && mathJaxIndexes.length > 0) {
+				exactText = `[math-list:${mathJaxIndexes.join(",")}]`;
+			}
+			if (!exactText) {
+				setPopup(null);
+				return;
+			}
+			// オフセット計算が失敗しても、選択文字列が取れていればポップアップは表示する
+			// （長い数式・特殊DOMで boundary 計算が不安定なケースの取りこぼし防止）
+			const startOffset = offsets?.start ?? null;
+			const endOffset = offsets?.end ?? null;
+			// offsets がある場合は、保存用の exactText を本文基準で統一する
+			// （MathJax可読文字列優先だと本文が欠けて保存され、再適用で数式だけになる）
+			if (typeof startOffset === "number" && typeof endOffset === "number") {
+				const fromOffsets = fullText.slice(startOffset, endOffset).trim();
+				if (fromOffsets) exactText = fromOffsets;
+			}
+			const textPrefix =
+				typeof startOffset === "number"
+					? fullText.slice(Math.max(0, startOffset - 20), startOffset)
+					: "";
+			const textSuffix =
+				typeof endOffset === "number"
+					? fullText.slice(endOffset, endOffset + 20)
+					: "";
+
+			// マウスカーソル位置を基準にポップアップ表示位置を決定
+			// ポップアップは position: fixed なので、スクロール量は足さない（client 座標をそのまま使う）
+			const rect = range.getBoundingClientRect();
+			const cursorX = cursor?.x ?? rect.right;
+			const cursorY = cursor?.y ?? rect.bottom;
+			const popupTop = Math.max(8, cursorY + 8);
+			const popupLeft = Math.min(
+				Math.max(8, cursorX + 8),
+				window.innerWidth - 220,
+			);
+
+			setPopup({
+				exactText,
+				textPrefix,
+				textSuffix,
+				top: popupTop,
+				left: popupLeft,
+				startOffset,
+				endOffset,
+				mathJaxIndex,
+				mathJaxIndexes,
+			});
+		},
+		[markerMode],
+	);
+
+	const handleMouseUp = useCallback(
+		(e: ReactMouseEvent<HTMLDivElement>) => {
+			openMarkerPopupFromSelection({ x: e.clientX, y: e.clientY });
+		},
+		[openMarkerPopupFromSelection],
+	);
 
 	useEffect(() => {
 		const onMouseUp = (e: globalThis.MouseEvent) => {
@@ -1147,9 +1179,7 @@ const LessonPage = () => {
 		if (deleteInFlightRef.current.has(id)) return;
 
 		deleteInFlightRef.current.add(id);
-		setDeletingMarkerIds((prev) =>
-			prev.includes(id) ? prev : [...prev, id],
-		);
+		setDeletingMarkerIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
 
 		try {
 			await axios.delete(`/textbook-markers/${id}`);
@@ -1161,7 +1191,9 @@ const LessonPage = () => {
 				setMarkers((prev) => prev.filter((m) => m.id !== id));
 				setMarkerMessage("対象マーカーは既に削除されています。");
 			} else {
-				setMarkerMessage("マーカーの削除に失敗しました。通信状態をご確認ください。");
+				setMarkerMessage(
+					"マーカーの削除に失敗しました。通信状態をご確認ください。",
+				);
 			}
 		} finally {
 			deleteInFlightRef.current.delete(id);
@@ -1171,9 +1203,7 @@ const LessonPage = () => {
 
 	const updateMarkerColor = useCallback(async (id: number, color: string) => {
 		setMarkerMessage(null);
-		setUpdatingMarkerIds((prev) =>
-			prev.includes(id) ? prev : [...prev, id],
-		);
+		setUpdatingMarkerIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
 		try {
 			const res = (await axios.put(`/textbook-markers/${id}`, {
 				color,
@@ -1245,9 +1275,7 @@ const LessonPage = () => {
 		setMarkerMessage(null);
 		try {
 			// 同一範囲の既存マーカーがある場合のみトグル/色変更する
-			const sameRangeMarker = markers.find(
-				(m) => isSameMarkerRange(m, popup),
-			);
+			const sameRangeMarker = markers.find((m) => isSameMarkerRange(m, popup));
 
 			if (sameRangeMarker) {
 				console.log("[marker] same range resolved", {
@@ -1297,12 +1325,12 @@ const LessonPage = () => {
 								popup.mathJaxIndexes.length > 0
 									? popup.mathJaxIndexes
 									: undefined,
-					  })
+						})
 					: typeof popup.mathJaxIndex === "number"
-					? JSON.stringify({ mjx: popup.mathJaxIndex })
-					: popup.mathJaxIndexes.length > 0
-					? JSON.stringify({ mjx_list: popup.mathJaxIndexes })
-					: null;
+						? JSON.stringify({ mjx: popup.mathJaxIndex })
+						: popup.mathJaxIndexes.length > 0
+							? JSON.stringify({ mjx_list: popup.mathJaxIndexes })
+							: null;
 
 			// 選択内容をコンソールに出力してデバッグしやすくする
 			console.log("[marker] createMarker payload", {
@@ -1313,16 +1341,13 @@ const LessonPage = () => {
 				note: notePayload,
 			});
 
-			const res = await axios.post(
-				`/lesson-pages/${currentPage.id}/markers`,
-				{
-					exact_text: popup.exactText,
-					text_prefix: popup.textPrefix,
-					text_suffix: popup.textSuffix,
-					color: selectedMarkerColor,
-					note: notePayload,
-				},
-			) as { data: TextbookMarkerType };
+			const res = (await axios.post(`/lesson-pages/${currentPage.id}/markers`, {
+				exact_text: popup.exactText,
+				text_prefix: popup.textPrefix,
+				text_suffix: popup.textSuffix,
+				color: selectedMarkerColor,
+				note: notePayload,
+			})) as { data: TextbookMarkerType };
 
 			console.log("[marker] createMarker response", res.data);
 			setMarkers((prev) => {
@@ -1393,15 +1418,11 @@ const LessonPage = () => {
 	const totalPages = pages.length;
 
 	const go_previous_page = () => {
-		router.push(
-			`/lesson/${course_id}/${lesson_item_id}/${Number(page) - 1}`,
-		);
+		router.push(`/lesson/${course_id}/${lesson_item_id}/${Number(page) - 1}`);
 	};
 
 	const go_next_page = () => {
-		router.push(
-			`/lesson/${course_id}/${lesson_item_id}/${Number(page) + 1}`,
-		);
+		router.push(`/lesson/${course_id}/${lesson_item_id}/${Number(page) + 1}`);
 	};
 
 	const go_lesson_page = () => {
@@ -1427,9 +1448,14 @@ const LessonPage = () => {
 
 	return (
 		<div className="min-h-screen bg-white">
-			<TcAccessTime 
-				page="student_lesson_page" 
-				details={JSON.stringify({ course_id, lesson_item_id, current_page: page, total_pages: totalPages })}
+			<TcAccessTime
+				page="student_lesson_page"
+				details={JSON.stringify({
+					course_id,
+					lesson_item_id,
+					current_page: page,
+					total_pages: totalPages,
+				})}
 			/>
 			{/* AI チューター: このページを見ながら質問できるサイドパネル */}
 			<Sheet open={tutorOpen} onOpenChange={setTutorOpen}>
@@ -1469,7 +1495,9 @@ const LessonPage = () => {
 					title="AIチューターに質問する"
 					className="h-9 gap-1.5 bg-white px-2 md:px-3"
 				>
-					<span className="text-lg" aria-hidden="true">🤖</span>
+					<span className="text-lg" aria-hidden="true">
+						🤖
+					</span>
 					<span className="hidden text-sm md:inline">AIに質問</span>
 				</Button>
 				<Button
@@ -1480,7 +1508,9 @@ const LessonPage = () => {
 					aria-label="マーカー"
 					title="マーカー"
 				>
-					<span className="text-lg" aria-hidden="true">🖊</span>
+					<span className="text-lg" aria-hidden="true">
+						🖊
+					</span>
 					<span className="hidden text-sm md:inline">
 						マーカー{markerMode ? "：ON" : ""}
 					</span>
@@ -1509,9 +1539,9 @@ const LessonPage = () => {
 				{totalPages > 0 && (
 					<Tabs value={page} className="smart-tabs-bar">
 						<TabsList className="flex underline-tabs-bar">
-							{pages.map((_, i) => (
+							{pages.map((pageItem, i) => (
 								<TabsTrigger
-									key={i + 1}
+									key={pageItem.id}
 									value={(i + 1).toString()}
 									className="smart-tab-btn"
 									onClick={() =>
@@ -1563,27 +1593,27 @@ const LessonPage = () => {
 							})}
 						</div>
 						<div className="flex items-center gap-1">
-						<Button
-							size="sm"
-							variant="outline"
-							disabled={markerSaving}
-							onClick={() => {
-								console.log("[marker] marker button clicked");
-								void createMarker();
-							}}
-						>
-							{markerSaving ? "保存中..." : "🖊 マーカー"}
-						</Button>
-						<Button
-							size="sm"
-							variant="ghost"
-							onClick={() => {
-								setPopup(null);
-								window.getSelection()?.removeAllRanges();
-							}}
-						>
-							✕
-						</Button>
+							<Button
+								size="sm"
+								variant="outline"
+								disabled={markerSaving}
+								onClick={() => {
+									console.log("[marker] marker button clicked");
+									void createMarker();
+								}}
+							>
+								{markerSaving ? "保存中..." : "🖊 マーカー"}
+							</Button>
+							<Button
+								size="sm"
+								variant="ghost"
+								onClick={() => {
+									setPopup(null);
+									window.getSelection()?.removeAllRanges();
+								}}
+							>
+								✕
+							</Button>
 						</div>
 					</div>
 				)}
@@ -1612,6 +1642,7 @@ const LessonPage = () => {
 				)}
 
 				{/* 教科書本文 — suppressHydrationWarning でDOM直接操作を許容 */}
+				{/* biome-ignore lint/a11y/noStaticElementInteractions: 本文の文字選択（マウス）でマーカーを付けるための容器。キーボードでの代替は今後の課題 */}
 				<div
 					ref={containerRef}
 					onMouseUp={handleMouseUp}
@@ -1670,8 +1701,8 @@ const LessonPage = () => {
 									{deletingMarkerIds.includes(m.id)
 										? "削除中..."
 										: updatingMarkerIds.includes(m.id)
-										? "更新中..."
-										: "削除"}
+											? "更新中..."
+											: "削除"}
 								</Button>
 							</div>
 						))}
@@ -1700,7 +1731,9 @@ const LessonPage = () => {
 							{lessonItem?.lesson_id != null && (
 								<Button
 									onClick={() =>
-										router.push(`/weekflows/${course_id}/${lessonItem.lesson_id}`)
+										router.push(
+											`/weekflows/${course_id}/${lessonItem.lesson_id}`,
+										)
 									}
 								>
 									この回の演習へ
@@ -1742,7 +1775,9 @@ const LessonPage = () => {
 					lessonItem?.lesson_id != null && (
 						<Button
 							className="h-11 px-3"
-							onClick={() => router.push(`/weekflows/${course_id}/${lessonItem.lesson_id}`)}
+							onClick={() =>
+								router.push(`/weekflows/${course_id}/${lessonItem.lesson_id}`)
+							}
 						>
 							演習へ
 						</Button>

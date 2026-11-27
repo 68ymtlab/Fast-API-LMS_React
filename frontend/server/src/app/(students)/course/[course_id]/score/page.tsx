@@ -58,6 +58,7 @@ function ScorePage() {
 	const [names, setNames] = useState<string[]>([]);
 	const [lineData, setLineData] = useState<ScoreData[]>([]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 取得関数は course_id と state の更新関数しか使わないため、course_id が変わったときだけ取得し直す
 	useEffect(() => {
 		if (params.course_id) {
 			fetchStudentScore();
@@ -87,9 +88,9 @@ function ScorePage() {
 					localNames.push(contextPath);
 				}
 			} else if (typeof obj === "object" && obj !== null) {
-				Object.entries(obj).forEach(([key, value]) =>
-					findMaxGrades(value, contextPath ? `${contextPath} > ${key}` : key),
-				);
+				for (const [key, value] of Object.entries(obj)) {
+					findMaxGrades(value, contextPath ? `${contextPath} > ${key}` : key);
+				}
 			}
 		};
 
@@ -111,7 +112,7 @@ function ScorePage() {
 									Object.keys(exercise).forEach((problem) => {
 										if (Array.isArray(exercise[problem])) {
 											exercise[problem].forEach((session: SessionData) => {
-												if (session && session.finish_date_time) {
+												if (session?.finish_date_time) {
 													const date = new Date(session.finish_date_time);
 													const grade = session.flow_session_grade;
 

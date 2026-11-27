@@ -1,9 +1,6 @@
 "use client";
 
-import {
-	MathJax as BetterMathJax,
-	MathJaxContext,
-} from "better-react-mathjax";
+import { MathJax as BetterMathJax, MathJaxContext } from "better-react-mathjax";
 import {
 	type FC,
 	memo,
@@ -68,12 +65,7 @@ const customSchema = {
 		td: ["width", "height", "colspan", "rowspan", "align"],
 		th: ["width", "height", "colspan", "rowspan", "align"],
 		tr: ["height"],
-		img: [
-			...(defaultSchema.attributes?.img || []),
-			"width",
-			"height",
-			"style",
-		],
+		img: [...(defaultSchema.attributes?.img || []), "width", "height", "style"],
 	},
 	clobberPrefix: defaultSchema.clobberPrefix,
 };

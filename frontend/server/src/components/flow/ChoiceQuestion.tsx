@@ -59,19 +59,18 @@ const ChoiceQuestion: React.FC<ChoiceQuestionProps> = ({
 		if (existingAnswer?.answer) {
 			const choiceIds = existingAnswer.answer
 				.split(",")
-				.map((id) => parseInt(id.trim()))
-				.filter((id) => !isNaN(id));
+				.map((id) => parseInt(id.trim(), 10))
+				.filter((id) => !Number.isNaN(id));
 			setSelectedChoices(choiceIds);
 		} else {
 			setSelectedChoices([]);
 		}
 	}, [blank_answers, page_content.blank_id]);
 
-	// Reset state when props change
+	// 問題（page_content / blank_answers）が切り替わったら正誤表示をリセットする
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 問題が切り替わったときだけ実行する（値は使わない）
 	useEffect(() => {
-		if (!isAnswered) {
-			setIsCorrect(null);
-		}
+		setIsCorrect(null);
 		setIsAnswered(false);
 	}, [page_content, blank_answers]);
 

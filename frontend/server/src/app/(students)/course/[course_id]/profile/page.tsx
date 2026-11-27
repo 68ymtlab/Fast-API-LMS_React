@@ -61,6 +61,7 @@ function ProfilePage() {
 		[key: string]: boolean;
 	}>({});
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 取得関数は course_id と state の更新関数しか使わないため、course_id が変わったときだけ取得し直す
 	useEffect(() => {
 		if (params.course_id) {
 			fetchFlowSessionHistory();

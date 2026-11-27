@@ -10,8 +10,16 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+	type MouseEvent as ReactMouseEvent,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
+import TcAccessTime from "@/components/tc_access_time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,7 +40,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import axios from "@/lib/axios";
-import TcAccessTime from "@/components/tc_access_time";
 
 interface ExerciseSet {
 	id: number;
@@ -91,15 +98,20 @@ export default function StudentExerciseSetPage() {
 	const [finishError, setFinishError] = useState("");
 	const [finishedScore, setFinishedScore] = useState<number | null>(null);
 	const [sessionId, setSessionId] = useState<number | null>(null);
-	const [activeNumericField, setActiveNumericField] = useState<string | null>(null);
-	const [isNumpadOpen, setIsNumpadOpen] = useState(false);
-	const [numpadPosition, setNumpadPosition] = useState<{ x: number; y: number } | null>(
+	const [activeNumericField, setActiveNumericField] = useState<string | null>(
 		null,
 	);
+	const [isNumpadOpen, setIsNumpadOpen] = useState(false);
+	const [numpadPosition, setNumpadPosition] = useState<{
+		x: number;
+		y: number;
+	} | null>(null);
 	const [numpadSize, setNumpadSize] = useState({ width: 232, height: 248 });
 	const [isNumpadDragging, setIsNumpadDragging] = useState(false);
 	const [isNumpadResizing, setIsNumpadResizing] = useState(false);
-	const multiNumericInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+	const multiNumericInputRefs = useRef<Record<string, HTMLInputElement | null>>(
+		{},
+	);
 	const numpadRef = useRef<HTMLDivElement | null>(null);
 	const numpadDragOffsetRef = useRef({ x: 0, y: 0 });
 	const numpadResizeStartRef = useRef({
@@ -121,8 +133,12 @@ export default function StudentExerciseSetPage() {
 
 	const totalPages = orderedQuestions.length;
 	const currentQuestion = orderedQuestions[currentPage - 1] ?? null;
-	const content = currentQuestion?.content_data as Record<string, unknown> | undefined;
-	const currentRecord = currentQuestion ? records[currentQuestion.id] : undefined;
+	const content = currentQuestion?.content_data as
+		| Record<string, unknown>
+		| undefined;
+	const currentRecord = currentQuestion
+		? records[currentQuestion.id]
+		: undefined;
 	const answerInput = currentRecord?.input ?? EMPTY_INPUT;
 	const submitted = currentRecord?.result != null;
 	const isCorrect = currentRecord?.result ?? null;
@@ -131,13 +147,18 @@ export default function StudentExerciseSetPage() {
 		const status: Record<number, AnswerStatus> = {};
 		orderedQuestions.forEach((q, i) => {
 			const result = records[q.id]?.result;
-			status[i + 1] = result == null ? "unanswered" : result ? "correct" : "incorrect";
+			status[i + 1] =
+				result == null ? "unanswered" : result ? "correct" : "incorrect";
 		});
 		return status;
 	}, [orderedQuestions, records]);
 
-	const hasUnfinishedProgress = finishedScore === null && Object.values(records).some((r) => r.result != null);
-	const failedSaveCount = Object.values(records).filter((r) => r.result != null && r.save === "failed").length;
+	const hasUnfinishedProgress =
+		finishedScore === null &&
+		Object.values(records).some((r) => r.result != null);
+	const failedSaveCount = Object.values(records).filter(
+		(r) => r.result != null && r.save === "failed",
+	).length;
 
 	const isPastDue = useMemo(() => {
 		if (!setInfo?.due_date) return false;
@@ -169,7 +190,10 @@ export default function StudentExerciseSetPage() {
 		setSessionStarting(true);
 		setSessionError("");
 		try {
-			const res = await axios.post<{ id: number }>(`/exercise-sets/${setId}/sessions`, {});
+			const res = await axios.post<{ id: number }>(
+				`/exercise-sets/${setId}/sessions`,
+				{},
+			);
 			if (!res.data?.id) throw new Error("session id missing");
 			setSessionId(res.data.id);
 		} catch (e) {
@@ -204,7 +228,11 @@ export default function StudentExerciseSetPage() {
 		const active = document.activeElement as HTMLElement | null;
 		if (active && /^(INPUT|TEXTAREA)$/.test(active.tagName)) active.blur();
 		const id = window.setTimeout(
-			() => resultRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+			() =>
+				resultRef.current?.scrollIntoView({
+					block: "nearest",
+					behavior: "smooth",
+				}),
 			80,
 		);
 		return () => window.clearTimeout(id);
@@ -222,7 +250,12 @@ export default function StudentExerciseSetPage() {
 	}, [hasUnfinishedProgress]);
 
 	const saveAnswer = useCallback(
-		(targetSessionId: number, questionId: number, input: AnswerInput, result: boolean) => {
+		(
+			targetSessionId: number,
+			questionId: number,
+			input: AnswerInput,
+			result: boolean,
+		) => {
 			setRecords((prev) => ({
 				...prev,
 				[questionId]: { ...prev[questionId], input, result, save: "saving" },
@@ -241,7 +274,10 @@ export default function StudentExerciseSetPage() {
 				.then((ok) => {
 					setRecords((prev) => ({
 						...prev,
-						[questionId]: { ...prev[questionId], save: ok ? "saved" : "failed" },
+						[questionId]: {
+							...prev[questionId],
+							save: ok ? "saved" : "failed",
+						},
 					}));
 					if (pendingSavesRef.current.get(questionId) === request) {
 						pendingSavesRef.current.delete(questionId);
@@ -341,19 +377,30 @@ export default function StudentExerciseSetPage() {
 			const answers = content.answers as number[];
 			const tolerance = (content.tolerance as number) ?? 0;
 			const raw = answerInput.value as string | undefined;
-			const num = raw != null && raw !== "" ? Number.parseFloat(String(raw).trim()) : NaN;
+			const num =
+				raw != null && raw !== "" ? Number.parseFloat(String(raw).trim()) : NaN;
 			result = answers.some(
 				(a) => !Number.isNaN(num) && Math.abs(num - a) <= tolerance,
 			);
 		} else if (type === "multiple_numeric") {
-			const blanks = (content.blanks as Array<{ blank_id: string; answers: number[]; tolerance?: number }>) ?? [];
+			const blanks =
+				(content.blanks as Array<{
+					blank_id: string;
+					answers: number[];
+					tolerance?: number;
+				}>) ?? [];
 			let allCorrect = true;
 			for (const blank of blanks) {
 				const key = `blank_${blank.blank_id}`;
 				const raw = answerInput[key] as string | undefined;
-				const num = raw != null && raw !== "" ? Number.parseFloat(String(raw).trim()) : NaN;
+				const num =
+					raw != null && raw !== ""
+						? Number.parseFloat(String(raw).trim())
+						: NaN;
 				const tol = blank.tolerance ?? 0;
-				const ok = blank.answers.some((a) => !Number.isNaN(num) && Math.abs(num - a) <= tol);
+				const ok = blank.answers.some(
+					(a) => !Number.isNaN(num) && Math.abs(num - a) <= tol,
+				);
 				if (!ok) allCorrect = false;
 			}
 			result = allCorrect;
@@ -378,7 +425,11 @@ export default function StudentExerciseSetPage() {
 	// 中央ではなく「操作バーの上」に置くことで、入力欄の上に問題文をできるだけ残す。
 	// キーボード表示中は visualViewport（実際に見えている範囲）を基準にする（iOS は画面の高さが変わらないため）
 	const revealInput = (el: HTMLElement) => {
-		if (typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches) return;
+		if (
+			typeof window === "undefined" ||
+			!window.matchMedia("(max-width: 767px)").matches
+		)
+			return;
 		window.setTimeout(() => {
 			// その間に解答して入力欄が隠れた・別の場所に移った場合は何もしない
 			if (document.activeElement !== el || el.offsetParent === null) return;
@@ -393,8 +444,10 @@ export default function StudentExerciseSetPage() {
 			let delta = r.bottom - maxBottom;
 			if (delta < 0) delta = Math.max(delta, -window.scrollY);
 			// ただし入力欄の上端がヘッダーに隠れない範囲で
-			if (r.top - delta < visibleTop + headerHeight) delta = r.top - (visibleTop + headerHeight) - 8;
-			if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: "smooth" });
+			if (r.top - delta < visibleTop + headerHeight)
+				delta = r.top - (visibleTop + headerHeight) - 8;
+			if (Math.abs(delta) > 1)
+				window.scrollBy({ top: delta, behavior: "smooth" });
 		}, 300);
 	};
 
@@ -402,8 +455,15 @@ export default function StudentExerciseSetPage() {
 		if (!currentQuestion) return;
 		const questionId = currentQuestion.id;
 		setRecords((prev) => {
-			const record = prev[questionId] ?? { input: {}, result: null, save: "unsaved" as const };
-			return { ...prev, [questionId]: { ...record, input: { ...record.input, [key]: value } } };
+			const record = prev[questionId] ?? {
+				input: {},
+				result: null,
+				save: "unsaved" as const,
+			};
+			return {
+				...prev,
+				[questionId]: { ...record, input: { ...record.input, [key]: value } },
+			};
 		});
 	};
 
@@ -451,7 +511,9 @@ export default function StudentExerciseSetPage() {
 	const handleNumpadEnter = () => {
 		if (currentQuestion?.question_type !== "multiple_numeric") return;
 		const blanks =
-			(content?.blanks as Array<{ blank_id: string; label: string }> | undefined) ?? [];
+			(content?.blanks as
+				| Array<{ blank_id: string; label: string }>
+				| undefined) ?? [];
 		if (blanks.length === 0) return;
 		const currentIndex = blanks.findIndex(
 			(blank) => `blank_${blank.blank_id}` === activeNumericField,
@@ -470,8 +532,9 @@ export default function StudentExerciseSetPage() {
 		}
 		if (!targetField) {
 			const blanks =
-				(content?.blanks as Array<{ blank_id: string; label: string }> | undefined) ??
-				[];
+				(content?.blanks as
+					| Array<{ blank_id: string; label: string }>
+					| undefined) ?? [];
 			if (blanks.length > 0) {
 				targetField = `blank_${blanks[0].blank_id}`;
 				setActiveNumericField(targetField);
@@ -489,7 +552,10 @@ export default function StudentExerciseSetPage() {
 			nextValue = currentValue.slice(0, -1);
 		} else if (key === ".") {
 			if (!currentValue.includes(".")) {
-				nextValue = currentValue === "" || currentValue === "-" ? `${currentValue}0.` : `${currentValue}.`;
+				nextValue =
+					currentValue === "" || currentValue === "-"
+						? `${currentValue}0.`
+						: `${currentValue}.`;
 			}
 		} else if (key === "-") {
 			nextValue = currentValue.startsWith("-")
@@ -528,14 +594,18 @@ export default function StudentExerciseSetPage() {
 				);
 				return;
 			}
-			const correctCount = Object.values(pageAnswerStatus).filter((s) => s === "correct").length;
+			const correctCount = Object.values(pageAnswerStatus).filter(
+				(s) => s === "correct",
+			).length;
 			const score = totalPages > 0 ? (correctCount / totalPages) * 100 : 0;
 
 			await axios.put(`/exercise-sessions/${sessionId}/finish`, { score });
 			setFinishedScore(Math.round(score));
 		} catch (e) {
 			console.error(e);
-			setFinishError("成績の提出に失敗しました。通信環境を確認して、もう一度お試しください。");
+			setFinishError(
+				"成績の提出に失敗しました。通信環境を確認して、もう一度お試しください。",
+			);
 		} finally {
 			setFinishSubmitting(false);
 		}
@@ -559,7 +629,9 @@ export default function StudentExerciseSetPage() {
 					</Alert>
 				)}
 				<Button variant="outline" asChild>
-					<Link href={`/weekflows/${courseId}/${weekId}`}>演習問題一覧に戻る</Link>
+					<Link href={`/weekflows/${courseId}/${weekId}`}>
+						演習問題一覧に戻る
+					</Link>
 				</Button>
 			</div>
 		);
@@ -569,10 +641,14 @@ export default function StudentExerciseSetPage() {
 		return (
 			<div className="container mx-auto py-8 px-4 max-w-2xl">
 				<Alert className="mb-6">
-					<AlertDescription>このセットには問題が含まれていません。</AlertDescription>
+					<AlertDescription>
+						このセットには問題が含まれていません。
+					</AlertDescription>
 				</Alert>
 				<Button variant="outline" asChild>
-					<Link href={`/weekflows/${courseId}/${weekId}`}>演習問題一覧に戻る</Link>
+					<Link href={`/weekflows/${courseId}/${weekId}`}>
+						演習問題一覧に戻る
+					</Link>
 				</Button>
 			</div>
 		);
@@ -582,15 +658,25 @@ export default function StudentExerciseSetPage() {
 	const hintText = (content?.hint as string) ?? "";
 	const answerComment = (content?.answer_comment as string) ?? "";
 	// 空欄のラベル: 問題文の空欄記号（\fbox{ア} など）と数が合い、ラベルが既定の「解答1」等なら記号を使う
-	const blankList = (content?.blanks as Array<{ blank_id: string; label: string; answers?: number[] }>) ?? [];
-	const fboxLabels = [...questionText.matchAll(/\\fbox\{([^}]*)\}/g)].map((m) => m[1].trim());
+	const blankList =
+		(content?.blanks as Array<{
+			blank_id: string;
+			label: string;
+			answers?: number[];
+		}>) ?? [];
+	const fboxLabels = [...questionText.matchAll(/\\fbox\{([^}]*)\}/g)].map((m) =>
+		m[1].trim(),
+	);
 	const blankLabel = (index: number) => {
 		const original = blankList[index]?.label ?? "";
-		const useFbox = fboxLabels.length === blankList.length && /^解答\s*\d+$/.test(original);
+		const useFbox =
+			fboxLabels.length === blankList.length && /^解答\s*\d+$/.test(original);
 		return useFbox && fboxLabels[index] ? fboxLabels[index] : original;
 	};
 	// 選択肢が短い（数式だけ・短い語）ならスマホで2列に並べる
-	const choiceList = (content?.choices as Array<{ choice_id: string; choice_text: string }>) ?? [];
+	const choiceList =
+		(content?.choices as Array<{ choice_id: string; choice_text: string }>) ??
+		[];
 	const isShortChoice = (text: string) => {
 		const plain = text.replace(/\$[^$]*\$/g, "").trim();
 		const math = (text.match(/\$[^$]*\$/g) ?? [])
@@ -598,23 +684,39 @@ export default function StudentExerciseSetPage() {
 			.replace(/\\(begin|end)\{[a-z]*\}|\\\\|&|\$|\s/g, "");
 		return plain.length <= 10 && math.length <= 24;
 	};
-	const compactChoices = choiceList.length >= 2 && choiceList.every((c) => isShortChoice(c.choice_text));
+	const compactChoices =
+		choiceList.length >= 2 &&
+		choiceList.every((c) => isShortChoice(c.choice_text));
 	// 短いラベル（ア・イ等）ならスマホで2列に並べる
-	const compactBlanks = blankList.length >= 2 && blankList.every((_, i) => blankLabel(i).length <= 4);
+	const compactBlanks =
+		blankList.length >= 2 &&
+		blankList.every((_, i) => blankLabel(i).length <= 4);
 	// 中くらいのラベル（10字以内）なら2列にしてラベルを入力欄の上に置く
-	const stackedBlanks = !compactBlanks && blankList.length >= 2 && blankList.every((_, i) => blankLabel(i).length <= 10);
+	const stackedBlanks =
+		!compactBlanks &&
+		blankList.length >= 2 &&
+		blankList.every((_, i) => blankLabel(i).length <= 10);
 	// 解説が登録されていない問題でも、せめて正答は示す
 	const correctAnswerText = (() => {
 		if (!content || !currentQuestion) return "";
 		switch (currentQuestion.question_type) {
 			case "mcq": {
-				const choices = (content.choices as Array<{ choice_id: string; choice_text: string }>) ?? [];
-				return choices.find((c) => c.choice_id === content.answer)?.choice_text ?? String(content.answer ?? "");
+				const choices =
+					(content.choices as Array<{
+						choice_id: string;
+						choice_text: string;
+					}>) ?? [];
+				return (
+					choices.find((c) => c.choice_id === content.answer)?.choice_text ??
+					String(content.answer ?? "")
+				);
 			}
 			case "numeric":
 				return String((content.answers as number[] | undefined)?.[0] ?? "");
 			case "multiple_numeric":
-				return blankList.map((b, i) => `${blankLabel(i)}: ${b.answers?.[0] ?? ""}`).join("、");
+				return blankList
+					.map((b, i) => `${blankLabel(i)}: ${b.answers?.[0] ?? ""}`)
+					.join("、");
 			case "descriptive":
 				return String(content.answer ?? "");
 			default:
@@ -636,26 +738,53 @@ export default function StudentExerciseSetPage() {
 	const answerSummary = (() => {
 		if (!currentQuestion) return "";
 		if (currentQuestion.question_type === "mcq") {
-			const choices = (content?.choices as Array<{ choice_id: string; choice_text: string }>) ?? [];
-			return choices.find((c) => c.choice_id === answerInput.choice)?.choice_text ?? "";
+			const choices =
+				(content?.choices as Array<{
+					choice_id: string;
+					choice_text: string;
+				}>) ?? [];
+			return (
+				choices.find((c) => c.choice_id === answerInput.choice)?.choice_text ??
+				""
+			);
 		}
 		if (currentQuestion.question_type === "multiple_numeric") {
-			return blankList.map((b, i) => `${blankLabel(i)}: ${answerInput[`blank_${b.blank_id}`] ?? ""}`).join("、");
+			return blankList
+				.map(
+					(b, i) =>
+						`${blankLabel(i)}: ${answerInput[`blank_${b.blank_id}`] ?? ""}`,
+				)
+				.join("、");
 		}
 		return String(answerInput.value ?? "");
 	})();
 
 	return (
 		<MathJaxSetup>
-			<TcAccessTime 
-				page="student_weekflow_set" 
-				details={JSON.stringify({ course_id: courseId, week_id: weekId, set_id: setId, current_page: currentPage, current_question_id: currentQuestion?.id })}
+			<TcAccessTime
+				page="student_weekflow_set"
+				details={JSON.stringify({
+					course_id: courseId,
+					week_id: weekId,
+					set_id: setId,
+					current_page: currentPage,
+					current_question_id: currentQuestion?.id,
+				})}
 			/>
 			<div className="container mx-auto pt-4 pb-6 px-4 max-w-5xl space-y-4 max-md:space-y-3 max-md:px-3 max-md:pt-3 max-md:pb-28 max-md:overflow-x-clip">
 				{/* スマホではヘッダーに「戻る」があるため、この行は出さない（期限は進捗の行に表示） */}
 				<div className="flex flex-wrap items-center justify-between gap-2 px-1 max-md:hidden">
-					<Button variant="ghost" size="sm" asChild className="text-gray-600 hover:text-gray-900 h-8">
-						<Link href={`/weekflows/${courseId}/${weekId}`} onClick={confirmLeave} className="flex items-center gap-2">
+					<Button
+						variant="ghost"
+						size="sm"
+						asChild
+						className="text-gray-600 hover:text-gray-900 h-8"
+					>
+						<Link
+							href={`/weekflows/${courseId}/${weekId}`}
+							onClick={confirmLeave}
+							className="flex items-center gap-2"
+						>
 							<ArrowLeft className="h-4 w-4" />
 							演習問題一覧に戻る
 						</Link>
@@ -696,7 +825,9 @@ export default function StudentExerciseSetPage() {
 								className="flex h-11 items-center gap-1 text-sm font-semibold text-ink"
 							>
 								問題一覧
-								<ChevronDown className={`h-4 w-4 transition-transform ${gridOpen ? "rotate-180" : ""}`} />
+								<ChevronDown
+									className={`h-4 w-4 transition-transform ${gridOpen ? "rotate-180" : ""}`}
+								/>
 							</button>
 							{setInfo.due_date && (
 								<span className="text-xs text-gray-500">
@@ -709,81 +840,96 @@ export default function StudentExerciseSetPage() {
 							<div className="h-1.5 w-16 shrink-0 rounded-full bg-grid/60">
 								<div
 									className="h-1.5 rounded-full bg-pencil"
-									style={{ width: `${((totalPages - unansweredCount) / Math.max(totalPages, 1)) * 100}%` }}
+									style={{
+										width: `${((totalPages - unansweredCount) / Math.max(totalPages, 1)) * 100}%`,
+									}}
 								/>
 							</div>
 						</div>
-						<div className={gridOpen ? "max-md:mt-1 max-md:pb-3" : "max-md:hidden"}>
-						<div className="flex justify-center gap-2 flex-wrap max-md:grid max-md:grid-cols-6">
-							{Array.from({ length: totalPages }, (_, i) => {
-								const pageNum = i + 1;
-								const status = pageAnswerStatus[pageNum] || "unanswered";
-								return (
-									<button
-										key={pageNum}
-										type="button"
-										onClick={() => {
-											setCurrentPage(pageNum);
-											setGridOpen(false);
-										}}
-										aria-current={pageNum === currentPage ? "step" : undefined}
-										aria-label={`問題${pageNum}（${
-											status === "correct" ? "正解" : status === "incorrect" ? "不正解" : "未解答"
-										}）`}
-										className={`relative h-10 w-10 max-md:h-11 max-md:w-auto rounded-md border bg-white text-sm font-medium tabular-nums text-ink transition-colors hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pencil focus-visible:ring-offset-2 ${
-											pageNum === currentPage
-												? "border-2 border-pencil text-pencil"
-												: status === "unanswered"
-													? "border-grid"
-													: status === "correct"
-														? "border-pass/50"
-														: "border-redpen/50"
-										}`}
-									>
-										{pageNum}
-										{status !== "unanswered" && (
-											<span
-												aria-hidden="true"
-												className={`absolute -right-2 -top-2.5 flex size-5 items-center justify-center rounded-full bg-white text-base font-bold leading-none ${
-													status === "correct" ? "text-pass" : "text-redpen"
-												}`}
-											>
-												{status === "correct" ? "○" : "×"}
-											</span>
-										)}
-									</button>
-								);
-							})}
-						</div>
-						<div className="mt-4 flex items-center gap-3 text-xs text-gray-600 max-md:hidden">
-							<span className="shrink-0 tabular-nums">
-								解答済み {totalPages - unansweredCount} / {totalPages}
-							</span>
-							<div className="h-1.5 w-full rounded-full bg-grid/60">
-								<div
-									className="h-1.5 rounded-full bg-pencil transition-[width] duration-300"
-									style={{ width: `${((totalPages - unansweredCount) / Math.max(totalPages, 1)) * 100}%` }}
-								/>
-							</div>
-						</div>
-						{/* スマホ: 提出は問題一覧の中から */}
-						<Button
-							variant="outline"
-							className="mt-3 h-11 w-full font-bold md:hidden"
-							onClick={() => {
-								setFinishError("");
-								setFinishDialogOpen(true);
-							}}
-							disabled={!sessionId}
+						<div
+							className={gridOpen ? "max-md:mt-1 max-md:pb-3" : "max-md:hidden"}
 						>
-							成績を提出して終了{unansweredCount > 0 ? `（未解答 ${unansweredCount}問）` : ""}
-						</Button>
+							<div className="flex justify-center gap-2 flex-wrap max-md:grid max-md:grid-cols-6">
+								{Array.from({ length: totalPages }, (_, i) => {
+									const pageNum = i + 1;
+									const status = pageAnswerStatus[pageNum] || "unanswered";
+									return (
+										<button
+											key={pageNum}
+											type="button"
+											onClick={() => {
+												setCurrentPage(pageNum);
+												setGridOpen(false);
+											}}
+											aria-current={
+												pageNum === currentPage ? "step" : undefined
+											}
+											aria-label={`問題${pageNum}（${
+												status === "correct"
+													? "正解"
+													: status === "incorrect"
+														? "不正解"
+														: "未解答"
+											}）`}
+											className={`relative h-10 w-10 max-md:h-11 max-md:w-auto rounded-md border bg-white text-sm font-medium tabular-nums text-ink transition-colors hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pencil focus-visible:ring-offset-2 ${
+												pageNum === currentPage
+													? "border-2 border-pencil text-pencil"
+													: status === "unanswered"
+														? "border-grid"
+														: status === "correct"
+															? "border-pass/50"
+															: "border-redpen/50"
+											}`}
+										>
+											{pageNum}
+											{status !== "unanswered" && (
+												<span
+													aria-hidden="true"
+													className={`absolute -right-2 -top-2.5 flex size-5 items-center justify-center rounded-full bg-white text-base font-bold leading-none ${
+														status === "correct" ? "text-pass" : "text-redpen"
+													}`}
+												>
+													{status === "correct" ? "○" : "×"}
+												</span>
+											)}
+										</button>
+									);
+								})}
+							</div>
+							<div className="mt-4 flex items-center gap-3 text-xs text-gray-600 max-md:hidden">
+								<span className="shrink-0 tabular-nums">
+									解答済み {totalPages - unansweredCount} / {totalPages}
+								</span>
+								<div className="h-1.5 w-full rounded-full bg-grid/60">
+									<div
+										className="h-1.5 rounded-full bg-pencil transition-[width] duration-300"
+										style={{
+											width: `${((totalPages - unansweredCount) / Math.max(totalPages, 1)) * 100}%`,
+										}}
+									/>
+								</div>
+							</div>
+							{/* スマホ: 提出は問題一覧の中から */}
+							<Button
+								variant="outline"
+								className="mt-3 h-11 w-full font-bold md:hidden"
+								onClick={() => {
+									setFinishError("");
+									setFinishDialogOpen(true);
+								}}
+								disabled={!sessionId}
+							>
+								成績を提出して終了
+								{unansweredCount > 0 ? `（未解答 ${unansweredCount}問）` : ""}
+							</Button>
 						</div>
 						{isPastDue && (
 							<Alert variant="destructive" className="mt-4 max-md:mb-3">
 								<AlertCircle className="h-4 w-4" />
 								<AlertDescription>
-									回答期限（{new Date(setInfo.due_date!).toLocaleString("ja-JP")}）を過ぎているため、解答できません。
+									回答期限（
+									{new Date(setInfo.due_date!).toLocaleString("ja-JP")}
+									）を過ぎているため、解答できません。
 								</AlertDescription>
 							</Alert>
 						)}
@@ -795,7 +941,9 @@ export default function StudentExerciseSetPage() {
 						<div className="flex flex-row items-center justify-between gap-4">
 							<CardTitle className="text-lg font-bold text-ink tabular-nums">
 								問題 {currentPage}
-								<span className="ml-1 text-sm font-normal text-gray-500">/ {totalPages}</span>
+								<span className="ml-1 text-sm font-normal text-gray-500">
+									/ {totalPages}
+								</span>
 							</CardTitle>
 							{hintText && (
 								<Button
@@ -804,9 +952,15 @@ export default function StudentExerciseSetPage() {
 									onClick={() => setShowHint(!showHint)}
 									className="gap-2 shrink-0 rounded-full max-md:h-11"
 								>
-									<Lightbulb className={`h-4 w-4 ${showHint ? "text-yellow-500 fill-yellow-500" : "text-gray-500"}`} />
-									<span className="md:hidden">{showHint ? "ヒントを隠す" : "ヒント"}</span>
-									<span className="max-md:hidden">{showHint ? "ヒントを隠す" : "ヒントを見る"}</span>
+									<Lightbulb
+										className={`h-4 w-4 ${showHint ? "text-yellow-500 fill-yellow-500" : "text-gray-500"}`}
+									/>
+									<span className="md:hidden">
+										{showHint ? "ヒントを隠す" : "ヒント"}
+									</span>
+									<span className="max-md:hidden">
+										{showHint ? "ヒントを隠す" : "ヒントを見る"}
+									</span>
 								</Button>
 							)}
 						</div>
@@ -851,7 +1005,9 @@ export default function StudentExerciseSetPage() {
 													| undefined) ?? [];
 											if (blanks.length > 0) {
 												openNumpadForField(`blank_${blanks[0].blank_id}`);
-												multiNumericInputRefs.current[blanks[0].blank_id]?.focus();
+												multiNumericInputRefs.current[
+													blanks[0].blank_id
+												]?.focus();
 											}
 										}}
 									>
@@ -864,33 +1020,39 @@ export default function StudentExerciseSetPage() {
 								<div
 									className={`space-y-3 ${compactChoices ? "max-md:grid max-md:grid-cols-2 max-md:gap-2 max-md:space-y-0" : ""}`}
 								>
-									{((content?.choices as Array<{ choice_id: string; choice_text: string }>) ?? []).map(
-										(choice) => {
-											const isSelected = (answerInput.choice as string) === choice.choice_id;
-											return (
-												<label
-													key={choice.choice_id}
-													className={`flex items-center gap-4 rounded-md border bg-white p-4 transition-colors max-md:min-h-11 max-md:gap-3 max-md:p-3 ${
-														isSelected
-															? "border-2 border-pencil"
-															: "border-grid hover:border-gray-400"
-													} ${answerLocked ? "cursor-default opacity-80" : "cursor-pointer"}`}
-												>
-													<input
-														type="radio"
-														name="mcq-choice"
-														checked={isSelected}
-														disabled={answerLocked}
-														onChange={() => setSingleAnswer("choice", choice.choice_id)}
-														className="h-5 w-5 accent-[var(--color-pencil)]"
-													/>
-													<span className="min-w-0 flex-1 overflow-x-auto text-base">
-														<MathJax text={choice.choice_text} />
-													</span>
-												</label>
-											);
-										},
-									)}
+									{(
+										(content?.choices as Array<{
+											choice_id: string;
+											choice_text: string;
+										}>) ?? []
+									).map((choice) => {
+										const isSelected =
+											(answerInput.choice as string) === choice.choice_id;
+										return (
+											<label
+												key={choice.choice_id}
+												className={`flex items-center gap-4 rounded-md border bg-white p-4 transition-colors max-md:min-h-11 max-md:gap-3 max-md:p-3 ${
+													isSelected
+														? "border-2 border-pencil"
+														: "border-grid hover:border-gray-400"
+												} ${answerLocked ? "cursor-default opacity-80" : "cursor-pointer"}`}
+											>
+												<input
+													type="radio"
+													name="mcq-choice"
+													checked={isSelected}
+													disabled={answerLocked}
+													onChange={() =>
+														setSingleAnswer("choice", choice.choice_id)
+													}
+													className="h-5 w-5 accent-[var(--color-pencil)]"
+												/>
+												<span className="min-w-0 flex-1 overflow-x-auto text-base">
+													<MathJax text={choice.choice_text} />
+												</span>
+											</label>
+										);
+									})}
 								</div>
 							)}
 
@@ -904,7 +1066,10 @@ export default function StudentExerciseSetPage() {
 										readOnly={answerLocked}
 										value={(answerInput.value as string) ?? ""}
 										onChange={(e) =>
-											setSingleAnswer("value", normalizeNumericInput(e.target.value))
+											setSingleAnswer(
+												"value",
+												normalizeNumericInput(e.target.value),
+											)
 										}
 										onFocus={(e) => {
 											setActiveNumericField("value");
@@ -926,55 +1091,60 @@ export default function StudentExerciseSetPage() {
 								<div
 									className={`space-y-4 max-md:space-y-0 max-md:gap-2 ${compactBlanks || stackedBlanks ? "max-md:grid max-md:grid-cols-2" : "max-md:flex max-md:flex-col"}`}
 								>
-									{blankList.map(
-										(blank, index, blanks) => (
-											<div
-												key={blank.blank_id}
-												className={`rounded-md border border-grid bg-paper/60 p-4 max-md:p-2 ${stackedBlanks ? "" : "max-md:flex max-md:items-center max-md:gap-2"}`}
+									{blankList.map((blank, index, blanks) => (
+										<div
+											key={blank.blank_id}
+											className={`rounded-md border border-grid bg-paper/60 p-4 max-md:p-2 ${stackedBlanks ? "" : "max-md:flex max-md:items-center max-md:gap-2"}`}
+										>
+											<label
+												htmlFor={`blank-${blank.blank_id}`}
+												className={`mb-2 block text-base font-bold text-ink max-md:px-1 ${stackedBlanks ? "max-md:mb-1 max-md:text-xs" : "max-md:mb-0 max-md:shrink-0"}`}
 											>
-												<label
-													htmlFor={`blank-${blank.blank_id}`}
-													className={`mb-2 block text-base font-bold text-ink max-md:px-1 ${stackedBlanks ? "max-md:mb-1 max-md:text-xs" : "max-md:mb-0 max-md:shrink-0"}`}
-												>
-													{blankLabel(index)}
-												</label>
-												<Input
-													id={`blank-${blank.blank_id}`}
-													readOnly={answerLocked}
-													ref={(el) => {
-														multiNumericInputRefs.current[blank.blank_id] = el;
-													}}
-													type="text"
-													inputMode="decimal"
-													className="bg-white border-2 border-slate-400 text-xl tabular-nums py-5 rounded-md focus-visible:border-pencil focus-visible:ring-pencil max-md:h-11 max-md:min-w-0 max-md:py-1 max-md:text-lg"
-													enterKeyHint={index < blanks.length - 1 ? "next" : "done"}
-													value={(answerInput[`blank_${blank.blank_id}`] as string) ?? ""}
-													onChange={(e) => {
-														setSingleAnswer(
-															`blank_${blank.blank_id}`,
-															normalizeNumericInput(e.target.value),
-														);
-													}}
-													onFocus={(e) => {
-														setActiveNumericField(`blank_${blank.blank_id}`);
-														revealInput(e.currentTarget);
-													}}
-													onKeyDown={(e) => {
-														if (e.key !== "Enter") return;
-														e.preventDefault();
-														const next = blanks[index + 1];
-														if (next) {
-															multiNumericInputRefs.current[next.blank_id]?.focus();
-															setActiveNumericField(`blank_${next.blank_id}`);
-															return;
-														}
-														// 最後の空欄で「完了」を押したら、そのまま解答する
-														if (!answerLocked) checkAnswer();
-													}}
-												/>
-											</div>
-										),
-									)}
+												{blankLabel(index)}
+											</label>
+											<Input
+												id={`blank-${blank.blank_id}`}
+												readOnly={answerLocked}
+												ref={(el) => {
+													multiNumericInputRefs.current[blank.blank_id] = el;
+												}}
+												type="text"
+												inputMode="decimal"
+												className="bg-white border-2 border-slate-400 text-xl tabular-nums py-5 rounded-md focus-visible:border-pencil focus-visible:ring-pencil max-md:h-11 max-md:min-w-0 max-md:py-1 max-md:text-lg"
+												enterKeyHint={
+													index < blanks.length - 1 ? "next" : "done"
+												}
+												value={
+													(answerInput[`blank_${blank.blank_id}`] as string) ??
+													""
+												}
+												onChange={(e) => {
+													setSingleAnswer(
+														`blank_${blank.blank_id}`,
+														normalizeNumericInput(e.target.value),
+													);
+												}}
+												onFocus={(e) => {
+													setActiveNumericField(`blank_${blank.blank_id}`);
+													revealInput(e.currentTarget);
+												}}
+												onKeyDown={(e) => {
+													if (e.key !== "Enter") return;
+													e.preventDefault();
+													const next = blanks[index + 1];
+													if (next) {
+														multiNumericInputRefs.current[
+															next.blank_id
+														]?.focus();
+														setActiveNumericField(`blank_${next.blank_id}`);
+														return;
+													}
+													// 最後の空欄で「完了」を押したら、そのまま解答する
+													if (!answerLocked) checkAnswer();
+												}}
+											/>
+										</div>
+									))}
 								</div>
 							)}
 
@@ -990,7 +1160,6 @@ export default function StudentExerciseSetPage() {
 									className="bg-white border-2 border-slate-400 rounded-md text-base p-4 focus-visible:border-pencil focus-visible:ring-pencil"
 								/>
 							)}
-
 						</div>
 						<div className="flex justify-end pt-2 max-md:hidden">
 							<Button
@@ -1011,8 +1180,8 @@ export default function StudentExerciseSetPage() {
 							ref={numpadRef}
 							className="fixed z-50 rounded-xl border border-gray-200 bg-white p-3 shadow-xl"
 							style={{
-								left: (numpadPosition?.x ?? 16),
-								top: (numpadPosition?.y ?? 16),
+								left: numpadPosition?.x ?? 16,
+								top: numpadPosition?.y ?? 16,
 								width: numpadSize.width,
 								height: numpadSize.height,
 								minWidth: 200,
@@ -1022,6 +1191,7 @@ export default function StudentExerciseSetPage() {
 								overflow: "auto",
 							}}
 						>
+							{/* biome-ignore lint/a11y/noStaticElementInteractions: 数字パッドをマウスで動かすためのつまみ（PC のみ。閉じるボタンはキーボードで操作できる） */}
 							<div
 								className="mb-2 flex items-center justify-between cursor-move select-none"
 								onMouseDown={handleNumpadDragStart}
@@ -1039,8 +1209,24 @@ export default function StudentExerciseSetPage() {
 							</div>
 							<div className="h-[calc(100%-2.1rem)] flex flex-col">
 								<div className="grid flex-1 grid-cols-4 auto-rows-fr gap-2">
-								{["7", "8", "9", "backspace", "4", "5", "6", "clear", "1", "2", "3", "-", "0", ".", "enter", ""].map(
-									(key, idx) =>
+									{[
+										"7",
+										"8",
+										"9",
+										"backspace",
+										"4",
+										"5",
+										"6",
+										"clear",
+										"1",
+										"2",
+										"3",
+										"-",
+										"0",
+										".",
+										"enter",
+										"",
+									].map((key) =>
 										key ? (
 											<Button
 												key={key}
@@ -1048,7 +1234,9 @@ export default function StudentExerciseSetPage() {
 												variant="outline"
 												size="sm"
 												onClick={() =>
-													key === "enter" ? handleNumpadEnter() : handleNumpadInput(key)
+													key === "enter"
+														? handleNumpadEnter()
+														: handleNumpadInput(key)
 												}
 												className="h-full min-h-9 text-sm"
 											>
@@ -1061,11 +1249,12 @@ export default function StudentExerciseSetPage() {
 															: key}
 											</Button>
 										) : (
-											<div key={`numpad-empty-${idx}`} />
+											<div key="numpad-empty" />
 										),
-								)}
+									)}
 								</div>
 							</div>
+							{/* biome-ignore lint/a11y/noStaticElementInteractions: 数字パッドの大きさをマウスで変えるためのつまみ（PC のみ） */}
 							<div
 								className="absolute bottom-1 right-1 h-4 w-4 cursor-se-resize rounded-sm bg-gray-200"
 								onMouseDown={handleNumpadResizeStart}
@@ -1075,90 +1264,107 @@ export default function StudentExerciseSetPage() {
 
 				{submitted && (
 					<div ref={resultRef}>
-					<Card
-						className={`border-grid border-l-4 shadow-none ${
-							isCorrect ? "border-l-pass" : "border-l-redpen"
-						}`}
-					>
-						<CardHeader className="pb-3">
-							<CardTitle
-								className={`flex items-center gap-3 text-xl ${isCorrect ? "text-pass" : "text-redpen"}`}
-							>
-								<span aria-hidden="true" className="text-3xl font-bold leading-none">
-									{isCorrect ? "○" : "×"}
-								</span>
-								{isCorrect ? "正解" : "不正解"}
-							</CardTitle>
-							{answerSummary && (
-								<div className="flex flex-wrap items-baseline gap-1 text-sm text-gray-600 md:hidden">
-									あなたの解答：
-									<b className="text-ink">
-										<MathJax text={answerSummary} />
-									</b>
-								</div>
-							)}
-							<p className="text-sm text-gray-600" aria-live="polite">
-								{currentRecord?.save === "saving" && "解答を保存しています…"}
-								{currentRecord?.save === "saved" && "解答を保存しました"}
-								{currentRecord?.save === "unsaved" &&
-									"解答はまだ保存されていません（記録の準備ができ次第、自動で保存します）"}
-							</p>
-							{currentRecord?.save === "failed" && (
-								<div className="flex flex-wrap items-center gap-3 text-sm text-red-700" role="alert">
-									<span>解答を保存できませんでした。</span>
-									<Button type="button" variant="outline" size="sm" onClick={retryFailedSaves}>
-										保存をやり直す
-									</Button>
-								</div>
-							)}
-						</CardHeader>
-						<CardContent className="space-y-4 empty:hidden">
-							{/* 操作は常に結果のすぐ下に置く（解説を開いても下に押しやられない）。
-							    不正解: 解き直すか正答を見るかを学習者が選ぶ（強制しない）／正解: 解説は必要なときだけ開く */}
-							{(isCorrect === false || answerComment) && (
-								<div className="flex flex-wrap gap-2">
-									{isCorrect === false && !isPastDue && (
-										<Button type="button" className="max-md:h-11" onClick={retryCurrentQuestion}>
-											もう一度解く
-										</Button>
-									)}
-									<Button
-										type="button"
-										variant="outline"
-										className="max-md:h-11"
-										aria-expanded={showSolution}
-										onClick={() => setShowSolution((v) => !v)}
+						<Card
+							className={`border-grid border-l-4 shadow-none ${
+								isCorrect ? "border-l-pass" : "border-l-redpen"
+							}`}
+						>
+							<CardHeader className="pb-3">
+								<CardTitle
+									className={`flex items-center gap-3 text-xl ${isCorrect ? "text-pass" : "text-redpen"}`}
+								>
+									<span
+										aria-hidden="true"
+										className="text-3xl font-bold leading-none"
 									>
-										{showSolution
-											? "閉じる"
-											: isCorrect === false
-												? answerComment
-													? "正答と解説を見る"
-													: "正答を見る"
-												: "解説を見る"}
-									</Button>
-								</div>
-							)}
-							{solutionVisible && ((correctAnswerText && isCorrect === false) || answerComment) && (
-								<div className="space-y-3 rounded-md bg-paper p-5">
-									{correctAnswerText && isCorrect === false && (
-										<div className="question-body">
-											<span className="mr-2 font-bold">正答</span>
-											<MathJax text={correctAnswerText} />
+										{isCorrect ? "○" : "×"}
+									</span>
+									{isCorrect ? "正解" : "不正解"}
+								</CardTitle>
+								{answerSummary && (
+									<div className="flex flex-wrap items-baseline gap-1 text-sm text-gray-600 md:hidden">
+										あなたの解答：
+										<b className="text-ink">
+											<MathJax text={answerSummary} />
+										</b>
+									</div>
+								)}
+								<p className="text-sm text-gray-600" aria-live="polite">
+									{currentRecord?.save === "saving" && "解答を保存しています…"}
+									{currentRecord?.save === "saved" && "解答を保存しました"}
+									{currentRecord?.save === "unsaved" &&
+										"解答はまだ保存されていません（記録の準備ができ次第、自動で保存します）"}
+								</p>
+								{currentRecord?.save === "failed" && (
+									<div
+										className="flex flex-wrap items-center gap-3 text-sm text-red-700"
+										role="alert"
+									>
+										<span>解答を保存できませんでした。</span>
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={retryFailedSaves}
+										>
+											保存をやり直す
+										</Button>
+									</div>
+								)}
+							</CardHeader>
+							<CardContent className="space-y-4 empty:hidden">
+								{/* 操作は常に結果のすぐ下に置く（解説を開いても下に押しやられない）。
+							    不正解: 解き直すか正答を見るかを学習者が選ぶ（強制しない）／正解: 解説は必要なときだけ開く */}
+								{(isCorrect === false || answerComment) && (
+									<div className="flex flex-wrap gap-2">
+										{isCorrect === false && !isPastDue && (
+											<Button
+												type="button"
+												className="max-md:h-11"
+												onClick={retryCurrentQuestion}
+											>
+												もう一度解く
+											</Button>
+										)}
+										<Button
+											type="button"
+											variant="outline"
+											className="max-md:h-11"
+											aria-expanded={showSolution}
+											onClick={() => setShowSolution((v) => !v)}
+										>
+											{showSolution
+												? "閉じる"
+												: isCorrect === false
+													? answerComment
+														? "正答と解説を見る"
+														: "正答を見る"
+													: "解説を見る"}
+										</Button>
+									</div>
+								)}
+								{solutionVisible &&
+									((correctAnswerText && isCorrect === false) ||
+										answerComment) && (
+										<div className="space-y-3 rounded-md bg-paper p-5">
+											{correctAnswerText && isCorrect === false && (
+												<div className="question-body">
+													<span className="mr-2 font-bold">正答</span>
+													<MathJax text={correctAnswerText} />
+												</div>
+											)}
+											{answerComment && (
+												<div>
+													<h4 className="mb-2 font-bold text-ink">解説</h4>
+													<div className="question-body max-w-[40em]">
+														<MathJax text={answerComment} />
+													</div>
+												</div>
+											)}
 										</div>
 									)}
-									{answerComment && (
-										<div>
-											<h4 className="mb-2 font-bold text-ink">解説</h4>
-											<div className="question-body max-w-[40em]">
-												<MathJax text={answerComment} />
-											</div>
-										</div>
-									)}
-								</div>
-							)}
-						</CardContent>
-					</Card>
+							</CardContent>
+						</Card>
 					</div>
 				)}
 
@@ -1174,7 +1380,11 @@ export default function StudentExerciseSetPage() {
 						前の問題
 					</Button>
 					{!submitted ? (
-						<Button className="h-11 flex-1 font-bold" onClick={checkAnswer} disabled={answerLocked}>
+						<Button
+							className="h-11 flex-1 font-bold"
+							onClick={checkAnswer}
+							disabled={answerLocked}
+						>
 							{isPastDue ? "期限切れ" : "解答する"}
 						</Button>
 					) : currentPage < totalPages ? (
@@ -1270,7 +1480,8 @@ export default function StudentExerciseSetPage() {
 									<Alert className="border-amber-300 bg-amber-50 text-amber-800">
 										<AlertCircle className="h-4 w-4 !text-amber-600" />
 										<AlertDescription>
-											未解答の問題が {unansweredCount} 問あります。未解答のまま提出すると不正解として集計されます。
+											未解答の問題が {unansweredCount}{" "}
+											問あります。未解答のまま提出すると不正解として集計されます。
 										</AlertDescription>
 									</Alert>
 								)}
@@ -1340,4 +1551,3 @@ export default function StudentExerciseSetPage() {
 		</MathJaxSetup>
 	);
 }
-
