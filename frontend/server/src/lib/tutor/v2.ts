@@ -1,0 +1,319 @@
+// チューター v2 の応答（/api/tutor/message の "v2"）の型と、描画の前の下ごしらえ（副作用のない関数だけ）。
+// 画面は何も計算しない。応答を描画し、要求を送るだけ（移植元: tutor/playground/static/app.js）。
+// テスト: v2.test.mjs（node --experimental-strip-types --test）
+
+export type V2Kind =
+	| "answer"
+	| "short"
+	| "clarify"
+	| "request_input"
+	| "confirm_matrix"
+	| "check_result"
+	| "error"
+	| (string & {});
+
+export type V2Option = { id: string; label: string };
+
+export type V2Step = {
+	id?: string;
+	label?: string;
+	ops?: string[];
+	after_latex?: string;
+};
+
+export type V2Echo = { latex?: string; operation_ja?: string };
+
+export type V2AnswerFormat =
+	| "number"
+	| "matrix"
+	| "yes_no"
+	| "text"
+	| (string & {});
+
+export type V2CheckQuestion = {
+	id?: string;
+	text_md?: string;
+	answer_format?: V2AnswerFormat;
+};
+
+export type V2Citation = {
+	sec_no?: string | null;
+	sec_title?: string | null;
+	section?: string | null;
+	sub?: string | null;
+	label?: string | null;
+	example?: string | null;
+	line?: number | null;
+	uid?: string | null;
+};
+
+// 教科書の図（id は F28 など）と、システムが描いた図（テンプレート図。id は T1 など）
+export type V2Figure = {
+	id: string;
+	kind?: "template" | (string & {});
+	// 教科書の図
+	src?: string;
+	path?: string;
+	uid?: string;
+	// テンプレート図
+	template?: "eigen" | "linmap" | "solve" | (string & {});
+	anim?: boolean;
+	svg?: string;
+	look?: string;
+	learn?: string;
+	data?: unknown;
+	// 共通
+	caption?: string;
+	where?: string;
+};
+
+export type V2Grounding = "textbook" | "partial" | "none";
+
+export type TutorV2 = {
+	kind?: V2Kind;
+	text_md?: string;
+	echo?: V2Echo | null;
+	steps?: V2Step[];
+	options?: V2Option[];
+	allow_free_text?: boolean;
+	check_question?: V2CheckQuestion | null;
+	chips?: V2Option[];
+	citations?: V2Citation[];
+	figures?: V2Figure[];
+	grounding?: V2Grounding | null;
+	notice?: string | null;
+};
+
+// 行列の入力欄から送る行列
+export type V2Matrix = {
+	name: string;
+	rows: string[][];
+	operation: string | null;
+};
+
+export const OP_JA: Record<string, string> = {
+	det: "行列式",
+	inverse: "逆行列",
+	rank: "階数",
+	solve: "連立方程式を解く（拡大係数行列）",
+	eigen: "固有値・固有ベクトル",
+	diagonalize: "対角化",
+};
+
+export const GROUNDING_LABEL: Record<V2Grounding, string> = {
+	textbook: "教科書に基づく回答",
+	partial: "一部は教科書外の補足",
+	none: "教科書で見つからなかった内容",
+};
+
+// ------------------------------------------------------------ 数式
+
+// 回答は Markdown として描画するため、数式内の `\\`（行区切り）や `\{` が Markdown のエスケープで
+// 消えてしまう。$...$ / $$...$$ / \(...\) / \[...\] の内側だけバックスラッシュを二重化して MathJax に無傷で渡す。
+const MATH_RE =
+	/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/g;
+export function protectMath(text: string): string {
+	return text.replace(MATH_RE, (m) => m.replace(/\\/g, "\\\\"));
+}
+
+// ------------------------------------------------------------ 図
+
+export const FIG_TOKEN_RE = /\[\[\s*fig\s*:\s*(F\d{2,3}|T\d+)\s*\]\]/g;
+
+export function isTemplateFig(f: V2Figure | null | undefined): boolean {
+	return !!f && (f.kind === "template" || /^T\d+$/.test(String(f.id || "")));
+}
+
+// 「この図はいらない」で隠すときの鍵。教科書の図は id（F28）、テンプレート図は種類ごと（T:eigen）
+export function figHideKey(f: V2Figure): string {
+	return isTemplateFig(f) ? `T:${f.template || f.id}` : f.id;
+}
+
+// key は本文の中の位置（React の鍵に使う。同じ図の印が2回あっても重ならない）
+export type AnswerSegment =
+	| { type: "md"; key: string; text: string }
+	| { type: "fig"; key: string; fig: V2Figure };
+
+// 本文の [[fig:F28]] / [[fig:T1]] で区切って、文と図の並びにする。figures に無い id の印は消す
+export function splitAnswerSegments(
+	md: string | null | undefined,
+	figures: V2Figure[] | null | undefined,
+): AnswerSegment[] {
+	const byId = new Map((figures ?? []).map((f) => [f.id, f]));
+	const out: AnswerSegment[] = [];
+	const src = String(md ?? "");
+	let last = 0;
+	const pushMd = (s: string, at: number) => {
+		const prev = out.at(-1);
+		if (prev?.type === "md") prev.text += s;
+		else out.push({ type: "md", key: `m${at}`, text: s });
+	};
+	for (const m of src.matchAll(FIG_TOKEN_RE)) {
+		const at = m.index ?? 0;
+		pushMd(src.slice(last, at), last);
+		last = at + m[0].length;
+		const f = byId.get(m[1]);
+		if (f) out.push({ type: "fig", key: `f${f.id}@${at}`, fig: f });
+	}
+	pushMd(src.slice(last), last);
+	return out
+		.map((s) =>
+			s.type === "md"
+				? { ...s, text: s.text.replace(/^(?:[ \t]*\n)+/, "").trimEnd() }
+				: s,
+		)
+		.filter((s) => s.type !== "md" || s.text.trim() !== "");
+}
+
+// 本文に印のないテンプレート図（計算の回答で、手順のあとに出す）
+export function untokenedTemplateFigs(
+	md: string | null | undefined,
+	figures: V2Figure[] | null | undefined,
+): V2Figure[] {
+	const used = new Set(
+		[...String(md ?? "").matchAll(FIG_TOKEN_RE)].map((m) => m[1]),
+	);
+	return (figures ?? []).filter((f) => isTemplateFig(f) && !used.has(f.id));
+}
+
+// 下書き（確かめる前）には図を出さない。印だけ消す
+export function stripFigTokens(md: string | null | undefined): string {
+	return String(md ?? "")
+		.replace(FIG_TOKEN_RE, "")
+		.replace(/\n{3,}/g, "\n\n");
+}
+
+// 本文の中の「手順をここに置く」印（<!-- steps --> か {{steps}}）
+const STEPS_MARK_RE = /<!--\s*steps\s*-->|\{\{steps\}\}/;
+export function splitAtStepsMark(md: string | null | undefined): {
+	before: string;
+	after: string | null;
+} {
+	const src = String(md ?? "");
+	const m = STEPS_MARK_RE.exec(src);
+	if (!m) return { before: src, after: null };
+	return {
+		before: src.slice(0, m.index),
+		after: src.slice(m.index + m[0].length).replace(STEPS_MARK_RE, ""),
+	};
+}
+
+// 教科書の図のパス（"images/第10回/w10_08.png"）→ /api/tutor/book-images/ 以下のパス
+export function bookImagePath(src: string): string {
+	return encodeURI(String(src).replace(/^\/?images\//, ""));
+}
+
+// 出典の本文の中の図の参照「(images/第10回/w10_08.png)」「![図](images/…)」で区切る
+const SRC_FIG_RE =
+	/(?:!\[[^\]]*\])?\(?(images\/[^)\s]+\.(?:png|jpe?g|gif|svg))\)?/gi;
+export type SourceSegment =
+	| { type: "md"; key: string; text: string }
+	| { type: "fig"; key: string; path: string };
+export function splitSourceFigures(
+	md: string | null | undefined,
+): SourceSegment[] {
+	const src = String(md ?? "");
+	const out: SourceSegment[] = [];
+	let last = 0;
+	for (const m of src.matchAll(SRC_FIG_RE)) {
+		const at = m.index ?? 0;
+		if (at > last)
+			out.push({ type: "md", key: `m${last}`, text: src.slice(last, at) });
+		out.push({ type: "fig", key: `f${at}`, path: m[1] });
+		last = at + m[0].length;
+	}
+	if (last < src.length)
+		out.push({ type: "md", key: `m${last}`, text: src.slice(last) });
+	return out.filter((s) => s.type !== "md" || s.text.trim() !== "");
+}
+
+// ------------------------------------------------------------ 出典
+
+export function citationLabel(c: V2Citation): string {
+	if (c.label?.trim()) return c.label.trim();
+	const head = c.sec_no || c.section || "";
+	const name = c.sub || c.sec_title || "";
+	return (
+		[head, name ? `「${name}」` : "", c.example || ""]
+			.filter(Boolean)
+			.join(" ")
+			.trim() || "教科書"
+	);
+}
+
+export function citationQuery(c: V2Citation): Record<string, string> | null {
+	if (c.uid) return { uid: c.uid };
+	if (c.line != null) {
+		const q: Record<string, string> = { line: String(c.line) };
+		if (c.example) q.label = c.example;
+		return q;
+	}
+	return null;
+}
+
+// ------------------------------------------------------------ 行列
+
+export function matrixLatex(m: V2Matrix): string {
+	const rows = m.rows ?? [];
+	const name = m.name || "A";
+	const body = rows.map((r) => r.join(" & ")).join(" \\\\ ");
+	if (m.operation === "solve" && rows.length && rows[0].length > 1) {
+		const n = rows[0].length;
+		return `${name} = \\left(\\begin{array}{${"c".repeat(n - 1)}|c}${body}\\end{array}\\right)`;
+	}
+	return `${name} = \\begin{pmatrix}${body}\\end{pmatrix}`;
+}
+
+// マスに書ける値：整数・小数・分数（1/2）・文字（a, 2a, λ）
+export const MATRIX_CELL_RE =
+	/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:\/\d+(?:\.\d+)?)?$|^[-+]?(?:\d+(?:\.\d+)?)?[a-zA-Zα-ωλθ][a-zA-Z0-9]*(?:\/\d+)?$/;
+
+export function normalizeCell(v: string): string {
+	const s = String(v ?? "")
+		.trim()
+		.replace(/[−–]/g, "-")
+		.replace(/^\+/, "");
+	return s === "" ? "0" : s;
+}
+
+export function isValidCell(v: string): boolean {
+	const s = String(v ?? "")
+		.trim()
+		.replace(/[−–]/g, "-");
+	return s === "" || MATRIX_CELL_RE.test(s);
+}
+
+// 貼り付けた文字から行列を作る。行の区切りは「 / 」（前後に空白）・「;」・改行。空白のない「1/2」は分数として残す
+export function parseMatrixPaste(src: string, max = 5): string[][] {
+	return String(src ?? "")
+		.trim()
+		.split(/\s+\/\s+|\s*[;\n]\s*/)
+		.filter(Boolean)
+		.map((r) =>
+			r
+				.split(/[\s,，]+/)
+				.filter(Boolean)
+				.slice(0, max),
+		)
+		.filter((r) => r.length)
+		.slice(0, max);
+}
+
+// ------------------------------------------------------------ 送った選択の表示（履歴の復元用）
+
+// 1つ前のチューターの応答の選択肢・チップから、choice_id のラベルを探す
+export function choiceLabel(
+	v2: TutorV2 | null | undefined,
+	choiceId: string,
+): string | null {
+	if (!v2) return null;
+	const all = [...(v2.options ?? []), ...(v2.chips ?? [])];
+	if (v2.kind === "confirm_matrix" && !(v2.options ?? []).length)
+		all.push(...CONFIRM_MATRIX_DEFAULT);
+	return all.find((o) => o.id === choiceId)?.label ?? null;
+}
+
+export const CONFIRM_MATRIX_DEFAULT: V2Option[] = [
+	{ id: "confirm_ok", label: "合っている" },
+	{ id: "confirm_fix", label: "違う（直す）" },
+];

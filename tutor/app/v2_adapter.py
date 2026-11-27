@@ -1,0 +1,210 @@
+"""チューター v2（tutor/core/v2）を、LMS のチューターのサービス（app/main.py）から使うための受け口。
+
+main.py は前の版の TutorSession を前提に書かれている。V2Session は同じ使い方（handle_turn・export_state・
+debug_state・summarize_weak_points・answer_length などの属性）を持ち、中で v2.turn.handle_turn を呼ぶ。
+
+返す turn には、前の版の画面がそのまま表示できる項目（reply・clarify・citations・banner など）を埋めたうえで、
+v2 の応答を丸ごと "v2" に入れる（新しい画面はこちらを使う）。debug は "v2_debug" に分けて、保存だけする。
+
+使うエンジンは環境変数 TUTOR_ENGINE（v2 / legacy）で切り替える。既定は v2。
+"""
+from __future__ import annotations
+
+import os
+import re
+import threading
+from typing import Any
+
+from llm_errors import LLMDownAbort
+
+ENGINE = (os.environ.get("TUTOR_ENGINE") or "v2").strip().lower()
+_lock = threading.Lock()
+_configured = False
+
+
+def use_v2() -> bool:
+    return ENGINE != "legacy"
+
+
+def _v2():
+    """v2 を読み込み、検索器などの部品を 1 回だけ用意する（質問ごとに作り直さない）。"""
+    global _configured
+    from v2 import turn as v2turn
+
+    with _lock:
+        if not _configured:
+            v2turn.configure(v2turn.Deps())
+            _configured = True
+    return v2turn
+
+
+def warmup() -> None:
+    """起動時に検索器を読み込んでおく（最初の質問で待たせない）。"""
+    v2turn = _v2()
+    try:
+        _ = v2turn._DEFAULT_DEPS.searcher  # noqa: SLF001
+    except Exception as exc:  # noqa: BLE001 - 読み込めなくても起動は続ける（最初の質問でもう一度試す）
+        print(f"  [v2] 検索器の読み込みに失敗: {type(exc).__name__}: {exc}", flush=True)
+
+
+# ---------------------------------------------------------------- 状態の保存・復元
+
+def export(state: dict) -> dict:
+    return {"engine": "v2", "v2": state}
+
+
+def restore(state_json: Any, *, continue_conversation: bool) -> dict:
+    """保存した状態から v2 の状態を戻す。続きでなければ会話の途中の状態（聞き返し・確認問題など）は持ち越さない。"""
+    if not (isinstance(state_json, dict) and state_json.get("engine") == "v2"):
+        return {}  # 前の版の状態や空のときは、まっさらから
+    st = dict(state_json.get("v2") or {})
+    if continue_conversation:
+        return st
+    keep = {k: st[k] for k in ("gaps", "level_signal") if k in st}
+    return keep
+
+
+# ---------------------------------------------------------------- 前の版の画面向けの項目
+
+_FIG_RE = re.compile(r"\[\[\s*fig\s*:[^\]]*\]\]")
+
+
+def _legacy_reply(resp: dict) -> str:
+    """前の版の画面でも読めるように、図の印を外し、計算の手順・確認問題を文に足す。"""
+    parts = [_FIG_RE.sub("", resp.get("text_md") or "").strip()]
+    steps = resp.get("steps") or []
+    if steps:
+        lines = []
+        for i, st in enumerate(steps, 1):
+            ops = "、".join(st.get("ops") or [])
+            after = st.get("after_latex") or ""
+            lines.append(f"{i}. {st.get('label', '')}" + (f"（{ops}）" if ops else "") + (f"\n$${after}$$" if after else ""))
+        parts.append("\n".join(lines))
+    cq = resp.get("check_question")
+    if cq and cq.get("text_md"):
+        parts.append("**確認問題**：" + cq["text_md"])
+    return "\n\n".join(p for p in parts if p)
+
+
+def _legacy_citations(resp: dict) -> list[dict]:
+    out = []
+    for c in resp.get("citations") or []:
+        sec = " ".join(x for x in (str(c.get("sec_no") or ""), str(c.get("sec_title") or "")) if x).strip()
+        out.append({"entity_id": c.get("uid"), "section": sec or c.get("label") or "", "type": c.get("label") or "",
+                    "excerpt": c.get("sub") or ""})
+    return out
+
+
+def to_turn(resp: dict, debug_state: dict) -> dict:
+    """v2 の応答 → main.py が扱う turn（前の版の項目＋v2 の応答そのもの）。"""
+    public = {k: v for k, v in resp.items() if k != "debug"}
+    options = resp.get("options") or []
+    return {
+        "engine": "v2",
+        "reply": _legacy_reply(resp),
+        "state": debug_state,
+        "diagnosis": None,
+        "clarify": {"prompt": "", "choices": options} if options else None,
+        "citations": _legacy_citations(resp),
+        "knowledge_mode": {"textbook": "textbook", "partial": "partial", "none": "general"}.get(resp.get("grounding") or "", "textbook"),
+        "banner": resp.get("notice") or "",
+        "retrieval_path": str((resp.get("debug") or {}).get("route") or ""),
+        "turn_class": str(resp.get("kind") or ""),
+        "viz": None,
+        "planner": None,
+        "v2": public,
+        "v2_debug": resp.get("debug"),
+    }
+
+
+# ---------------------------------------------------------------- セッション
+
+class _CompatLearner:
+    understanding_level = ""
+    goal = None
+    style = None
+
+
+class _CompatState:
+    """main.py の挨拶（_greeting）が読む項目だけを持つ。"""
+
+    def __init__(self, st: dict):
+        self.focus_concept = None
+        self.learner_state = _CompatLearner()
+        self.raw = st
+
+
+class V2Session:
+    engine = "v2"
+
+    def __init__(self, searcher=None):
+        self.searcher = searcher       # 前の版の検索器（v2 は使わない。振り返りの互換のために持つだけ）
+        self.v2_state: dict = {}
+        self.answer_length: str | None = None
+        self.page_context: dict | None = None
+        self.learner_evidence: list = []
+        self.client = None
+
+    # main.py は「session.state = 復元した状態」と代入するので、v2 の dict か前の版の状態を受け取れるようにする
+    @property
+    def state(self):
+        return _CompatState(self.v2_state)
+
+    @state.setter
+    def state(self, value):
+        self.v2_state = value if isinstance(value, dict) else {}
+
+    def handle_turn(self, text: str, choice_id: str | None = None, *, matrix: dict | None = None,
+                    answer: str | None = None, prefs: dict | None = None, on_progress=None) -> dict:
+        v2turn = _v2()
+        req = {"text": "" if choice_id else (text or ""), "choice_id": choice_id, "matrix": matrix,
+               "answer": answer, "prefs": dict(prefs or {})}
+        resp, new_state = v2turn.handle_turn(self.v2_state, req, on_progress=on_progress)
+        if resp.get("kind") == "error":
+            # v2 は LLM の失敗を応答（kind=error）にして返す。LMS では llm_guard が回路遮断と「メンテナンス中」の表示を
+            # 受け持つので、LLM の失敗は例外に戻す（状態は変えない）
+            if resp.get("text_md") in (v2turn.MSG_LLM_DOWN, v2turn.MSG_LLM_SLOW):
+                raise LLMDownAbort(str((resp.get("debug") or {}).get("error") or resp.get("text_md")))
+        self.v2_state = new_state
+        return to_turn(resp, self.debug_state())
+
+    def export_state(self) -> dict:
+        return export(self.v2_state)
+
+    def debug_state(self) -> dict:
+        st = self.v2_state or {}
+        pend = st.get("pending") or {}
+        return {"engine": "v2", "turn": st.get("turn", 0), "pending": pend.get("type"),
+                "phase": "idle" if not pend else str(pend.get("type")), "last_kind": st.get("last_kind"),
+                "focus_concept": None, "learner_state": {}}
+
+    def summarize_weak_points(self) -> str:
+        """会話の終わりに出す短い振り返り（LLM は使わない）。教科書で見つからなかった質問を挙げる。"""
+        st = self.v2_state or {}
+        gaps = [g.get("question") for g in (st.get("gaps") or []) if g.get("question")]
+        n = int(st.get("turn", 0) or 0)
+        lines = [f"この会話では {n} 回やり取りしました。"]
+        if gaps:
+            lines.append("教科書で答えが見つからなかった質問：")
+            lines += [f"- {q}" for q in gaps[-5:]]
+            lines.append("先生や他の資料でも確かめてみてください。")
+        return "\n".join(lines)
+
+
+def new_session(searcher=None):
+    """エンジンの設定に応じたセッション。"""
+    if use_v2():
+        return V2Session(searcher=searcher)
+    from tutor_session import TutorSession
+
+    return TutorSession(searcher=searcher)
+
+
+def restore_into(session, state_json: Any, *, same_kb: bool, continue_conversation: bool) -> None:
+    """保存した状態を、セッションのエンジンに合わせて戻す。"""
+    if getattr(session, "engine", "") == "v2":
+        session.state = restore(state_json, continue_conversation=continue_conversation)
+        return
+    from state_io import restore_state
+
+    session.state = restore_state(state_json, same_kb=same_kb, continue_conversation=continue_conversation)

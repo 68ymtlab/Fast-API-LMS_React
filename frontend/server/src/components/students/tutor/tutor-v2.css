@@ -1,0 +1,265 @@
+/* チューター v2 の図（教科書の図・システムが描いた動く図）。移植元: tutor/playground/static/style.css
+   それ以外の見た目は Tailwind のクラスで書いている。図の中は SVG の色が白地前提なので、ダークモードでも白い台紙にのせる */
+
+.tv2-fig {
+	margin: 12px 0;
+	padding: 10px;
+	border: 1px solid #e3e3e6;
+	border-radius: 8px;
+	background: #fff;
+	color: #171717;
+	max-width: 520px;
+}
+.tv2-fig img {
+	display: block;
+	max-width: 100%;
+	max-height: 320px;
+	height: auto;
+	margin: 0 auto;
+}
+.tv2-fig figcaption {
+	font-size: 12px;
+	line-height: 18px;
+	color: #4a4a50;
+	margin-top: 6px;
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+	flex-wrap: wrap;
+}
+.tv2-fig-where {
+	color: #7a7a82;
+}
+.tv2-fig-hide {
+	margin-left: auto;
+	border: 0;
+	background: none;
+	color: #7a7a82;
+	font-size: 11px;
+	cursor: pointer;
+	text-decoration: underline;
+	padding: 0;
+}
+.tv2-fig-hide:hover {
+	color: #1d1d1f;
+}
+.tv2-fig-template {
+	max-width: 720px;
+}
+.tv2-fig-stage svg {
+	display: block;
+	max-width: 100%;
+	height: auto;
+	margin: 0 auto;
+}
+.tv2-fig-look {
+	font-size: 13px;
+	line-height: 20px;
+	background: #fff7e0;
+	border-radius: 4px;
+	color: #5a4200;
+	padding: 4px 10px;
+	margin-bottom: 8px;
+}
+.tv2-fig-img-loading {
+	height: 120px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 12px;
+	color: #7a7a82;
+}
+
+/* 動く図の中身（figanim.ts が作る要素） */
+.fa {
+	font-size: 13px;
+	line-height: 1.7;
+}
+.fa-row {
+	display: flex;
+	gap: 14px;
+	flex-wrap: wrap;
+	align-items: flex-start;
+}
+.fa-fig {
+	flex: 0 1 380px;
+	min-width: 0;
+}
+.fa-svg {
+	display: block;
+	width: 100%;
+	max-width: 380px;
+	height: auto;
+	background: #fff;
+	border: 1px solid #eee;
+	border-radius: 6px;
+	touch-action: none;
+}
+.fa-eigen .fa-svg {
+	cursor: crosshair;
+}
+.fa-panel {
+	flex: 1;
+	min-width: 200px;
+}
+.fa-ctrl {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	margin-top: 8px;
+	flex-wrap: wrap;
+}
+.fa-btn {
+	font-size: 13px;
+	padding: 3px 10px;
+	border-radius: 6px;
+	border: 1px solid #bbb;
+	background: #fafafa;
+	color: #171717;
+	cursor: pointer;
+}
+.fa-btn:hover:not(:disabled) {
+	background: #eaf0ff;
+}
+.fa-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.fa-primary {
+	border-color: #0072b2;
+	background: #f2f8fc;
+	color: #0072b2;
+	font-weight: 600;
+}
+.fa-primary:hover:not(:disabled) {
+	background: #e6f2fa;
+}
+.fa-range {
+	width: 100%;
+	max-width: 220px;
+}
+.fa-linmap .fa-range {
+	margin-top: 8px;
+	display: block;
+}
+.fa-read {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12.5px;
+	margin-top: 6px;
+}
+.fa-sub {
+	font-family: system-ui, sans-serif;
+	color: #666;
+	font-size: 12px;
+}
+.fa-hitline {
+	margin-top: 4px;
+	min-height: 26px;
+}
+.fa-hit {
+	display: inline-block;
+	padding: 2px 8px;
+	border-radius: 6px;
+	font-weight: 700;
+	visibility: hidden;
+}
+.fa-hit.on {
+	visibility: visible;
+}
+.fa-end {
+	display: none;
+	margin-top: 6px;
+	padding: 4px 8px;
+	border-radius: 6px;
+	background: #f3f3f3;
+	font-weight: 700;
+	font-size: 12.5px;
+}
+.fa-end.on {
+	display: block;
+}
+.fa-end.fa-end-neg {
+	background: #fbeee6;
+	color: #d55e00;
+}
+.fa-note {
+	font-size: 12px;
+	color: #666;
+	margin: 6px 0 0;
+}
+.fa-blue {
+	color: #0072b2;
+	font-weight: 700;
+}
+.fa-green {
+	color: #009e73;
+	font-weight: 700;
+}
+.fa-goal {
+	font-size: 12px;
+	color: #555;
+	margin-top: 8px;
+}
+.fa-found {
+	list-style: none;
+	margin: 2px 0 0;
+	padding: 0;
+	font-size: 12.5px;
+	line-height: 20px;
+	font-weight: 700;
+}
+.fa-found li.todo {
+	color: #aaa;
+	font-weight: 400;
+}
+.fa-graph {
+	margin-top: 6px;
+	border-color: #f0f0f0;
+}
+.fa-dots {
+	display: flex;
+	gap: 6px;
+	margin-top: 8px;
+}
+.fa-dots span {
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	border: 1.5px solid #0072b2;
+}
+.fa-dots span.done {
+	background: #9cc6e2;
+	border-color: #9cc6e2;
+}
+.fa-dots span.on {
+	background: #0072b2;
+}
+
+/* 1行の Markdown（ボタン・手順のラベルなど）：段落の余白を消して、行の中に置く */
+.tv2-inline p {
+	display: inline;
+	margin: 0;
+}
+.tv2-inline mjx-container[jax][display="true"] {
+	display: inline-block;
+	margin: 0;
+}
+
+/* 手順の式・入力の行列：左寄せで、長いときは横にスクロール（MathJax の既定より強いセレクタにする） */
+.tv2-math-left mjx-container[jax][display="true"] {
+	text-align: left;
+	margin: 2px 0 4px;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+
+/* 出典の本文 */
+.tv2-source mjx-container[display="true"] {
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+.tv2-source .tv2-fig {
+	max-width: 100%;
+}

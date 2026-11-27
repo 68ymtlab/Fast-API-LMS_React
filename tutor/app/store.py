@@ -62,6 +62,15 @@ DDL = [
       created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (conversation_id, seq))""",
     "ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS planner_json JSONB",
+    # チューター v2：応答をそのまま（debug を除く）、debug、どのエンジンの応答か
+    "ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS engine TEXT",
+    "ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS v2_response JSONB",
+    "ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS debug_json JSONB",
+    # 画面での操作の記録（実験：出典を開いた、図を動かした、回答ごとの「分かった」など）
+    """CREATE TABLE IF NOT EXISTS tutor.turn_events (
+      id BIGSERIAL PRIMARY KEY, student_id INTEGER NOT NULL, conversation_id BIGINT, turn_id BIGINT,
+      event TEXT NOT NULL, payload JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)""",
+    "CREATE INDEX IF NOT EXISTS ix_tutor_turn_events_student ON tutor.turn_events (student_id, created_at)",
     "CREATE INDEX IF NOT EXISTS ix_tutor_turns_created ON tutor.turns (created_at DESC)",
     "CREATE INDEX IF NOT EXISTS ix_tutor_turns_role_created ON tutor.turns (role, created_at DESC)",
     """CREATE TABLE IF NOT EXISTS tutor.learner_profiles (
@@ -411,7 +420,7 @@ class TutorStore:
         with self.pool.connection() as conn:  # type: ignore[union-attr]
             rows = conn.execute(
                 """SELECT * FROM (SELECT t.id, t.seq, t.role, t.text, t.choice_id, t.turn_class, t.knowledge_mode, t.banner,
-                                         t.diagnosis, t.clarify, t.viz, t.citations, t.created_at
+                                         t.diagnosis, t.clarify, t.viz, t.citations, t.v2_response, t.created_at
                                   FROM tutor.turns t JOIN tutor.conversations c ON c.id = t.conversation_id
                                   WHERE t.conversation_id = %s AND c.student_id = %s
                                   ORDER BY t.seq DESC LIMIT %s) s
@@ -553,14 +562,15 @@ class TutorStore:
             tutor_row = conn.execute(
                 """INSERT INTO tutor.turns (conversation_id, seq, role, text, turn_class, explain_mode, phase, knowledge_mode,
                        retrieval_path, banner, focus_concept, focus_section, understanding_level, goal, lesson_page_id,
-                       diagnosis, clarify, viz, citations, latency_ms, llm_model, planner_json)
-                   VALUES (%s, %s, 'tutor', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                       diagnosis, clarify, viz, citations, latency_ms, llm_model, planner_json, engine, v2_response, debug_json)
+                   VALUES (%s, %s, 'tutor', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
                 (conversation_id, seq + 1, reply_body, turn.get("turn_class") or debug_state.get("turn_class"),
                  debug_state.get("explain_mode"), debug_state.get("phase"), turn.get("knowledge_mode"),
                  turn.get("retrieval_path"), turn.get("banner") or None, debug_state.get("focus_concept"),
                  debug_state.get("focus_section"), ls.get("understanding_level"), ls.get("goal"), lesson_page_id,
                  _jsonb(turn.get("diagnosis")), _jsonb(turn.get("clarify")), _jsonb(turn.get("viz")),
-                 _jsonb(citations), latency_ms, llm_model, _jsonb(turn.get("planner"))),
+                 _jsonb(citations), latency_ms, llm_model, _jsonb(turn.get("planner")),
+                 turn.get("engine"), _jsonb(turn.get("v2")), _jsonb(turn.get("v2_debug"))),
             ).fetchone()
             tutor_turn_id = int(tutor_row["id"]) if tutor_row else None
             auto_title = (student_text or "").strip().replace("\n", " ")[:40] or None
@@ -657,6 +667,27 @@ class TutorStore:
             conn.commit()
         return row is not None
 
+    # ---- 画面での操作の記録（実験用） ----
+    def record_event(self, student_id: int, event: str, payload: dict[str, Any] | None,
+                     turn_id: int | None = None, conversation_id: int | None = None) -> bool:
+        """turn_id があれば、その返答がこの学生の会話のものか確かめてから記録する。"""
+        if not self.enabled:
+            return False
+        with self.pool.connection() as conn:  # type: ignore[union-attr]
+            if turn_id is not None:
+                row = conn.execute(
+                    """SELECT t.conversation_id FROM tutor.turns t JOIN tutor.conversations c ON c.id = t.conversation_id
+                       WHERE t.id = %s AND c.student_id = %s""", (turn_id, student_id)).fetchone()
+                if row is None:
+                    return False
+                conversation_id = int(row["conversation_id"])
+            conn.execute(
+                """INSERT INTO tutor.turn_events (student_id, conversation_id, turn_id, event, payload)
+                   VALUES (%s, %s, %s, %s, %s)""",
+                (student_id, conversation_id, turn_id, event, _jsonb(payload or {})))
+            conn.commit()
+        return True
+
     def get_settings(self) -> dict[str, Any]:
         if not self.enabled:
             return {}
@@ -729,6 +760,32 @@ class TutorStore:
                 "hard_questions": fix(hard_questions), "weekly": fix(weekly), "feedback_recent": fix(feedback_recent)}
 
     # ---- teacher / admin views ----
+    def experiment_export(self, student_ids: list[int], since: datetime | None = None) -> dict[str, list[dict[str, Any]]]:
+        """実験の分析用：参加者（student_id）ごとの全ターン（v2 の応答・debug・待ち時間を含む）と、画面での操作の記録。"""
+        if not self.enabled or not student_ids:
+            return {"turns": [], "events": []}
+        args: list[Any] = [student_ids]
+        since_sql = ""
+        if since is not None:
+            since_sql = " AND t.created_at >= %s"
+            args.append(since)
+        with self.pool.connection() as conn:  # type: ignore[union-attr]
+            turns = conn.execute(
+                f"""SELECT c.student_id, t.conversation_id, t.id AS turn_id, t.seq, t.role, t.text, t.choice_id,
+                           t.engine, t.turn_class, t.knowledge_mode, t.latency_ms, t.llm_model, t.v2_response, t.debug_json,
+                           t.lesson_page_id, t.created_at
+                    FROM tutor.turns t JOIN tutor.conversations c ON c.id = t.conversation_id
+                    WHERE c.student_id = ANY(%s){since_sql}
+                    ORDER BY c.student_id, t.conversation_id, t.seq""", args).fetchall()
+            ev_since = " AND created_at >= %s" if since is not None else ""
+            events = conn.execute(
+                f"""SELECT student_id, conversation_id, turn_id, event, payload, created_at FROM tutor.turn_events
+                    WHERE student_id = ANY(%s){ev_since} ORDER BY student_id, created_at""", args).fetchall()
+            fb = conn.execute(
+                f"""SELECT student_id, conversation_id, turn_id, rating, comment, created_at FROM tutor.turn_feedback
+                    WHERE student_id = ANY(%s){ev_since} ORDER BY student_id, created_at""", args).fetchall()
+        return {"turns": list(turns), "events": list(events), "feedback": list(fb)}
+
     def list_questions(self, *, limit: int = 100, course_id: int | None = None, student_id: int | None = None,
                        since: datetime | None = None) -> list[dict[str, Any]]:
         if not self.enabled:

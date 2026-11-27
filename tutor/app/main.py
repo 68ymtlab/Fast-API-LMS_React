@@ -9,7 +9,9 @@ agents/workspace/rag/project/tutor-web/app/tutor_web.py を LMS 向けに移植�
 """
 from __future__ import annotations
 
+import json
 import os
+import queue
 import re
 import sys
 import threading
@@ -28,7 +30,8 @@ for d in (str(CORE_DIR), str(APP_DIR)):
         sys.path.insert(0, d)
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query  # noqa: E402
-from fastapi.responses import JSONResponse  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
 
 import deeprag_search  # noqa: E402
@@ -44,6 +47,7 @@ from llm_gate import LLMGate, Overloaded  # noqa: E402
 from llm_status import LLMStatus, LLMUnavailable, describe, http_probe, is_llm_unavailable  # noqa: E402
 import models_catalog  # noqa: E402
 from tutor_session import TutorSession  # noqa: E402
+import v2_adapter as V2A  # noqa: E402  チューター v2（TUTOR_ENGINE=legacy で前の版）
 
 SESSION_TTL_SEC = int(os.environ.get("TUTOR_SESSION_TTL_SEC", str(30 * 60)))
 SESSION_MAX = int(os.environ.get("TUTOR_SESSION_MAX", "200"))
@@ -84,6 +88,8 @@ class SessionManager:
         with self._guard:
             if self._searcher is None:
                 self._searcher = TutorSession().searcher
+                if V2A.use_v2():
+                    V2A.warmup()
         self.store.connect(STAGE4_DIR, len(getattr(self._searcher, "entities", {}) or {}) or None)
         # LMS ページ → KG 節 の対応表（KG の節名から）
         ents = getattr(self._searcher, "entities", {}) or {}
@@ -108,7 +114,7 @@ class SessionManager:
 
     def _hydrate(self, student_id: str) -> _Entry:
         """Build a request-local session from the selected conversation snapshot and learner profile."""
-        session = TutorSession(searcher=self._searcher)
+        session = V2A.new_session(searcher=self._searcher)
         sid = _to_int(student_id)
         if sid is None or not self.store.enabled:
             return _Entry(session, None, resumed=False)
@@ -143,7 +149,7 @@ class SessionManager:
 
         if carry:
             same_kb = carry.get("kb_version_id") == self.store.kb_version_id
-            session.state = restore_state(carry.get("state_json"), same_kb=same_kb, continue_conversation=cont)
+            V2A.restore_into(session, carry.get("state_json"), same_kb=same_kb, continue_conversation=cont)
         entry = _Entry(session, int(active["id"]) if cont and active else None,
                        resumed=bool(cont and active and int(active.get("turn_count") or 0) > 0))
         if cont and active:
@@ -207,9 +213,9 @@ class SessionManager:
             sid = _to_int(student_id)
             if self.store.enabled and sid is not None:
                 self.store.set_active_session(sid, None)
-            session = TutorSession(searcher=self._searcher)
+            session = V2A.new_session(searcher=self._searcher)
             # 理解度などの長期情報は引き継ぎ、会話は新規
-            session.state = restore_state(seed, same_kb=True, continue_conversation=False)
+            V2A.restore_into(session, seed, same_kb=True, continue_conversation=False)
             session.answer_length = old.session.answer_length if old is not None else None
             entry = _Entry(session, None, resumed=False)
             if not self.store.enabled:
@@ -223,8 +229,8 @@ class SessionManager:
                 raise HTTPException(status_code=503, detail="チューターがまだ初期化されていません")
             old = current if self.store.enabled else self._entries.pop(student_id, None)
             seed = old.session.export_state() if old is not None else None
-            session = TutorSession(searcher=self._searcher)
-            session.state = restore_state(seed, same_kb=True, continue_conversation=False)
+            session = V2A.new_session(searcher=self._searcher)
+            V2A.restore_into(session, seed, same_kb=True, continue_conversation=False)
             session.answer_length = old.session.answer_length if old is not None else None
             entry = _Entry(session, None, resumed=False)
             sid = _to_int(student_id)
@@ -247,8 +253,8 @@ class SessionManager:
                 raise HTTPException(status_code=503, detail="チューターがまだ初期化されていません")
             old = current if self.store.enabled else self._entries.pop(student_id, None)
             same_kb = conv.get("kb_version_id") == self.store.kb_version_id
-            session = TutorSession(searcher=self._searcher)
-            session.state = restore_state(conv.get("state_json"), same_kb=same_kb, continue_conversation=True)
+            session = V2A.new_session(searcher=self._searcher)
+            V2A.restore_into(session, conv.get("state_json"), same_kb=same_kb, continue_conversation=True)
             session.answer_length = old.session.answer_length if old is not None else None
             # A deliberate selection is an explicit resume, even after the automatic resume window.
             self.store.reopen_conversation(sid, conversation_id)
@@ -457,6 +463,10 @@ class MessageRequest(BaseModel):
     page_context: PageContext | None = None
     answer_length: str | None = None  # short / normal / long（指定があれば設定として保存）
     learner_evidence: list[dict[str, Any]] = Field(default_factory=list, max_length=40)
+    # チューター v2：行列の入力欄・確認問題への答え・図の設定
+    matrix: dict[str, Any] | None = None
+    answer: str | None = Field(default=None, max_length=2000)
+    prefs: dict[str, Any] | None = None
 
 
 class PreferencesRequest(BaseModel):
@@ -481,6 +491,7 @@ class MessageResponse(BaseModel):
     conversation_id: int | None = None
     turn_id: int | None = None          # フィードバック用（チュータ返答の turns.id）
     page_section: str | None = None     # 開いていたページに対応付いた KG の節
+    v2: dict[str, Any] | None = None    # チューター v2 の応答そのもの（新しい画面はこちらを表示する）
 
 
 class SummaryResponse(BaseModel):
@@ -586,6 +597,7 @@ def _history_items(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "id": r.get("id"), "seq": r["seq"], "role": r["role"], "text": r["text"], "choice_id": r.get("choice_id"),
             "banner": r.get("banner") or "", "citations": r.get("citations") or [], "viz": r.get("viz"),
             "diagnosis": r.get("diagnosis"), "clarify": r.get("clarify"), "knowledge_mode": r.get("knowledge_mode"),
+            "v2": r.get("v2_response"),
             "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
         })
     return out
@@ -693,11 +705,12 @@ def post_message(body: MessageRequest, student_id: str = Depends(_auth)):
         return _post_message(body, student_id)
 
 
-def _post_message(body: MessageRequest, student_id: str):
+def _post_message(body: MessageRequest, student_id: str, on_progress=None):
     text = (body.text or "").strip()
     choice_id = (body.choice_id or "").strip() or None
-    if not text and not choice_id:
-        raise HTTPException(status_code=400, detail="text または choice_id が必要です")
+    answer = (body.answer or "").strip() or None
+    if not text and not choice_id and not body.matrix and answer is None:
+        raise HTTPException(status_code=400, detail="text・choice_id・matrix・answer のどれかが必要です")
     sid = _to_int(student_id)
     with manager.session(student_id) as entry:
         session = entry.session
@@ -709,8 +722,17 @@ def _post_message(body: MessageRequest, student_id: str):
             if sid is not None:
                 store.save_preferences(sid, answer_length=body.answer_length)
         t0 = time.monotonic()
-        turn = session.handle_turn(text or choice_id or "", choice_id=choice_id)
+        if getattr(session, "engine", "") == "v2":
+            turn = session.handle_turn(text, choice_id=choice_id, matrix=body.matrix, answer=answer,
+                                       prefs=body.prefs, on_progress=on_progress)
+        else:
+            turn = session.handle_turn(text or choice_id or "", choice_id=choice_id)
         latency_ms = int((time.monotonic() - t0) * 1000)
+        # 保存する学生の発話：行列や答えを送ったときは、それと分かる文にする
+        if not text and answer is not None:
+            text = f"（確認問題への答え）{answer}"
+        elif not text and body.matrix:
+            text = "（行列を入力）"
         session.learner_evidence = []
         state = turn.get("state") or session.debug_state()
         turn_id = None
@@ -740,7 +762,55 @@ def _post_message(body: MessageRequest, student_id: str):
         conversation_id=entry.conversation_id,
         turn_id=turn_id,
         page_section=(session.page_context or {}).get("section") if session.page_context else None,
+        v2=turn.get("v2"),
     )
+
+
+def _stream_error(exc: BaseException) -> dict:
+    """ストリームの途中で起きた失敗を、画面に送る知らせにする（例外ハンドラと同じ文面・コード）。"""
+    if isinstance(exc, HTTPException):
+        return {"type": "error", "status": exc.status_code, "detail": exc.detail}
+    if isinstance(exc, StudentBusy):
+        return {"type": "error", "status": 429, "code": "busy",
+                "detail": "前の質問に回答中です。回答が表示されてからもう一度お試しください。"}
+    if isinstance(exc, LockUnavailable):
+        return {"type": "error", "status": 503, "code": "overloaded",
+                "detail": "チューターが混み合っています。少し待ってから再度お試しください。"}
+    if isinstance(exc, Overloaded):
+        return {"type": "error", "status": 503, "code": "overloaded", "detail": exc.message,
+                "retry_after_sec": exc.retry_after_sec}
+    if isinstance(exc, LLMUnavailable):
+        return {"type": "error", "status": 503, "code": "llm_unavailable", "detail": exc.message,
+                "state": exc.state, "retry_after_sec": exc.retry_after_sec}
+    print(f"  [stream] 失敗: {type(exc).__name__}: {exc}", flush=True)
+    return {"type": "error", "status": 500, "detail": "内部でエラーが起きました。もう一度お試しください。"}
+
+
+@app.post("/session/message_stream")
+def post_message_stream(body: MessageRequest, student_id: str = Depends(_auth)):
+    """/session/message と同じ処理を、進み具合（stage）と書いている途中の下書き（draft）を流しながら行う。
+    1 行に 1 つの JSON（NDJSON）。最後は {"type": "done", "response": MessageResponse} か {"type": "error", ...}。"""
+    q: queue.Queue = queue.Queue()
+
+    def work() -> None:
+        try:
+            with llm_guard(str(student_id)):
+                resp = _post_message(body, student_id, on_progress=q.put)
+            q.put({"type": "done", "response": jsonable_encoder(resp)})
+        except BaseException as exc:  # noqa: BLE001 - LLMDownAbort（BaseException）も画面に返す
+            q.put(_stream_error(exc))
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while True:
+            ev = q.get()
+            yield json.dumps(jsonable_encoder(ev), ensure_ascii=False) + "\n"
+            if ev.get("type") in ("done", "error"):
+                return
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.get("/session/history")
@@ -779,7 +849,11 @@ def post_reflect(body: ReflectRequest, student_id: str = Depends(_auth)):
             turns = store.load_recent_turns(sid, days=365, limit=80, only_conversation_id=prev_id) if prev_id else []
         else:
             turns = store.load_recent_turns(sid, days=body.days, limit=120) if sid is not None else []
-        out = reflect(entry.session, turns=turns, exercise=body.exercise, profile=profile, scope=body.scope, days=body.days)
+        if getattr(entry.session, "engine", "") == "v2":
+            out = {"summary": entry.session.summarize_weak_points(), "structured": None, "facts": {},
+                   "source": "v2_template", "scope": body.scope}
+        else:
+            out = reflect(entry.session, turns=turns, exercise=body.exercise, profile=profile, scope=body.scope, days=body.days)
         out["state"] = entry.session.debug_state()
         return out
 
@@ -920,6 +994,57 @@ def post_feedback(body: FeedbackRequest, student_id: str = Depends(_auth)):
     return {"ok": ok}
 
 
+class EventRequest(BaseModel):
+    """画面での操作の記録（実験用）。例：source_open（出典を開いた）、figure_play（図を動かした）、
+    understanding（回答ごとの「分かった／一部／分からない」：payload={"level": "yes"|"partial"|"no"}）。"""
+    event: str = Field(pattern=r"^[a-z][a-z_]{1,39}$")
+    payload: dict[str, Any] = Field(default_factory=dict)
+    turn_id: int | None = None
+
+
+@app.post("/session/event")
+def post_event(body: EventRequest, student_id: str = Depends(_auth)):
+    if len(json.dumps(body.payload, ensure_ascii=False)) > 4000:
+        raise HTTPException(status_code=413, detail="payload が大きすぎます")
+    sid = _to_int(student_id)
+    ok = store.record_event(sid, body.event, body.payload, turn_id=body.turn_id) if sid is not None else False
+    return {"ok": ok}
+
+
+# ---- 出典の本文と教科書の図（チューター v2） ----
+BOOK_DIR = Path(os.environ.get("TUTOR_BOOK_DIR") or (APP_DIR.parent / "data" / "book"))
+
+
+@app.get("/session/source")
+def get_source(uid: str | None = None, line: int | None = None, label: str | None = None,
+               _: str = Depends(_auth)):
+    """出典の本文。uid（教科書の塊）があれば塊の本文（例題なら解答も）、無ければ教科書の該当行のまわり。"""
+    try:
+        if uid:
+            from v2.units import passage as unit_passage
+
+            return unit_passage(uid)
+        if line is None:
+            raise HTTPException(status_code=400, detail="uid か line が必要です")
+        from v2.source import passage
+
+        return passage(line, label or None)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=f"塊が見つかりません: {exc}") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="教科書のデータが見つかりません") from exc
+
+
+@app.get("/session/book-images/{path:path}")
+def get_book_image(path: str, _: str = Depends(_auth)):
+    """教科書の図。教科書のフォルダの images/ の外は読ませない。"""
+    root = (BOOK_DIR / "images").resolve()
+    p = (root / path).resolve()
+    if root not in p.parents or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".svg") or not p.is_file():
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(p)
+
+
 # ---- 教員／管理用（LMS backend が教員権限を確認してから呼ぶ） ----
 @app.get("/admin/stats")
 def admin_stats(days: int = Query(default=30, ge=1, le=365), course_id: int | None = None, _: None = Depends(_service_auth)):
@@ -1018,6 +1143,18 @@ def admin_questions(
         if r.get("created_at"):
             r["created_at"] = r["created_at"].isoformat()
     return {"items": rows, "persistence": store.enabled}
+
+
+@app.get("/admin/experiment_export")
+def admin_experiment_export(
+    student_ids: str = Query(..., pattern=r"^\d+(,\d+)*$", description="カンマ区切りの users.id"),
+    since: datetime | None = None,
+    _: None = Depends(_service_auth),
+):
+    """実験の分析用の書き出し（参加者ごとのターン・操作の記録・👍👎）。LMS backend が管理者権限を確かめてから呼ぶ。"""
+    ids = [int(x) for x in student_ids.split(",")][:200]
+    out = store.experiment_export(ids, since=since)
+    return {"persistence": store.enabled, **jsonable_encoder(out)}
 
 
 def main() -> None:

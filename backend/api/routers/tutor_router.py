@@ -6,12 +6,15 @@
 - tutor サービス自体は公開しない（docker-compose で ports を閉じる）。
 """
 import html
+import json as jsonlib
+import os
 import re
 from datetime import datetime
 from typing import Any, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -45,9 +48,13 @@ class TutorOpenRequest(BaseModel):
 
 class TutorMessageRequest(BaseModel):
     text: str = Field(default="", max_length=4000)
-    choice_id: Optional[str] = Field(default=None, max_length=16)
+    choice_id: Optional[str] = Field(default=None, max_length=40)
     context: Optional[TutorContext] = None
     answer_length: Optional[str] = Field(default=None, pattern="^(short|normal|long)$")
+    # チューター v2：行列の入力欄・確認問題への答え・図の設定
+    matrix: Optional[dict[str, Any]] = None
+    answer: Optional[str] = Field(default=None, max_length=2000)
+    prefs: Optional[dict[str, Any]] = None
 
 
 class TutorPreferencesRequest(BaseModel):
@@ -74,6 +81,14 @@ class TutorMessageResponse(BaseModel):
     related_meta: Optional[dict[str, Any]] = None
     turn_id: Optional[int] = None
     page_section: Optional[str] = None
+    v2: Optional[dict[str, Any]] = None   # チューター v2 の応答（新しい画面はこちらを表示する）
+
+
+class TutorEventRequest(BaseModel):
+    """画面での操作の記録（実験用）。tutor サービスの /session/event にそのまま渡す。"""
+    event: str = Field(pattern=r"^[a-z][a-z_]{1,39}$")
+    payload: dict[str, Any] = Field(default_factory=dict)
+    turn_id: Optional[int] = None
 
 
 class TutorSummaryResponse(BaseModel):
@@ -565,6 +580,27 @@ class TutorModelTestRequest(BaseModel):
     model: str = Field(min_length=1, max_length=200)
 
 
+@tutor_router.get("/admin/experiment_export", dependencies=[Depends(require_admin)])
+async def tutor_admin_experiment_export(
+    student_ids: str = Query(..., pattern=r"^\d+(,\d+)*$"),
+    since: Optional[datetime] = None,
+):
+    """実験の分析用：参加者（users.id）ごとのチューターの全ターン・画面での操作の記録・👍👎（管理者のみ）。"""
+    params = {"student_ids": student_ids}
+    if since is not None:
+        params["since"] = since.isoformat()
+    url = f"{settings.TUTOR_SERVICE_URL.rstrip('/')}/admin/experiment_export"
+    headers = {"X-Tutor-Token": settings.TUTOR_SERVICE_TOKEN} if settings.TUTOR_SERVICE_TOKEN else {}
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            res = await client.get(url, params=params, headers=headers)
+    except httpx.HTTPError:
+        raise TutorServiceError(status.HTTP_502_BAD_GATEWAY, MAINTENANCE_MESSAGE, "tutor_unavailable")
+    if res.status_code >= 400:
+        raise _error_from_response(res.status_code, res.json() if res.headers.get("content-type", "").startswith("application/json") else None)
+    return res.json()
+
+
 @tutor_router.post("/admin/models/test", dependencies=[Depends(require_admin)])
 async def tutor_admin_models_test(body: TutorModelTestRequest):
     """選んだモデルで短い質問を1回行い、使えるかを確かめる（保存の前に試せる。管理者のみ）。"""
@@ -611,30 +647,50 @@ async def tutor_health(current_user: Users = Depends(get_current_active_user)):
     return {"ok": True, "service": "tutor", "llm": llm}
 
 
+async def _message_payload(body: TutorMessageRequest, current_user: Users, db: AsyncSession) -> dict[str, Any]:
+    if (not (body.text or "").strip() and not (body.choice_id or "").strip() and not body.matrix
+            and not (body.answer or "").strip()):
+        raise HTTPException(status_code=400, detail="text・choice_id・matrix・answer のどれかが必要です")
+    learner_evidence = await _recent_tutor_evidence(
+        db,
+        current_user.id,
+        body.context.course_id if body.context else None,
+    ) if (body.text or "").strip() else []
+    return {
+        "text": body.text,
+        "choice_id": body.choice_id,
+        "page_context": await _resolve_page_context(body.context, db),
+        "answer_length": body.answer_length,
+        "learner_evidence": learner_evidence,
+        "matrix": body.matrix,
+        "answer": body.answer,
+        "prefs": body.prefs,
+    }
+
+
 @tutor_router.post("/message", response_model=TutorMessageResponse)
 async def tutor_message(
     body: TutorMessageRequest,
     current_user: Users = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if not (body.text or "").strip() and not (body.choice_id or "").strip():
-        raise HTTPException(status_code=400, detail="text または choice_id が必要です")
-    learner_evidence = await _recent_tutor_evidence(
-        db,
-        current_user.id,
-        body.context.course_id if body.context else None,
-    ) if (body.text or "").strip() else []
-    payload = {
-        "text": body.text,
-        "choice_id": body.choice_id,
-        "page_context": await _resolve_page_context(body.context, db),
-        "answer_length": body.answer_length,
-        "learner_evidence": learner_evidence,
-    }
+    payload = await _message_payload(body, current_user, db)
     data = await _forward("POST", "/session/message", current_user, json=payload)
+    return await _with_related(data, body, current_user, db)
+
+
+async def _with_related(data: Any, body: TutorMessageRequest, current_user: Users, db: AsyncSession) -> Any:
     # 回答を返したターン（診断・clarify の待ち受け中でない）だけ、関連する既存問題を添える
+    if not isinstance(data, dict):
+        return data
+    # 実験などで止めたいとき（関連する問題の「答えを確認」で、演習の答えが見えてしまうため）：TUTOR_RELATED_QUESTIONS=0
+    if os.environ.get("TUTOR_RELATED_QUESTIONS", "1").strip() == "0":
+        return data
+    v2 = data.get("v2") if isinstance(data.get("v2"), dict) else None
+    if v2 is not None and v2.get("kind") != "answer":
+        return data  # v2：答えのターン以外（聞き返し・確認問題の採点など）には付けない
     state = data.get("state") or {}
-    if isinstance(data, dict) and state.get("phase") == "idle" and not data.get("diagnosis") and not data.get("clarify"):
+    if state.get("phase") == "idle" and not data.get("diagnosis") and not data.get("clarify"):
         focus = str(state.get("focus_concept") or "").strip()
         query = " ".join(p for p in (focus, (body.text or "").strip()) if p)
         try:
@@ -648,6 +704,95 @@ async def tutor_message(
             data["related_questions"] = []
             data["related_meta"] = {"suppressed": 0, "topic_tags": [], "more": 0}
     return data
+
+
+@tutor_router.post("/message_stream")
+async def tutor_message_stream(
+    body: TutorMessageRequest,
+    current_user: Users = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """/message と同じ。進み具合（stage）と書いている途中の下書き（draft）を、1 行 1 JSON（NDJSON）で流す。
+    最後の行は {"type":"done","response":...}（関連する問題も添える）か {"type":"error",...}。"""
+    payload = await _message_payload(body, current_user, db)
+    url = f"{settings.TUTOR_SERVICE_URL.rstrip('/')}/session/message_stream"
+    client = httpx.AsyncClient(timeout=_TIMEOUT)
+    try:
+        req = client.build_request("POST", url, json=payload, headers=_headers(current_user))
+        res = await client.send(req, stream=True)
+    except httpx.TimeoutException:
+        await client.aclose()
+        raise TutorServiceError(status.HTTP_504_GATEWAY_TIMEOUT,
+                                "チューターの応答がタイムアウトしました。しばらくしてから再度お試しください。", "timeout")
+    except httpx.HTTPError:
+        await client.aclose()
+        raise TutorServiceError(status.HTTP_502_BAD_GATEWAY, MAINTENANCE_MESSAGE, "tutor_unavailable")
+    if res.status_code >= 400:
+        raw = await res.aread()
+        await res.aclose()
+        await client.aclose()
+        try:
+            err_body = jsonlib.loads(raw)
+        except ValueError:
+            err_body = None
+        raise _error_from_response(res.status_code, err_body)
+
+    async def lines():
+        try:
+            async for line in res.aiter_lines():
+                if not line.strip():
+                    continue
+                try:
+                    ev = jsonlib.loads(line)
+                except ValueError:
+                    continue
+                if ev.get("type") == "done":
+                    ev["response"] = await _with_related(ev.get("response"), body, current_user, db)
+                elif ev.get("type") == "error":
+                    # 画面には /message の失敗と同じ形（detail・code）で渡す
+                    err = _error_from_response(int(ev.get("status") or 500), ev)
+                    ev = {"type": "error", "status": err.status_code, "detail": err.detail, "code": err.code,
+                          **(err.extra or {})}
+                yield jsonlib.dumps(ev, ensure_ascii=False) + "\n"
+        except httpx.HTTPError:
+            yield jsonlib.dumps({"type": "error", "status": 502, "detail": MAINTENANCE_MESSAGE,
+                                 "code": "tutor_unavailable"}, ensure_ascii=False) + "\n"
+        finally:
+            await res.aclose()
+            await client.aclose()
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@tutor_router.post("/event")
+async def tutor_event(body: TutorEventRequest, current_user: Users = Depends(get_current_active_user)):
+    """画面での操作の記録（出典を開いた・図を動かした・回答ごとの「分かった」など）。"""
+    return await _forward("POST", "/session/event", current_user, json=body.model_dump())
+
+
+@tutor_router.get("/source")
+async def tutor_source(uid: Optional[str] = Query(default=None, max_length=80), line: Optional[int] = None,
+                       label: Optional[str] = Query(default=None, max_length=80),
+                       current_user: Users = Depends(get_current_active_user)):
+    """出典の本文（教科書の塊）。"""
+    params = {k: v for k, v in (("uid", uid), ("line", line), ("label", label)) if v is not None}
+    return await _forward("GET", "/session/source" + (f"?{httpx.QueryParams(params)}" if params else ""), current_user)
+
+
+@tutor_router.get("/book-images/{path:path}")
+async def tutor_book_image(path: str, current_user: Users = Depends(get_current_active_user)):
+    """教科書の図（tutor サービスがフォルダの外を読ませないように確かめる）。"""
+    url = f"{settings.TUTOR_SERVICE_URL.rstrip('/')}/session/book-images/{path}"
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            res = await client.get(url, headers=_headers(current_user))
+    except httpx.HTTPError:
+        raise TutorServiceError(status.HTTP_502_BAD_GATEWAY, MAINTENANCE_MESSAGE, "tutor_unavailable")
+    if res.status_code != 200:
+        raise HTTPException(status_code=404, detail="not found")
+    return Response(content=res.content, media_type=res.headers.get("content-type", "application/octet-stream"),
+                    headers={"Cache-Control": "private, max-age=3600"})
 
 
 # ---- 会話スレッド（保存済みの会話の一覧・切り替え・新規・名前変更・削除） ----

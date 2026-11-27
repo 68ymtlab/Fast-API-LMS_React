@@ -10,6 +10,8 @@ import {
 	ArrowUp,
 	Check,
 	ChevronDown,
+	Grid3x3,
+	Image as ImageIcon,
 	Loader2,
 	MessageSquare,
 	NotebookPen,
@@ -28,6 +30,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
 	DropdownMenu,
+	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuLabel,
@@ -44,6 +47,21 @@ import {
 	type TutorHealth,
 	type TutorMaintenance,
 } from "@/lib/tutor/errors";
+import { figPrefsStore, toRequestPrefs } from "@/lib/tutor/figPrefs";
+import {
+	EMPTY_PROGRESS,
+	reduceProgress,
+	type TurnProgress,
+} from "@/lib/tutor/ndjson";
+import {
+	choiceLabel,
+	matrixLatex,
+	OP_JA,
+	protectMath,
+	type TutorV2,
+	type V2Citation,
+} from "@/lib/tutor/v2";
+import { MatrixGrid } from "./MatrixGrid";
 import { type Reflection, ReflectionCard } from "./ReflectionCard";
 import {
 	type RelatedMeta,
@@ -51,7 +69,16 @@ import {
 	RelatedQuestions,
 } from "./RelatedQuestions";
 import { SafeMathJax } from "./SafeMathJax";
+import { useFigPrefs } from "./TutorFigure";
+import { TutorProgress } from "./TutorProgress";
+import { TutorSourcePanel } from "./TutorSourcePanel";
+import {
+	TutorV2Answer,
+	UnderstandingButtons,
+	type V2SendRequest,
+} from "./TutorV2Answer";
 import { TutorViz, type VizSpec } from "./TutorViz";
+import { postTutorMessage } from "./tutorStream";
 
 export type TutorContext = {
 	course_id?: number | null;
@@ -105,6 +132,8 @@ interface TutorMessageResponse {
 	related_questions?: RelatedQuestion[];
 	related_meta?: RelatedMeta | null;
 	turn_id?: number | null;
+	// チューター v2 の応答。あればこちらを表示する（上の項目は前の版の画面のため）
+	v2?: TutorV2 | null;
 }
 
 interface HistoryItem {
@@ -118,6 +147,7 @@ interface HistoryItem {
 	viz?: VizSpec | null;
 	diagnosis?: ChoiceBundle | null;
 	clarify?: ChoiceBundle | null;
+	v2?: TutorV2 | null;
 }
 
 export interface ConversationItem {
@@ -151,17 +181,17 @@ export interface ChatMessage {
 	reflection?: Reflection | null;
 	reflectionMeta?: { level?: string; goal?: string; scope?: ReflectionScope };
 	turnId?: number | null;
+	// チューター v2 の応答（あれば text ではなくこちらを表示する）
+	v2?: TutorV2 | null;
+	// 履歴から戻したメッセージ（👍👎 は出さない。前と同じ）
+	restored?: boolean;
+	// 学生側：数式を含むラベル（選択肢・チップ）を送ったとき、数式として表示する
+	math?: boolean;
+	// 学生側：行列の入力欄から送った行列（LaTeX）
+	matrixLatex?: string;
 }
 
 const CITATION_HEADING = "## 参考（教科書）";
-
-// LLM の回答は Markdown として描画するため、数式内の `\\`（行区切り）や `\{` が Markdown のエスケープで
-// 消えてしまう。$...$ / $$...$$ / \(...\) / \[...\] の内側だけバックスラッシュを二重化して MathJax に無傷で渡す。
-const MATH_RE =
-	/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/g;
-function protectMath(text: string): string {
-	return text.replace(MATH_RE, (m) => m.replace(/\\/g, "\\\\"));
-}
 
 // 回答本文から、システムが付ける「参考」ブロックとバナーを取り除く（出典は別枠で表示）
 function cleanReply(reply: string, banner?: string): string {
@@ -199,14 +229,28 @@ function historyToMessages(
 	pendingKind: "diagnosis" | "clarify";
 } {
 	const out: ChatMessage[] = [];
+	let prevV2: TutorV2 | null = null; // 1つ前のチューターの v2 応答（選択肢のラベルを探す）
 	for (const h of history) {
 		if (h.role === "student") {
+			const label = h.choice_id ? choiceLabel(prevV2, h.choice_id) : null;
 			out.push({
 				id: nextId(),
 				role: "student",
-				text: h.choice_id ? `${h.choice_id}.` : h.text,
+				text: label ?? (h.choice_id ? `${h.choice_id}.` : h.text),
+				math: !!label,
+			});
+		} else if (h.v2 && typeof h.v2 === "object") {
+			prevV2 = h.v2;
+			out.push({
+				id: nextId(),
+				role: "tutor",
+				text: "",
+				v2: h.v2,
+				turnId: h.id ?? null,
+				restored: true,
 			});
 		} else {
+			prevV2 = null;
 			const bundle = h.diagnosis ?? h.clarify;
 			out.push({
 				id: nextId(),
@@ -222,8 +266,11 @@ function historyToMessages(
 		}
 	}
 	const last = history.at(-1);
+	// v2 の選択肢は回答の中に出すので、入力欄の上の選択肢は使わない
 	const pending =
-		last?.role === "tutor" ? (last.diagnosis ?? last.clarify ?? null) : null;
+		last?.role === "tutor" && !last.v2
+			? (last.diagnosis ?? last.clarify ?? null)
+			: null;
 	return {
 		messages: out,
 		pending: pending?.choices?.length ? pending : null,
@@ -360,6 +407,17 @@ export function TutorChat({
 	};
 	const [editingId, setEditingId] = useState<number | null>(null);
 	const [editingTitle, setEditingTitle] = useState("");
+	// 待っている間の進み具合（段階・下書き）。送信中だけ持つ
+	const [progress, setProgress] = useState<TurnProgress | null>(null);
+	const [progressStartedAt, setProgressStartedAt] = useState(0);
+	// 出典の本文のパネル
+	const [source, setSource] = useState<{
+		citation: V2Citation;
+		turnId?: number | null;
+	} | null>(null);
+	// 行列の入力欄
+	const [gridOpen, setGridOpen] = useState(false);
+	const figPrefs = useFigPrefs();
 	const logRef = useRef<HTMLDivElement>(null);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const idRef = useRef(0);
@@ -473,11 +531,11 @@ export function TutorChat({
 		}
 	}, [context?.lesson_page_id, push]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: メッセージ追加・送信状態の変化をトリガに末尾へスクロールする
+	// biome-ignore lint/correctness/useExhaustiveDependencies: メッセージ追加・送信状態・進み具合（下書き）の変化をトリガに末尾へスクロールする
 	useEffect(() => {
 		const el = logRef.current;
 		if (el) el.scrollTop = el.scrollHeight;
-	}, [messages, sending]);
+	}, [messages, sending, progress]);
 
 	// 入力欄の高さを内容に合わせる（最大 8 行程度）
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 入力内容が変わるたびに高さを測り直す
@@ -489,39 +547,70 @@ export function TutorChat({
 	}, [input]);
 
 	const send = useCallback(
-		async (payload: { text?: string; choice_id?: string }, echo: string) => {
+		async (
+			payload: V2SendRequest,
+			echo: string,
+			display?: Pick<ChatMessage, "math" | "matrixLatex">,
+		) => {
 			if (sending) return;
 			setSending(true);
 			setError(null);
-			push({ role: "student", text: echo });
+			push({ role: "student", text: echo, ...display });
+			setProgress(EMPTY_PROGRESS);
+			setProgressStartedAt(Date.now());
 			try {
-				const res = await axios.post<TutorMessageResponse>("/tutor/message", {
-					text: payload.text ?? "",
-					choice_id: payload.choice_id ?? null,
-					context: contextRef.current ?? null,
-					answer_length: answerLength,
-				});
-				const data = res.data;
-				const bundle = data.diagnosis ?? data.clarify;
-				push({
-					role: "tutor",
-					// 選択肢はボタンとして別枠に出すので、吹き出しには問いかけ文だけを残す
-					text:
-						bundle?.choices?.length && bundle.prompt
-							? bundle.prompt
-							: cleanReply(data.reply, data.banner),
-					banner: data.banner || undefined,
-					citations: data.citations ?? [],
-					viz: data.viz ?? null,
-					relatedQuestions: data.related_questions ?? [],
-					relatedMeta: data.related_meta ?? null,
-					turnId: data.turn_id ?? null,
-				});
-				setChoices(
-					bundle?.choices?.length
-						? { kind: data.diagnosis ? "diagnosis" : "clarify", bundle }
-						: null,
+				const data = await postTutorMessage<TutorMessageResponse>(
+					{
+						text: payload.text ?? "",
+						choice_id: payload.choice_id ?? null,
+						context: contextRef.current ?? null,
+						answer_length: answerLength,
+						...(payload.matrix ? { matrix: payload.matrix } : {}),
+						...(payload.answer != null ? { answer: payload.answer } : {}),
+						// 図の設定（本文に図を出すか・隠した図）。送信のたびに送る
+						prefs: toRequestPrefs(figPrefsStore.get()),
+					},
+					{
+						onStage: (ev) =>
+							setProgress((p) => reduceProgress(p ?? EMPTY_PROGRESS, ev)),
+						onDraft: (ev) =>
+							setProgress((p) => reduceProgress(p ?? EMPTY_PROGRESS, ev)),
+					},
 				);
+				if (data.v2 && typeof data.v2 === "object") {
+					// チューター v2：本文・選択肢・確認問題などは回答の中に出す
+					push({
+						role: "tutor",
+						text: "",
+						v2: data.v2,
+						relatedQuestions: data.related_questions ?? [],
+						relatedMeta: data.related_meta ?? null,
+						turnId: data.turn_id ?? null,
+					});
+					setChoices(null);
+					if (data.v2.kind === "request_input") setGridOpen(true);
+				} else {
+					const bundle = data.diagnosis ?? data.clarify;
+					push({
+						role: "tutor",
+						// 選択肢はボタンとして別枠に出すので、吹き出しには問いかけ文だけを残す
+						text:
+							bundle?.choices?.length && bundle.prompt
+								? bundle.prompt
+								: cleanReply(data.reply, data.banner),
+						banner: data.banner || undefined,
+						citations: data.citations ?? [],
+						viz: data.viz ?? null,
+						relatedQuestions: data.related_questions ?? [],
+						relatedMeta: data.related_meta ?? null,
+						turnId: data.turn_id ?? null,
+					});
+					setChoices(
+						bundle?.choices?.length
+							? { kind: data.diagnosis ? "diagnosis" : "clarify", bundle }
+							: null,
+					);
+				}
 				if (data.conversation_id && data.conversation_id !== currentId)
 					setCurrentId(data.conversation_id);
 				if (showSidebar) void refreshConversations();
@@ -554,6 +643,7 @@ export function TutorChat({
 				}
 			} finally {
 				setSending(false);
+				setProgress(null);
 			}
 		},
 		[push, sending, answerLength, currentId, showSidebar, refreshConversations],
@@ -817,6 +907,16 @@ export function TutorChat({
 	) : null;
 
 	const currentTitle = conversations.find((c) => c.id === currentId)?.title;
+	// いちばん新しいメッセージがチューターの回答なら、その選択肢・チップ・確認問題だけを押せるようにする
+	// （あとに付いた案内・振り返りなどのシステムメッセージは飛ばす）
+	const lastTutorId = (() => {
+		for (let i = messages.length - 1; i >= 0; i--) {
+			if (messages[i].role === "tutor") return messages[i].id;
+			if (messages[i].role === "student") return null;
+		}
+		return null;
+	})();
+	const hiddenFigCount = figPrefs.hidden.length;
 	const showEmptyState =
 		!opening && messages.filter((m) => m.role !== "system").length === 0;
 
@@ -973,7 +1073,54 @@ export function TutorChat({
 							) : m.role === "student" ? (
 								<div key={m.id} className="flex justify-end">
 									<div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-muted px-4 py-2 text-sm">
-										{m.text}
+										{m.math ? (
+											<SafeMathJax
+												className="tv2-inline"
+												text={protectMath(m.text)}
+											/>
+										) : (
+											m.text
+										)}
+										{m.matrixLatex ? (
+											<SafeMathJax
+												className="tv2-math-left whitespace-normal"
+												text={protectMath(`$$${m.matrixLatex}$$`)}
+											/>
+										) : null}
+									</div>
+								</div>
+							) : m.v2 ? (
+								<div key={m.id} className="flex gap-3">
+									<div className="mt-0.5 shrink-0 self-start rounded-full border bg-background p-1.5">
+										<Sparkles className="h-3.5 w-3.5" />
+									</div>
+									<div className="min-w-0 flex-1 text-sm leading-7">
+										<TutorV2Answer
+											v2={m.v2}
+											turnId={m.turnId}
+											live={m.id === lastTutorId && !sending && !opening}
+											onSend={(req, display) =>
+												void send(req, display, { math: true })
+											}
+											onOpenSource={(citation) =>
+												setSource({ citation, turnId: m.turnId })
+											}
+											onOpenMatrix={() => setGridOpen(true)}
+										/>
+										{m.relatedQuestions?.length || m.relatedMeta?.suppressed ? (
+											<RelatedQuestions
+												items={m.relatedQuestions ?? []}
+												meta={m.relatedMeta}
+											/>
+										) : null}
+										{m.turnId ? (
+											<div className="flex flex-wrap items-center gap-x-3">
+												<UnderstandingButtons turnId={m.turnId} />
+												{m.restored ? null : (
+													<FeedbackButtons turnId={m.turnId} />
+												)}
+											</div>
+										) : null}
 									</div>
 								</div>
 							) : (
@@ -1024,7 +1171,12 @@ export function TutorChat({
 								</div>
 							),
 						)}
-						{sending ? (
+						{sending && progress ? (
+							<TutorProgress
+								progress={progress}
+								startedAt={progressStartedAt}
+							/>
+						) : sending ? (
 							<div className="flex items-center gap-3 text-sm text-muted-foreground">
 								<div className="rounded-full border bg-background p-1.5">
 									<Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1065,7 +1217,7 @@ export function TutorChat({
 							</div>
 						) : null}
 						{/* 回答の長さ: 普段は小さなボタンだけ。押したときに3択（説明付き）が開く */}
-						<div className="flex items-center justify-between px-1">
+						<div className="flex flex-wrap items-center gap-1 px-1">
 							<DropdownMenu>
 								<DropdownMenuTrigger asChild>
 									<Button
@@ -1108,7 +1260,74 @@ export function TutorChat({
 									</DropdownMenuRadioGroup>
 								</DropdownMenuContent>
 							</DropdownMenu>
+							{/* 図の設定（このブラウザだけに保存し、送信のたびに送る） */}
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button
+										variant="ghost"
+										size="sm"
+										className="h-7 gap-1.5 rounded-full px-2 text-xs text-muted-foreground"
+									>
+										<ImageIcon className="h-3.5 w-3.5" />
+										図の設定
+										<ChevronDown className="h-3 w-3" />
+									</Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="start" className="w-72">
+									<DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+										回答に入れる図（次の回答から反映。このブラウザに保存されます）
+									</DropdownMenuLabel>
+									<DropdownMenuSeparator />
+									<DropdownMenuCheckboxItem
+										checked={figPrefs.inline}
+										onCheckedChange={(v) => figPrefsStore.setInline(v === true)}
+										onSelect={(e) => e.preventDefault()}
+										className="text-sm"
+									>
+										回答の中に図を入れる
+									</DropdownMenuCheckboxItem>
+									<DropdownMenuItem
+										disabled={hiddenFigCount === 0}
+										onSelect={() => figPrefsStore.unhideAll()}
+										className="text-sm"
+									>
+										{hiddenFigCount
+											? `「いらない」にした図を元に戻す（${hiddenFigCount}件）`
+											: "「いらない」にした図はありません"}
+									</DropdownMenuItem>
+								</DropdownMenuContent>
+							</DropdownMenu>
+							<Button
+								variant="ghost"
+								size="sm"
+								className={`ml-auto h-7 gap-1.5 rounded-full px-2 text-xs ${gridOpen ? "bg-primary/10 text-primary" : "text-muted-foreground"}`}
+								onClick={() => setGridOpen((v) => !v)}
+								aria-pressed={gridOpen}
+								title="行列を表に入れて送る"
+							>
+								<Grid3x3 className="h-3.5 w-3.5" />
+								行列を入力
+							</Button>
 						</div>
+						{gridOpen ? (
+							<MatrixGrid
+								disabled={sending || opening || inMaintenance}
+								onClose={() => setGridOpen(false)}
+								onSend={(matrix) => {
+									const text = input.trim();
+									setInput("");
+									setGridOpen(false);
+									const op = matrix.operation ? OP_JA[matrix.operation] : "";
+									void send(
+										{ text, matrix },
+										[text, op ? `（操作: ${op}）` : ""]
+											.filter(Boolean)
+											.join("\n"),
+										{ matrixLatex: matrixLatex(matrix) },
+									);
+								}}
+							/>
+						) : null}
 						{maintenance ? (
 							<output
 								aria-live="polite"
@@ -1186,6 +1405,11 @@ export function TutorChat({
 					</div>
 				</div>
 			</div>
+			<TutorSourcePanel
+				citation={source?.citation ?? null}
+				turnId={source?.turnId}
+				onClose={() => setSource(null)}
+			/>
 		</div>
 	);
 }
