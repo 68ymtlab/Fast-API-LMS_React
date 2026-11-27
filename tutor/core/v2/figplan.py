@@ -185,6 +185,16 @@ def _from_example(topic: str, ex: dict | None):
     return None
 
 
+def _is_exercise(plan: dict) -> bool:
+    from . import exercise_hint as EH
+
+    d = plan.get("data") or {}
+    if d.get("A"):
+        return EH.match(ExtractedProblem(operation="det", matrices={"A": d["A"]})) is not None
+    rows = (d.get("steps") or [{}])[0].get("rows")
+    return bool(rows) and EH.match(ExtractedProblem(operation="solve", matrices={"Ab": rows})) is not None
+
+
 def select(question: str, results: list[dict] | None, ex: dict | None = None,
            hidden: set[str] | frozenset = frozenset()) -> dict | None:
     """説明の回答に出すテンプレートの図。出さないときは None。"""
@@ -204,6 +214,8 @@ def select(question: str, results: list[dict] | None, ex: dict | None = None,
             key = "solve_none" if re.search(r"解(なし|が?ない|が無い)|平行", q) else (
                 "solve_inf" if re.search(r"無数|無限|重な", q) else "solve")
             plan = solve_plan(*DEFAULTS[key])
+    if plan and _is_exercise(plan):  # 演習の行列の図は出さない（固有値などが見えてしまう）
+        plan = None
     if plan:
         plan["topic"] = topic
         plan["id"] = TOKEN_ID

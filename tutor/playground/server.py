@@ -2,6 +2,9 @@
 
 - `POST /api/turn`  : 要求 JSON（＋ `session_id`）を `v2.turn.handle_turn(state, request)` に渡し、応答 JSON を返す。
                       会話の状態はセッションごとにメモリに持つ（再起動で消える）。
+- `POST /api/turn_stream` : 同じ要求で、1行に1つの JSON（NDJSON）を順に返す。
+                      途中は {"type": "stage", "label": "教科書を探しています", …}（進み具合）、
+                      最後に {"type": "done", "response": 応答}。画面はこれで今どの段階かを出す。
 - `POST /api/reset` : セッションの状態を消す。
 - `GET  /api/state` : セッションの今の状態（デバッグ用）。
 - `GET  /api/health`: バックエンドを読み込めるか。
@@ -17,7 +20,10 @@
 from __future__ import annotations
 
 import importlib
+import inspect
+import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -27,7 +33,7 @@ from typing import Any, Callable
 
 from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 PLAYGROUND_DIR = Path(__file__).resolve().parent
@@ -168,8 +174,8 @@ def health() -> dict:
     return {"ok": ok, "backend": backend_name(), "error": err, "sessions": len(_sessions)}
 
 
-@app.post("/api/turn")
-def turn(body: dict) -> JSONResponse:
+def _run_turn(body: dict, on_progress=None) -> dict:
+    """1ターンを処理して、画面に返す応答（_meta つき）を返す。on_progress は段階の知らせを受け取る関数。"""
     session_id = str(body.get("session_id") or "default")
     request = normalize_request(body)
     t0 = time.perf_counter()
@@ -181,19 +187,59 @@ def turn(body: dict) -> JSONResponse:
                 f"バックエンド（{backend_name()}）を読み込めませんでした: `{type(e).__name__}: {e}`",
                 traceback.format_exc(),
             )
-            return _reply(resp, session_id, t0)
+            return _with_meta(resp, session_id, t0)
         state = _sessions.get(session_id) or {}
         try:
-            response, new_state = handle_turn(state, request)
+            if on_progress is not None and _accepts_progress(handle_turn):
+                response, new_state = handle_turn(state, request, on_progress=on_progress)
+            else:
+                response, new_state = handle_turn(state, request)
         except Exception as e:  # noqa: BLE001
             resp = error_response(f"処理中にエラーが起きました: `{type(e).__name__}: {e}`", traceback.format_exc())
-            return _reply(resp, session_id, t0)
+            return _with_meta(resp, session_id, t0)
         _sessions[session_id] = jsonable_encoder(new_state) if new_state is not None else {}
         _turn_counts[session_id] = _turn_counts.get(session_id, 0) + 1
-        return _reply(jsonable_encoder(response), session_id, t0)
+        return _with_meta(jsonable_encoder(response), session_id, t0)
 
 
-def _reply(resp: Any, session_id: str, t0: float) -> JSONResponse:
+def _accepts_progress(fn) -> bool:
+    try:
+        return "on_progress" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+@app.post("/api/turn")
+def turn(body: dict) -> JSONResponse:
+    return JSONResponse(_run_turn(body))
+
+
+@app.post("/api/turn_stream")
+def turn_stream(body: dict) -> StreamingResponse:
+    """進み具合を流しながら1ターンを処理する（NDJSON）。処理は別スレッドで行い、知らせを順に送る。"""
+    q: queue.Queue = queue.Queue()
+
+    def work() -> None:
+        try:
+            resp = _run_turn(body, on_progress=lambda ev: q.put(ev))
+        except Exception as e:  # noqa: BLE001
+            resp = error_response(f"処理中にエラーが起きました: `{type(e).__name__}: {e}`", traceback.format_exc())
+        q.put({"type": "done", "response": resp})
+
+    threading.Thread(target=work, daemon=True).start()
+
+    def lines():
+        while True:
+            ev = q.get()
+            yield json.dumps(jsonable_encoder(ev), ensure_ascii=False) + "\n"
+            if ev.get("type") == "done":
+                return
+
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+def _with_meta(resp: Any, session_id: str, t0: float) -> dict:
     if not isinstance(resp, dict):
         resp = error_response(f"応答が dict ではありません: {type(resp).__name__}")
     resp = dict(resp)
@@ -203,7 +249,7 @@ def _reply(resp: Any, session_id: str, t0: float) -> JSONResponse:
         "server_ms": round((time.perf_counter() - t0) * 1000),
         "backend": backend_name(),
     }
-    return JSONResponse(resp)
+    return resp
 
 
 @app.get("/api/source")

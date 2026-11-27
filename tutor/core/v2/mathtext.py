@@ -25,7 +25,30 @@ def _fix(seg: str) -> str:
     return re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], s)
 
 
+# ベクトルを \mathbb{a}（黒板太字の小文字）で書いてしまうことがある。教科書の書き方（太字）に直す。\mathbb{R} などの大文字はそのまま
+_BB_LOWER = re.compile(r"\\mathbb\s*\{\s*([a-z])\s*\}")
+
+
+# \begin{array}{c|c} … 1 & 2 & 1 & 0 \\ … のように、列の指定より実際の列が多いと、数式の表示がエラーになる。
+# 列の指定を実際の列の数に合わせる（縦線が 1 本で列が偶数なら、真ん中に縦線：cc|cc）
+_ARRAY = re.compile(r"\\begin\{array\}\{([^{}]*)\}(.*?)\\end\{array\}", re.S)
+
+
+def _fix_array(m: re.Match) -> str:
+    spec, body = m.group(1), m.group(2)
+    n_spec = len(re.findall(r"[lcr]", spec))
+    rows = [r for r in re.split(r"\\\\", body) if r.strip()]
+    n_cols = max((r.count("&") + 1 for r in rows), default=n_spec)
+    if n_cols <= n_spec:
+        return m.group(0)
+    if spec.count("|") == 1 and n_cols % 2 == 0:
+        new = "c" * (n_cols // 2) + "|" + "c" * (n_cols // 2)
+    else:
+        new = spec + "c" * (n_cols - n_spec)
+    return "\\begin{array}{" + new + "}" + body + "\\end{array}"
+
+
 def tidy(text: str) -> str:
     if not text or "$" not in text:
         return text
-    return _MATH.sub(lambda m: _fix(m.group(0)), text)
+    return _MATH.sub(lambda m: _ARRAY.sub(_fix_array, _BB_LOWER.sub(r"\\boldsymbol{\1}", _fix(m.group(0)))), text)

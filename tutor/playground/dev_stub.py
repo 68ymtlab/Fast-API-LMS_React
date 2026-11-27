@@ -296,8 +296,20 @@ def _short() -> dict:
     return _base("short", "線形代数の質問なら答えられます。行列や式を書いて聞いてみてください。", "other")
 
 
-def handle_turn(state: dict, request: dict) -> tuple[dict, dict]:
-    if DELAY_SEC > 0:
+# 進み具合の見本（画面の確認用。本物は v2.turn.STAGES）
+STUB_STAGES = [("m1", "質問を読んでいます", "質問を読んだ"), ("retrieval", "教科書を探しています", "教科書を探した"),
+               ("judge", "教科書に答えが書いてあるか確かめています", "教科書に答えがあるか確かめた"),
+               ("generate", "回答を書いています", "回答を書いた"), ("verify", "数・用語・図の説明を確かめています", "確かめた")]
+
+
+def handle_turn(state: dict, request: dict, on_progress=None) -> tuple[dict, dict]:
+    if on_progress is not None:
+        t0 = time.monotonic()
+        for key, now, done in STUB_STAGES:
+            on_progress({"type": "stage", "key": key, "label": now, "done_label": done,
+                         "elapsed_ms": int((time.monotonic() - t0) * 1000)})
+            time.sleep(max(DELAY_SEC, 1.0) / len(STUB_STAGES))
+    elif DELAY_SEC > 0:
         time.sleep(DELAY_SEC)
     state = dict(state or {})
     state["turns"] = state.get("turns", 0) + 1

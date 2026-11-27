@@ -181,6 +181,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .msg-foot .link-btn { font-size: 11px; color: var(--fg-muted); }
 
 .thinking { color: var(--fg-muted); display: flex; align-items: center; gap: 8px; line-height: 28px; }
+.thinking .stage-now { color: var(--fg); }
+.thinking .stage-now.stage-redo { color: #a05a00; }
+.thinking .secs { font-variant-numeric: tabular-nums; font-size: 12px; }
+.stage-done { list-style: none; margin: 0 0 0 2px; padding: 0; font-size: 12px; line-height: 20px; color: var(--fg-muted); }
 .dots span { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--fg-muted); margin-right: 3px; animation: blink 1.2s infinite; }
 .dots span:nth-child(2) { animation-delay: .2s; }
 .dots span:nth-child(3) { animation-delay: .4s; }
@@ -357,3 +361,8 @@ figure.tfig-template.animating { max-width: 720px; }
 .fa-linmap .fa-range { margin-top: 8px; display: block; }
 /* 数式の中の \text{日本語} は本文と同じゴシック体で */
 .katex .text { font-family: "Hiragino Sans", "Noto Sans CJK JP", sans-serif; }
+
+/* 書いている途中の下書き（確かめる前） */
+.draft-box { margin-top: 8px; border-left: 3px solid var(--border); padding: 4px 0 4px 10px; }
+.draft-label { font-size: 11px; color: var(--fg-muted); margin-bottom: 2px; }
+.draft-body { color: var(--fg-muted); opacity: .75; font-size: 14px; }

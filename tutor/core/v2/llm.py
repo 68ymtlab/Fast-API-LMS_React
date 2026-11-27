@@ -67,7 +67,8 @@ class LLM:
         return self._model
 
     def text(self, task: str, system: str, user: str, *, max_tokens: int = 1200,
-             temperature: float = 0.2, response_format: dict | None = None) -> str:
+             temperature: float = 0.2, response_format: dict | None = None, on_delta=None) -> str:
+        """on_delta: 書いている途中の本文（思考の部分を除いた、その時点までの全文）を受け取る関数。0.25 秒ごとに呼ぶ。"""
         t0 = time.monotonic()
         stream = self.client.chat.completions.create(
             model=self.model,
@@ -79,12 +80,16 @@ class LLM:
             extra_body=_extra_body(response_format),
         )
         parts: list[str] = []
+        last_emit = 0.0
         for chunk in stream:
             if not getattr(chunk, "choices", None):
                 continue
             delta = chunk.choices[0].delta
             if delta is not None and getattr(delta, "content", None):
                 parts.append(delta.content)
+                if on_delta is not None and time.monotonic() - last_emit >= 0.25:
+                    last_emit = time.monotonic()
+                    _emit_draft(on_delta, "".join(parts))
         out = strip_thinking("".join(parts)) if response_format is not None else _strip_think_only("".join(parts))
         self.calls.append({"task": task, "ms": int((time.monotonic() - t0) * 1000), "chars": len(out)})
         return out
@@ -97,6 +102,17 @@ class LLM:
         if data is None:
             return {"_parse_error": "no_json", "_raw": raw[:300]}
         return data
+
+
+def _emit_draft(on_delta, text: str) -> None:
+    """思考の部分（<think>…</think>）が閉じていない間は送らない。送る側の失敗で生成を止めない。"""
+    if re.search(r"<(think|thinking|redacted_thinking|reasoning)>", text, re.I) and not re.search(
+            r"</(?:think|thinking|redacted_thinking|reasoning)>", text, re.I):
+        return
+    try:
+        on_delta(_strip_think_only(text))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 _THINK_RE = re.compile(r"<(think|thinking|redacted_thinking|reasoning)>.*?</\1>", re.S | re.I)

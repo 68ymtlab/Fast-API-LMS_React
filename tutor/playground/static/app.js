@@ -155,18 +155,16 @@ function templateFigureEl(f) {
   const stage = el("div", "tfig-stage");
   const showStatic = () => { stage.innerHTML = f.svg || ""; };
   fig.append(look, stage);
-  const learn = el("div", "tfig-learn", `<b>わかること：</b>${esc(f.learn || "")}`);
-  learn.hidden = !f.learn;
-  fig.appendChild(learn);
+  // 「わかること」と図の説明文は出さない（本文の図の直後の文と重なり、読む量が増えるだけ）。説明文は読み上げ用に残す
+  stage.setAttribute("aria-label", f.caption || "");
 
-  const cap = el("figcaption", "", esc(f.caption || ""));
+  const cap = el("figcaption", "", f.where ? `<span class="tfig-where">${esc(f.where)}</span>` : "");
   const hide = el("button", "tfig-hide", "この図はいらない");
   hide.type = "button";
   hide.title = "この種類の図を今後は出しません（サイドバーで元に戻せます）";
   hide.onclick = () => hideFigures(key, f.caption || f.template);
   cap.appendChild(hide);
   fig.appendChild(cap);
-  if (f.where) fig.appendChild(el("div", "tfig-where-line", esc(f.where)));
 
   const mount = window.figanim && window.figanim.mounters[f.template];
   let inst = null;
@@ -277,19 +275,92 @@ function addUserMessage(display) {
   scrollToBottom();
 }
 
+// 待っている間の表示：いまの段階（サーバから届く）と経過秒。終わった段階は下に小さく並べる
 function addThinking() {
   const row = el("div", "msg-tutor thinking-row");
   row.appendChild(el("div", "avatar", "✦"));
+  const box = el("div", "thinking-box");
   const t = el("div", "thinking");
-  t.innerHTML = `<span class="dots"><span></span><span></span><span></span></span><span>考えています… <span class="secs">0.0</span> 秒</span>`;
-  row.appendChild(t);
+  t.innerHTML = `<span class="dots"><span></span><span></span><span></span></span><span class="stage-now">考えています…</span><span class="secs">0.0 秒</span>`;
+  const done = el("ul", "stage-done");
+  // 書いている途中の回答（まだ確かめていない下書き）。確かめが終わると、本物の回答に置き換わる
+  const draftBox = el("div", "draft-box");
+  draftBox.hidden = true;
+  const draftLabel = el("div", "draft-label", "下書き（まだ確かめていません）");
+  const draftBody = el("div", "draft-body md");
+  draftBox.append(draftLabel, draftBody);
+  box.append(t, done, draftBox);
+  row.appendChild(box);
   $("messages").appendChild(row);
   scrollToBottom();
   const t0 = performance.now();
   const timer = setInterval(() => {
-    t.querySelector(".secs").textContent = ((performance.now() - t0) / 1000).toFixed(1);
+    t.querySelector(".secs").textContent = `${((performance.now() - t0) / 1000).toFixed(1)} 秒`;
   }, 100);
-  return { remove() { clearInterval(timer); row.remove(); } };
+  let current = null;
+  const seen = new Set();
+  return {
+    stage(ev) {
+      if (!ev || !ev.label) return;
+      // ひとつ前の段階を「終わった」に移す（同じ段階が2回あっても1行だけ）
+      if (current && current.done_label && !seen.has(current.done_label)) {
+        seen.add(current.done_label);
+        done.appendChild(el("li", "", `✓ ${esc(current.done_label)}`));
+      }
+      current = ev;
+      const now = t.querySelector(".stage-now");
+      now.textContent = `${ev.label}…`;
+      now.classList.toggle("stage-redo", ev.key === "regenerate");
+      scrollToBottom();
+    },
+    draft(ev) {
+      if (!ev || typeof ev.text !== "string" || !ev.text.trim()) return;
+      draftBox.hidden = false;
+      draftLabel.textContent = ev.attempt > 0
+        ? "書き直し中の下書き（まだ確かめていません）"
+        : "下書き（まだ確かめていません）";
+      draftBody.innerHTML = renderMd(ev.text);
+      scrollToBottom();
+    },
+    remove() { clearInterval(timer); row.remove(); },
+  };
+}
+
+// 1ターンを送る。進み具合つき（/api/turn_stream の NDJSON）。使えなければ /api/turn にもどる
+async function postTurn(payload, onStage, onDraft) {
+  let r;
+  try {
+    r = await fetch("/api/turn_stream", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    return { kind: "error", text_md: `サーバに届きませんでした: \`${e}\``, debug: {} };
+  }
+  if (r.status === 404 || !r.body) {
+    const r2 = await fetch("/api/turn", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    return (r2.headers.get("content-type") || "").includes("json") ? r2.json() : { kind: "error", text_md: `HTTP ${r2.status}` };
+  }
+  if (!r.ok) return { kind: "error", text_md: `HTTP ${r.status}: ${await r.text()}`, debug: {} };
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      let ev;
+      try { ev = JSON.parse(line); } catch (e) { continue; }
+      if (ev.type === "done") return ev.response;
+      if (ev.type === "stage") onStage(ev);
+      else if (ev.type === "draft" && onDraft) onDraft(ev);
+    }
+    if (done) break;
+  }
+  return { kind: "error", text_md: "応答が途中で切れました。もう一度送ってください。", debug: {} };
 }
 
 // 前のメッセージのボタンを止める（状態が進んだ後に古い選択肢を押させない）
@@ -348,7 +419,7 @@ function addTutorMessage(resp, turnIndex, elapsedMs) {
     echo.insertAdjacentHTML("beforeend", katexHtml(resp.echo.latex, true));
     body.appendChild(echo);
   }
-  const GROUND = { textbook: ["教科書に基づく回答", "g-textbook"], partial: ["一部は教科書外", "g-partial"], none: ["教科書外の内容", "g-none"] };
+  const GROUND = { textbook: ["教科書に基づく回答", "g-textbook"], partial: ["一部は教科書外の補足", "g-partial"], none: ["教科書で見つからなかった内容", "g-none"] };
   if (resp.grounding && GROUND[resp.grounding]) {
     const [label, cls] = GROUND[resp.grounding];
     body.appendChild(el("div", `grounding ${cls}`, label));
@@ -492,15 +563,8 @@ async function sendTurn(req, display) {
   const t0 = performance.now();
   let resp;
   try {
-    const r = await fetch("/api/turn", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...request, session_id: sessionId,
-        prefs: { inline_figures: figPrefs.inline, hidden_figures: [...figPrefs.hidden] } }),
-    });
-    const ct = r.headers.get("content-type") || "";
-    resp = ct.includes("json") ? await r.json() : { kind: "error", text_md: `HTTP ${r.status}: ${await r.text()}` };
-    if (!r.ok && resp.kind !== "error") resp = { kind: "error", text_md: `HTTP ${r.status}`, debug: resp };
+    resp = await postTurn({ ...request, session_id: sessionId,
+      prefs: { inline_figures: figPrefs.inline, hidden_figures: [...figPrefs.hidden] } }, (ev) => thinking.stage(ev), (ev) => thinking.draft(ev));
   } catch (e) {
     resp = { kind: "error", text_md: `サーバに届きませんでした: \`${e}\``, debug: {} };
   }

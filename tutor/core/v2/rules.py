@@ -60,6 +60,9 @@ def check(text: str) -> list[dict]:
             add("row_op_label", m.group(0),
                 f"教科書では行基本変形 {roman} は「{_RIGHT[_KIND[roman]]}」（「{_RIGHT[k]}」は {_NAME[k]}）")
 
+    if re.search(r"\|\|\s*[A-Z]\s*\|\|", t):
+        add("abs_det", re.search(r"[^。\n]{0,30}\|\|\s*[A-Z]\s*\|\|[^。\n]{0,10}", t).group(0),
+            "行列式の絶対値は ||A|| と書かない（ノルムに見える）。「|A| の絶対値」と言葉で書く")
     sents = [x for x in re.split(r"[。\n]", t) if x.strip()]
     for i, sent in enumerate(sents):
         window = "".join(sents[max(0, i - 2):i + 1])  # 入れ替えの話が直前の文（間に数式の行があってもよい）にある場合も見る
@@ -73,6 +76,16 @@ def check(text: str) -> list[dict]:
             add("swap_det", sent, "行の入れ替え（Ⅲ）をすると、行列式の値は −1 倍になる（定理3.6 (3)）")
         if re.search(r"三角行列\s*[（(]\s*対角成分以外", sent) or re.search(r"対角成分以外[^。]{0,12}0[^。]{0,8}三角行列", sent):
             add("triangular_def", sent, "三角行列は対角成分より下（または上）がすべて 0 の行列。対角成分以外がすべて 0 なのは対角行列")
+        if re.search(r"次元[^。]{0,12}\$?\s*1\s*\$?\s*未満", sent):
+            add("eigenspace_dim", sent, "固有空間の次元は必ず 1 以上。対角化できないのは、固有空間の次元が重複度より小さいとき")
+        if re.search(r"位数", sent):
+            add("rank_term", sent, "rank は教科書では「階数」（「位数」ではない）")
+        if re.search(r"すべての成分が\s*\$?\s*0\s*\$?\s*(?:では|で)ない", sent):
+            add("nonzero_row", sent, "「0 でない行」は、成分のうち少なくとも 1 つが 0 でない行（すべての成分が 0 ではない、という意味ではない）")
+        if re.search(r"一次独立[^。]{0,60}平行でない[^。]{0,30}(?:混同|取り違え|誤り|間違)", sent) or \
+                re.search(r"平行でない[^。]{0,30}(?:混同|取り違え)[^。]{0,40}一次独立", sent):
+            add("independent_parallel", sent,
+                "2 つのベクトルでは、一次独立は「平行でない」と同じ意味（違いが出るのは 3 つ以上のとき）")
         if re.search(r"ピボット[^。]{0,20}左下がり", sent):
             add("pivot_direction", sent, "階段形のピボット（各行の最初の 0 でない成分）は、下の行ほど右にずれる（右下がり）")
     return out

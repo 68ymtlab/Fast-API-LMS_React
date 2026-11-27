@@ -85,7 +85,7 @@ class TurnModeTests(unittest.TestCase):
         self.assertEqual(resp["grounding"], "partial")
         self.assertIn("値が変わらない理由", resp["notice"])
         self.assertIn("教科書に書かれていないのは「値が変わらない理由」", system)
-        self.assertIn("ここからは教科書に書かれていない補足です。", system)
+        self.assertIn("ここからは、教科書で見つからなかった部分の補足です。", system)
         self.assertEqual(st["gaps"][-1]["verdict"], "partial")
 
     def test_none_no_excerpts_notice_no_citations(self):

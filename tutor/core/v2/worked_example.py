@@ -180,6 +180,14 @@ def build(ctx, question: str) -> dict | None:
             return None
         p = ExtractedProblem(operation=p.operation, matrices={"A": default}, source_text_span="worked_example_default")
         info["validate"] = "default_example"
+    from . import exercise_hint as EH
+    if EH.match(p):  # 演習の行列を説明の例に使うと答えが見えてしまう
+        info["rejected"] = "exercise_matrix"
+        default = DEFAULT_EXAMPLES.get(p.operation)
+        if default is None or EH.match(ExtractedProblem(operation=p.operation, matrices={"A": default})):
+            info["validate"] = "exercise_matrix"
+            return None
+        p = ExtractedProblem(operation=p.operation, matrices={"A": default}, source_text_span="worked_example_default")
     res = ctx.deps.compute(p)
     info["special_case"] = res.special_case
     info["answer"] = res.answer

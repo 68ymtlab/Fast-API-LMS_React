@@ -59,6 +59,31 @@ class PlaygroundServerTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
+    def test_turn_stream_sends_stages_then_done(self):
+        import json as _json
+
+        def progressing(state, request, on_progress=None):
+            on_progress({"type": "stage", "key": "retrieval", "label": "教科書を探しています", "done_label": "教科書を探した", "elapsed_ms": 1})
+            on_progress({"type": "stage", "key": "generate", "label": "回答を書いています", "done_label": "回答を書いた", "elapsed_ms": 2})
+            return stub_response(request.get("text", ""), 1), {**state, "n": 1}
+
+        self.server._handle_turn_override = progressing
+        r = self.client.post("/api/turn_stream", json={"session_id": "st1", "text": "固有値って何"})
+        self.assertEqual(r.status_code, 200)
+        events = [_json.loads(x) for x in r.text.splitlines() if x.strip()]
+        self.assertEqual([e["type"] for e in events], ["stage", "stage", "done"])
+        self.assertEqual(events[0]["label"], "教科書を探しています")
+        self.assertEqual(events[-1]["response"]["text_md"], "echo: 固有値って何 (#1)")
+        self.assertEqual(events[-1]["response"]["_meta"]["turn"], 1)
+
+    def test_turn_stream_without_progress_support(self):
+        # on_progress を受け取らない handle_turn でも、最後の応答だけは返る
+        import json as _json
+        r = self.client.post("/api/turn_stream", json={"session_id": "st2", "text": "こんにちは"})
+        events = [_json.loads(x) for x in r.text.splitlines() if x.strip()]
+        self.assertEqual([e["type"] for e in events], ["done"])
+        self.assertEqual(events[0]["response"]["kind"], "answer")
+
     def test_index_served(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)

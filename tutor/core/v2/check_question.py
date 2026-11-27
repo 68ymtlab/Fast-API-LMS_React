@@ -313,6 +313,17 @@ def _package(p: ExtractedProblem, res: CalcResult, gold: dict, tries: int) -> di
     }
 
 
+def same_problem(problem: ExtractedProblem, result: CalcResult) -> dict | None:
+    """類題ではなく、その問題そのものの答えを確かめる形（演習のヒントで使う。正解は応答に載せない）。"""
+    gold = gold_of(result)
+    if gold is None or result.special_case in _NO_CHECK:
+        return None
+    cq = _package(problem, result, gold, 0)
+    cq["text_md"] = "解けたら、下の欄に答えを入れてください。合っているかどうかだけを確かめます。"
+    cq["exercise"] = True
+    return cq
+
+
 def public_view(cq: dict | None) -> dict | None:
     """応答に載せる形（正解は載せない）。"""
     if not cq:

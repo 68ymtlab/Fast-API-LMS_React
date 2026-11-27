@@ -20,7 +20,9 @@ from .verify import (
     remove_forbidden,
 )
 
-CHAR_LIMIT = 800
+# 回答の長さ：書く前の指示で 500 字程度を目安にし、超えたときの書き直しは 700 字から（上限だけ下げると書き直しが増えて遅くなる）
+CHAR_LIMIT = 700
+DETAIL_LIMIT = 800  # 「もっと詳しく」の書き直し
 CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
 OP_JA = {
     "det": "行列式", "inverse": "逆行列", "solve": "連立1次方程式の解", "rank": "rank（階数）",
@@ -123,7 +125,8 @@ def placeholders(problem: ExtractedProblem, res: CalcResult) -> dict[str, tuple[
         ph["answer"] = (res.answer, "text")
     ph["answer_text"] = (res.answer, "text")
     checks = _human_checks(res)
-    ph["check"] = ("。".join(checks[:2]) + ("。" if checks else ""), "text") if checks else ("", "text")
+    # 検算は完結した文にする（「答えは −2 です。1行目で余因子展開しても −2。」のように切れた文にならないように）
+    ph["check"] = ("（検算：" + "。".join(f"{c} になります" for c in checks[:2]) + "。）", "text") if checks else ("", "text")
     return ph
 
 
@@ -312,7 +315,7 @@ def explain_calc(llm, problem: ExtractedProblem, res: CalcResult, *, mode: str =
             info["shortened"] = True
             t0 = time.monotonic()
             raw2 = llm.text("shorten", P.REWRITE_SYSTEM,
-                            P.rewrite_user(raw, P.SHORTEN_INSTRUCTION.format(limit=700)), max_tokens=1400)
+                            P.rewrite_user(raw, P.SHORTEN_INSTRUCTION.format(limit=CHAR_LIMIT - 100)), max_tokens=1400)
             timings["generate"] += int((time.monotonic() - t0) * 1000)
             chk2 = check_numbers(raw2, allowed)
             r2, unk2 = render(raw2, ph)
@@ -360,13 +363,13 @@ def enforce_length(llm, text: str, *, context: str = "", limit: int = CHAR_LIMIT
 
 
 def answer_text(llm, route: str, question: str, context: str, sections: list[str], *,
-                extra: str = "", mode: str = "full", missing: str = "") -> tuple[str, dict]:
+                extra: str = "", mode: str = "full", missing: str = "", on_delta=None) -> tuple[str, dict]:
     """mode は教科書に答えがあるかの判定（full / partial / none）。温度は 0（同じ抜粋で回ごとに方法が変わるのを防ぐ）。"""
     from .cite import split_refs
 
     raw = llm.text(f"answer_{route}", P.answer_system(route, mode, missing),
                    P.answer_user(question, context, sections, extra, mode=mode),
-                   max_tokens=1600, temperature=0.0)
+                   max_tokens=1600, temperature=0.0, on_delta=on_delta)
     raw, refs = split_refs(raw)
     cleaned, forbidden = remove_forbidden(raw)
     text, length = enforce_length(llm, cleaned, context=context)
@@ -385,6 +388,7 @@ def rewrite_text(llm, previous: str, mode: str, context: str = "", extra: str = 
                    max_tokens=1600, temperature=0.3)
     raw, _ = split_refs(raw)
     cleaned, forbidden = remove_forbidden(raw)
-    text, length = enforce_length(llm, cleaned, context=context)
+    text, length = enforce_length(llm, cleaned, context=context,
+                                  limit=DETAIL_LIMIT if mode == "detail" else CHAR_LIMIT)
     return text, {"forbidden_removed": forbidden, "length": length, "char_count": char_count(text),
                   "numbers_logged": numbers_in_text(text)[:40]}

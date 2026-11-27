@@ -90,6 +90,36 @@ class TurnTests(unittest.TestCase):
         self.assertEqual([e["lambda"] for e in figs[0]["data"]["eigs"]], ["-1", "3"])  # 計算の手順と同じ小さい順
         self.assertNotIn("figure_fallback", resp["debug"]["verify"]["quality"])
 
+    def test_progress_stages(self):
+        events = []
+        good = ("固有ベクトルは向きが変わらないベクトルです。\n\n下の図で、x と Ax が同じ直線に乗るところを探してください。\n\n"
+                "[[fig:T1]]\n\n同じ直線に乗る方向が固有ベクトルで、倍率が固有値 λ = 3, −1 です。")
+        bad = "固有ベクトルの説明です。\n\n[[fig:T1]]\n\n7 倍です。"
+        llm = FakeLLM(classify=classify_json(goal="image", topic="固有ベクトル"), answer_concept=[bad, good])
+        handle_turn({}, {"text": "固有ベクトルってどういう意味？"}, deps(llm, FakeSearcher(split=False)),
+                    on_progress=events.append)
+        drafts = [e for e in events if e["type"] == "draft"]
+        events = [e for e in events if e["type"] == "stage"]
+        keys = [e["key"] for e in events]
+        # 書いている途中の下書き：1 回目と書き直しの 2 回分が届き、図の印は伏せてある
+        self.assertEqual(sorted({d["attempt"] for d in drafts}), [0, 1])
+        self.assertTrue(all("[[fig:" not in d["text"] for d in drafts))
+        self.assertTrue(drafts[-1]["text"].startswith("固有ベクトルは"))
+        self.assertEqual(keys[0], "m1")
+        self.assertIn("retrieval", keys)
+        self.assertIn("generate", keys)
+        self.assertIn("regenerate", keys)  # 1回目が確かめに通らず書き直した
+        self.assertLess(keys.index("generate"), keys.index("verify"))
+        self.assertTrue(all(e["label"] and e["done_label"] for e in events))
+
+    def test_progress_callback_failure_does_not_break_answer(self):
+        def boom(ev):
+            raise RuntimeError("表示側の失敗")
+        llm = FakeLLM(classify=classify_json(goal="image", topic="固有ベクトル"), answer_concept="固有ベクトルの説明です。")
+        resp, _ = handle_turn({}, {"text": "固有ベクトルってどういう意味？"}, deps(llm, FakeSearcher(split=False)),
+                              on_progress=boom)
+        self.assertNotEqual(resp["kind"], "error")
+
     def test_bad_use_regenerates_then_falls_back(self):
         bad = "固有ベクトルの説明です。\n\n[[fig:T1]]\n\n7 倍です。"
         resp, _ = self._run([bad, bad])

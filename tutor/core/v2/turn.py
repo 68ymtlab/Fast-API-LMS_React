@@ -7,6 +7,7 @@ state は呼び出し側がセッションごとに持つ JSON の dict（会話
 from __future__ import annotations
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import re
 import time
 import traceback
@@ -43,7 +44,8 @@ MSG_EMPTY = "質問を入力してください。"
 MSG_TOO_LONG = "長いので、質問を1つに絞ってもらえますか。"
 MSG_CHECK_WORK = ("計算を確かめるので、元の行列（または式）と、あなたの途中式・答えを書いて送ってください。"
                   "行列だけ送ってもらえれば、計算の手順も示します。")
-MSG_NOT_IN_TEXTBOOK = "この内容は教科書には載っていません。一般的な説明なので、先生や他の資料でも確かめてください。"
+# 「教科書のどこにもない」とは言わない（検索で見つからなかっただけのこともある）。探した結果として伝える
+MSG_NOT_IN_TEXTBOOK = "教科書を探しましたが、この質問の答えは見つかりませんでした。以下は一般的な説明なので、先生や他の資料でも確かめてください。"
 MSG_FIGURE = "この説明に対応する教科書の図はありません。"
 YES_RE = re.compile(r"^(?:はい|合って|あって|OK|ok|うん|そう|正しい|大丈夫)")
 
@@ -95,6 +97,23 @@ def new_state() -> dict:
     }
 
 
+# 進み具合の表示（画面に出す段階の名前）。キーは ctx.timer のキー。(いまの段階, 終わった段階)
+STAGES = {
+    "m1": ("質問を読んでいます", "質問を読んだ"),
+    "retrieval": ("教科書を探しています", "教科書を探した"),
+    "judge": ("教科書に答えが書いてあるか確かめています", "教科書に答えがあるか確かめた"),
+    "example": ("説明に使う例を計算しています", "例を計算した"),
+    "extract": ("問題の行列を読み取っています", "問題を読み取った"),
+    "sympy": ("計算しています", "計算した"),
+    "check_question": ("確認問題を用意しています", "確認問題を用意した"),
+    "generate": ("回答を書いています", "回答を書いた"),
+    "regenerate": ("確かめで直す所が見つかったので、書き直しています", "書き直した"),
+    "retrieval_again": ("教科書に足りない所を探し直しています", "足りない所を探し直した"),
+    "judge_again": ("探し直した結果を確かめています", "探し直した結果を確かめた"),
+    "verify": ("数・用語・図の説明を確かめています", "確かめた"),
+}
+
+
 class Ctx:
     def __init__(self, state: dict, deps: Deps):
         self.state = state
@@ -105,6 +124,9 @@ class Ctx:
                             "retrieval": []}
         self.t0 = time.monotonic()
         self.prefs: dict = {}
+        self.on_progress = None  # 進み具合を受け取る関数（画面に段階を出す）。無ければ何もしない
+        self._n_generate = 0
+        self._n_stage: dict[str, int] = {}
 
     def inline_figures(self) -> bool:
         return bool(self.prefs.get("inline_figures", True))
@@ -116,8 +138,40 @@ class Ctx:
         t = self.debug["timings_ms"]
         t[key] = t.get(key, 0) + int(ms)
 
+    def progress(self, key: str) -> None:
+        """段階が始まったことを知らせる。知らせる先の失敗で回答を止めない。"""
+        if key == "generate":
+            self._n_generate += 1
+            if self._n_generate >= 2:  # 2回目からは書き直し（確かめで直す所が見つかった）
+                key = "regenerate"
+        elif key in ("retrieval", "judge"):
+            n = self._n_stage[key] = self._n_stage.get(key, 0) + 1
+            if n >= 2:  # 教科書に一部しか無いときの探し直し
+                key = f"{key}_again"
+        if not self.on_progress or key not in STAGES:
+            return
+        now, done = STAGES[key]
+        try:
+            self.on_progress({"type": "stage", "key": key, "label": now, "done_label": done,
+                              "elapsed_ms": int((time.monotonic() - self.t0) * 1000)})
+        except Exception:  # noqa: BLE001 - 表示の失敗は回答に影響させない
+            pass
+
+    def draft(self, text: str, attempt: int) -> None:
+        """書いている途中の回答（まだ確かめていない下書き）を画面に送る。図の印と例の数の置き場所は伏せる。"""
+        if not self.on_progress:
+            return
+        t = re.sub(r"\[\[\s*fig\s*:[^\]]*\]\]", "", text or "")
+        t = re.sub(r"\{\{[^}]*\}\}", "…", t)
+        try:
+            self.on_progress({"type": "draft", "attempt": attempt, "text": t,
+                              "elapsed_ms": int((time.monotonic() - self.t0) * 1000)})
+        except Exception:  # noqa: BLE001 - 表示の失敗は回答に影響させない
+            pass
+
     @contextmanager
     def timer(self, key: str):
+        self.progress(key)
         t0 = time.monotonic()
         try:
             yield
@@ -160,12 +214,14 @@ class Ctx:
 # 入口
 # ---------------------------------------------------------------------------
 
-def handle_turn(state: dict, request: dict, deps: Deps | None = None) -> tuple[dict, dict]:
-    """Returns (response, new_state). state is a plain JSON-serialisable dict kept by the caller per session."""
+def handle_turn(state: dict, request: dict, deps: Deps | None = None, on_progress=None) -> tuple[dict, dict]:
+    """Returns (response, new_state). state is a plain JSON-serialisable dict kept by the caller per session.
+    on_progress: 段階が始まるたびに {"type": "stage", "key", "label", "done_label", "elapsed_ms"} を受け取る関数（任意）。"""
     base = new_state()
     base.update(copy.deepcopy(state or {}))
     deps = deps or _DEFAULT_DEPS or Deps()
     ctx = Ctx(base, deps)
+    ctx.on_progress = on_progress
     req = request or {}
     ctx.prefs = dict(req.get("prefs") or {})
     try:
@@ -281,6 +337,8 @@ def _handle_choice(ctx: Ctx, choice: str, text: str) -> dict:
         return CF.show_solution(ctx)
     if choice == "next_problem":
         return CF.next_problem(ctx)
+    if choice == "next_hint":
+        return CF.next_hint(ctx)
     return ctx.short("その選択肢はいまは使えません。質問を書いて送ってください。", f"unknown_choice:{choice}")
 
 
@@ -377,7 +435,51 @@ def _clarify_choice(ctx: Ctx, pend: dict, opt: dict, *, omakase: bool) -> dict:
     return resp
 
 
+class _ExampleCtx:
+    """説明用の例を別スレッドで作るときの入れ物。回答の記録（ctx.debug）を同時に書き換えないように分ける。"""
+
+    def __init__(self, ctx: Ctx):
+        self.llm = ctx.llm
+        self.deps = ctx.deps
+        self.debug: dict = {}
+
+
+_EXAMPLE_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tutor-example")
+
+
+def _start_example(ctx: Ctx, question: str):
+    """説明用の例の計算（LLM で例を決めて sympy で計算、約 2〜3 秒）を、教科書の検索・判定と同時に始める。
+    教科書に答えがあれば（full）結果は使わずに捨てる。教科書外・一部だけのときは、書き始めるまでの待ちが縮む。"""
+    side = _ExampleCtx(ctx)
+    t0 = time.monotonic()
+
+    def run():
+        try:
+            return WE.build(side, question), None
+        except (LLMDownAbort, Exception) as exc:  # noqa: BLE001 - 例が作れなくても回答は返す
+            return None, exc
+
+    return {"future": _EXAMPLE_POOL.submit(run), "side": side, "t0": t0}
+
+
+def _take_example(ctx: Ctx, job: dict):
+    fut = job["future"]
+    t_wait = time.monotonic()
+    if fut.done():
+        ex, exc = fut.result()
+    else:
+        with ctx.timer("example"):
+            ex, exc = fut.result(timeout=120)
+    ctx.debug["worked_example"] = {**job["side"].debug, "parallel": True,
+                                   "wait_ms": int((time.monotonic() - t_wait) * 1000),
+                                   "total_ms": int((time.monotonic() - job["t0"]) * 1000)}
+    if exc is not None:
+        ctx.debug.setdefault("warnings", []).append(f"worked example failed: {type(exc).__name__}: {exc}"[:200])
+    return ex
+
+
 def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
+    example_job = _start_example(ctx, question)  # 判定を待たずに始める（教科書に答えがあれば捨てる）
     hit = ctx.retrieve(search_query, top_k=5, decompose=True)
     results = hit["results"]
     # 教科書に答えがあるか（full / partial / none）。答えがあれば根拠の塊を先頭に並べ、教科書の内容を解説させる
@@ -406,12 +508,9 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     # 教科書外・一部だけの回答では、数値の例を計算エンジンで作る（教科書にある回答は教科書の例題を使う）
     ex = None
     if mode in ("none", "partial"):
-        with ctx.timer("example"):
-            try:
-                ex = WE.build(ctx, question)
-            except (LLMDownAbort, Exception) as exc:  # noqa: BLE001 - 例が作れなくても回答は返す
-                ctx.debug.setdefault("warnings", []).append(f"worked example failed: {type(exc).__name__}: {exc}"[:200])
-                ex = None
+        ex = _take_example(ctx, example_job)
+    else:
+        ctx.debug["worked_example"] = {"parallel": True, "discarded": True}
     # テンプレートの図（使うかどうかはコードが決める。教科書外の回答には出さない）
     fplan = None
     # 教科書外の回答でも出す：図の数は計算エンジンの結果なので確かめ済み。教科書に幾何の説明が無い質問ほど図が効く
@@ -445,7 +544,7 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
         notice = MSG_NOT_IN_TEXTBOOK + (" " + notice if notice else "")
     elif mode == "partial":
         miss = aj.get("missing") or "質問の一部"
-        notice = f"教科書には「{miss}」は書かれていません。「補足」以降は一般的な説明です。" + (" " + notice if notice else "")
+        notice = f"教科書を探しましたが、「{miss}」についての説明は見つかりませんでした。「補足」以降は一般的な説明です。" + (" " + notice if notice else "")
     if mode != "full":  # 教科書に足りなかった質問を記録する（先生が教科書の不足を知る材料、KG の不完全さの分析）
         gaps = list(ctx.state.get("gaps") or [])
         gaps.append({"question": question, "verdict": mode, "missing": aj.get("missing", "")})
@@ -514,7 +613,8 @@ def _generate_checked(ctx: Ctx, route, question, context, sections, base_extra, 
         extra = "\n\n".join(x for x in [base_extra, *fixes] if x)
         with ctx.timer("generate"):
             text, ginfo = G.answer_text(ctx.llm, route, question, context, sections, extra=extra, mode=mode,
-                                        missing=missing)
+                                        missing=missing,
+                                        on_delta=(lambda t, a=attempt: ctx.draft(t, a)) if ctx.on_progress else None)
         text, used, finfo = FG.place(text, cands)
         with ctx.timer("verify"):
             if ex:

@@ -8,6 +8,7 @@ from calc.schema import CalcResult, ExtractedProblem
 from llm_errors import LLMDownAbort
 
 from . import check_question as CQ
+from . import exercise_hint as EH
 from . import generate as G
 from .retrieval import citations as make_citations
 
@@ -235,6 +236,9 @@ def from_problem(ctx, p: ExtractedProblem, input_text: str | None, *, with_check
         with ctx.timer("sympy"):
             res = ctx.deps.compute(p)
     ctx.debug["calc_result"] = res.model_dump()
+    ex = EH.match(p)
+    if ex is not None:  # 演習の問題：答えは出さずにヒントにとどめる
+        return exercise_hint(ctx, p, res, ex)
     text, vinfo, tm = G.explain_calc(ctx.llm, p, res, mode=mode, previous=previous)
     ctx.add_time("generate", tm["generate"])
     ctx.add_time("verify", tm["verify"])
@@ -274,6 +278,58 @@ def from_problem(ctx, p: ExtractedProblem, input_text: str | None, *, with_check
                         chips=chips[:2], citations=cites, notice=notice, figures=figs)
 
 
+# ---------------------------------------------------------------------------
+# 演習の問題のヒント
+# ---------------------------------------------------------------------------
+
+def _hint_response(ctx, shown: int) -> dict:
+    h = ctx.state["hint"]
+    p = ExtractedProblem.model_validate(h["problem"])
+    res = CalcResult.model_validate(h["result"])
+    steps = _steps_view(res)
+    limit = EH.max_steps(len(steps))
+    shown = max(0, min(shown, limit))
+    h["shown"] = shown
+    pol = G._policy(res)
+    method = pol[0] if pol else f"{op_ja(p.operation)}を教科書の手順で求めます"
+    lines = []
+    if shown <= 1:
+        lines.append(f"これは{h['label']}の問題なので、答えは出さずにヒントを出します。")
+        lines.append(f"**解き方の方針**：{method}。")
+    if shown == 0:
+        lines.append("この問題は手順が短いので、方針だけにします。自分で解いてみてください。")
+    elif shown < limit:
+        lines.append(f"下に {shown} 段目までの手順を示します。続きは自分で解いてみてください。")
+    else:
+        lines.append(f"下に {shown} 段目までの手順を示します。残りは最後の段（答えが出る段）だけです。自分で仕上げてみてください。")
+    cq = ctx.state.get("check_q")
+    if not (cq and cq.get("exercise") and cq.get("id") == h.get("cq_id")):
+        cq = CQ.same_problem(p, res)
+        ctx.state["check_q"] = cq
+        h["cq_id"] = cq["id"] if cq else None
+    chips = [{"id": "next_hint", "label": "次のヒント"}] if shown < limit else []
+    ctx.debug["exercise_hint"] = {"exercise": h["exercise"], "shown": shown, "limit": limit, "steps": len(steps)}
+    # 図・「もっと詳しく」・前の計算の続きは出さない（答えが見えてしまうため）。出典（教科書の例題）は出す
+    ctx.state["last_problem"] = None
+    ctx.state["last_answer"] = {"route": "exercise_hint", "text_md": "\n\n".join(lines), "question": h.get("question", "")}
+    return ctx.response("answer", "\n\n".join(lines), echo=echo(p), steps=steps[:shown],
+                        check_question=CQ.public_view(cq), chips=chips,
+                        citations=_calc_citations(ctx, p.operation, res.special_case, _size(p)))
+
+
+def exercise_hint(ctx, p: ExtractedProblem, res: CalcResult, ex: dict) -> dict:
+    ctx.state["hint"] = {"exercise": ex["id"], "label": ex["label"], "problem": p.model_dump(),
+                         "result": res.model_dump(), "shown": 0}
+    return _hint_response(ctx, 1)
+
+
+def next_hint(ctx) -> dict:
+    h = ctx.state.get("hint")
+    if not h:
+        return ctx.short("いまはヒントを出している問題がありません。")
+    return _hint_response(ctx, int(h.get("shown", 0)) + 1)
+
+
 def regenerate(ctx, mode: str) -> dict:
     lp = ctx.state.get("last_problem") or {}
     p = ExtractedProblem.model_validate(lp["problem"])
@@ -286,6 +342,8 @@ def show_solution(ctx) -> dict:
     cq = ctx.state.get("check_q")
     if not cq:
         return ctx.short("確認問題がまだ出ていません。行列を送ってもらえれば、計算して確認問題も出します。")
+    if cq.get("exercise"):  # 演習の問題は解き方（答え）を出さない
+        return next_hint(ctx)
     p = ExtractedProblem.model_validate(cq["problem"])
     cq["revealed"] = True
     resp = from_problem(ctx, p, None, with_check=False, intro="確認問題の解き方です。")
@@ -323,6 +381,10 @@ def grade_answer(ctx, answer: str) -> dict:
     ctx.debug["check"] = {"id": cq["id"], "answer_format": cq["answer_format"], "parsed": g.get("parsed"),
                           "correct": g["correct"]}
     chips = [{"id": "show_solution", "label": "解き方を見る"}, {"id": "next_problem", "label": "次の問題"}]
+    if cq.get("exercise"):  # 演習の問題：解き方（答え）も類題も出さず、ヒントだけ
+        h = ctx.state.get("hint") or {}
+        res_n = len((h.get("result") or {}).get("steps") or [])
+        chips = [{"id": "next_hint", "label": "次のヒント"}] if h and h.get("shown", 0) < EH.max_steps(res_n) else []
     if g["correct"] is None:
         return ctx.response("check_result", g["point"], chips=chips, check_question=CQ.public_view(cq))
     cq["attempts"] = cq.get("attempts", 0) + 1
@@ -331,6 +393,8 @@ def grade_answer(ctx, answer: str) -> dict:
         body = "**正解です。**" + g.get("why", "")
         if ctx.state.get("level_signal") != "ok":
             ctx.state["level_signal"] = "ok"
+    elif cq.get("exercise"):
+        body = g["point"] + "\nもう一度解いてみてください。" + ("「次のヒント」で手順をもう 1 段見られます。" if chips else "")
     else:
         body = g["point"] + "\nもう一度解いてみるか、「解き方を見る」で確かめてください。"
     return ctx.response("check_result", body, chips=chips)
