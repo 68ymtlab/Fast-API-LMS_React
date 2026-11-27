@@ -32,7 +32,8 @@
 
 /* 本文の 1 行を全角 40 字以内にする（WCAG 2.2 達成基準 1.4.8: CJK は 40 字以内）。
    全角 1 字 = 1em。表の中（図と並べた本文）は表の幅に従う */
-.textbook :is(p, ul, ol, blockquote, img, mjx-container[display="true"]):not(td *) {
+.textbook
+:is(p, ul, ol, blockquote, img, mjx-container[display="true"]):not(td *) {
 	max-width: min(100%, 40em);
 }
 
@@ -49,8 +50,6 @@
 .textbook table[width] td {
 	vertical-align: top;
 }
-
-
 
 /* 本文中のリンクはリンクと分かる見た目にする */
 .textbook a {
@@ -114,8 +113,6 @@
 	width: revert;
 	max-width: 100%;
 }
-
-
 
 /* 演習問題へのリンク */
 .box {
