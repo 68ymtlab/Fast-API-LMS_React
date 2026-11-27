@@ -89,6 +89,16 @@ def check(text: str) -> list[dict]:
                 re.search(r"平行でない[^。]{0,30}(?:混同|取り違え)[^。]{0,40}一次独立", sent):
             add("independent_parallel", sent,
                 "2 つのベクトルでは、一次独立は「平行でない」と同じ意味（違いが出るのは 3 つ以上のとき）")
+        if re.search(r"次元[^。]{0,30}重複度\s*(?:以上|より大き)", sent):
+            add("eigenspace_mult", sent, "固有空間の次元は重複度以下（1 ≦ 次元 ≦ 重複度）。対角化できるのは、すべての固有値で両者が等しいとき")
+        if re.search(r"抜粋|証明参照|(?:例題|定理|例)\s*[0-9０-９]+(?:\.[0-9]+)?\s*(?:の[^。]{0,8})?(?:を参照|参照|を見ると|を見てください)", sent):
+            add("invisible_ref", sent, "学生には教科書の抜粋が見えない。参照せず、使う例題・定理の式や行列をこの文の中に書く")
+        if re.search(r"0\s*=\s*0[^。]{0,40}(?:無数|無限)", sent) and not re.search(r"階数|rank|未知数の(?:数|個数)", sent):
+            add("infinite_condition", sent, "0 = 0 の行が出ただけでは解が無数とは限らない。係数行列と拡大係数行列の階数が等しく、未知数の個数より小さいとき無数")
+        if re.search(r"符号[^。]{0,20}唯一|唯一[^。]{0,20}符号", sent):
+            add("sign_only_swap", sent, "行列式の符号が変わるのは入れ替え（Ⅲ）だけではない（Ⅱ で負の数を掛けても変わる）")
+        if re.search(r"特異行列", sent):
+            add("singular_term", sent, "教科書では「正則でない行列」と言う（「特異行列」とは書かない）")
         if re.search(r"ピボット[^。]{0,20}左下がり", sent):
             add("pivot_direction", sent, "階段形のピボット（各行の最初の 0 でない成分）は、下の行ほど右にずれる（右下がり）")
     return out

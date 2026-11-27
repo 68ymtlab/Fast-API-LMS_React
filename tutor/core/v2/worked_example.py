@@ -227,13 +227,26 @@ def _skeleton(p: ExtractedProblem, res, ph: dict) -> list[str]:
         parts = [f"{mark} {st.label}："]
         if f"{st.id}.ops" in ph:
             parts.append(f"{{{{{st.id}.ops}}}}。")
-        if f"{st.id}.after" in ph:
+        if f"{st.id}.value" in ph and st.label.endswith("を解く"):
+            # 固有ベクトルの段の結果は変形後の行列ではなく、読み取ったベクトル（「結果は (0 1 / 0 0)」で混乱した）。
+            # 操作の中に「よって x = …」があれば、それで足りる
+            if _norm_minus(st.value) not in _norm_minus("".join(st.ops)):
+                parts.append(f"結果は {{{{{st.id}.value}}}} です。")
+        elif f"{st.id}.after" in ph:
             parts.append(f"結果は {{{{{st.id}.after}}}} です。")
-        elif f"{st.id}.value" in ph and (st.value or "") not in "".join(st.ops):
+        elif f"{st.id}.value" in ph and _norm_minus(st.value) not in _norm_minus("".join(st.ops)):
             parts.append(f"結果は {{{{{st.id}.value}}}} です。")
         lines.append(" ".join(parts))
-    lines.append("答えは {{answer}} です。")
+    # 説明用の例は「答え」ではない（意味を聞く質問に「答えは det A = −3 です」と入って焦点がぼけた：比較 4 回目）。
+    # 最後の段で値が出ているなら、結果をくり返さない
+    last = res.steps[-1] if res.steps else None
+    if not (last and last.value):
+        lines.append("この例では {{answer}} となります。")
     return lines
+
+
+def _norm_minus(s: str | None) -> str:
+    return re.sub(r"\s+", "", (s or "").replace("−", "-").replace("－", "-"))
 
 
 def _main_name(p: ExtractedProblem) -> str:

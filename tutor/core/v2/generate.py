@@ -107,6 +107,11 @@ def placeholders(problem: ExtractedProblem, res: CalcResult) -> dict[str, tuple[
             ph[k] = (latex_matrix(M), "matrix")
     for k, v in problem.vectors.items():
         ph[k if k not in ph else f"vec_{k}"] = (latex_vector(v), "matrix")
+    # 連立方程式では係数行列 {{A}} と拡大係数行列を取り違えた（「拡大係数行列 (1 2 / 2 4)」：比較 5 回目）。拡大係数行列も渡す
+    if problem.operation == "solve" and "Ab" not in ph and problem.matrices.get("A") and problem.vectors.get("b"):
+        A, b = problem.matrices["A"], problem.vectors["b"]
+        if len(A) == len(b):
+            ph["Ab"] = (latex_matrix([list(r) + [x] for r, x in zip(A, b)]), "matrix")
     for st in res.steps:
         if st.before:
             ph[f"{st.id}.before"] = (latex_matrix(st.before), "matrix")
@@ -190,6 +195,8 @@ def render(text: str, ph: dict[str, tuple[str, str]]) -> tuple[str, list[str]]:
     rendered = re.sub(r"。{2,}", "。", rendered)
     rendered = re.sub(r"(?m)^\s*(?:検算|確認)\s*[:：]?\s*(?:として)?[、,]?\s*$\n?", "", rendered)
     rendered = re.sub(r"\$\$\s*\$\$", "", rendered)
+    # 答えを言い直すだけの文（「これは行列 … の固有値と固有ベクトルを求めた結果です。」）はモデルに禁じても出るので消す（比較 5 回目）
+    rendered = re.sub(r"これは[^。\n]{0,160}?(?:求めた|計算した|した)結果です。[ \t]*", "", rendered)
     return rendered, unknown
 
 

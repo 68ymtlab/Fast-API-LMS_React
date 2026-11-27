@@ -261,7 +261,7 @@ def _op_det(p: ExtractedProblem) -> CalcResult:
     return CalcResult(
         operation="det",
         answer=f"det {name} = {disp(value)}{note}",
-        answer_latex=rf"\det {name} = {sp.latex(value)}",
+        answer_latex=rf"|{name}| = {sp.latex(value)}",
         steps=rec.steps, checks=checks,
         structured=structured,
     )
@@ -284,7 +284,7 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
             operation="inverse", special_case="no_inverse",
             answer=f"det {name} = 0 なので {name} は正則ではなく、逆行列はありません"
                    f"（正方行列 {name} が逆行列をもつ ⇔ det {name} ≠ 0）。",
-            answer_latex=rf"\det {name} = 0\ \text{{なので}}\ {name}^{{-1}}\ \text{{は存在しない}}",
+            answer_latex=rf"|{name}| = 0\ \text{{なので}}\ {name}^{{-1}}\ \text{{は存在しない}}",
             steps=rec.steps,
             checks=[Check(method="sympy_det", ok=True, detail="Matrix.det() = 0")],
             structured={"inverse": None, "det": "0"},
@@ -568,10 +568,33 @@ def _eigen_core(A, rec: Recorder):
         else:
             ps = param_names(len(basis))
             vtxt = "x = " + " + ".join(f"{t}{disp_vec(v)}" for t, v in zip(ps, basis)) + f"（{', '.join(ps)} は同時に0でない）"
+        # 変形後の行列だけでは固有ベクトルの読み取り方が分からない（比較 4 回目の指摘）：式と読み取った結果も段に残す
+        eqs = _rref_equations(R, n)
+        read = ([f"式にすると {'、'.join(eqs)}"] if eqs else []) + [f"よって {vtxt}"]
         rec.add(f"λ = {disp(r)} のとき ({_a_minus(r)})x = 0 を解く",
-                [op for st in sub.steps for op in st.ops], before=M0, after=R, value=vtxt)
+                [op for st in sub.steps for op in st.ops] + read, before=M0, after=R, value=vtxt)
         entries.append({"value": r, "mult": int(exact[r]), "basis": basis})
     return {"poly": pol, "factored": factored, "entries": entries, "numeric": numeric, "special": special}
+
+
+def _rref_equations(R, n: int) -> list[str]:
+    """簡約化した行列の 0 でない行を、x₁, x₂, … の式にする（右辺は 0）。"""
+    sub = "₁₂₃₄₅₆₇₈₉"
+    names = [f"x{sub[j]}" if j < 9 else f"x{j + 1}" for j in range(n)]
+    out = []
+    for row in R:
+        terms = []
+        for j, c in enumerate(row[:n]):
+            c = simp(c)
+            if is_zero(c):
+                continue
+            mag = "" if c in (1, -1) else paren(abs(c) if c.is_number and c.is_real else c)
+            sign = "−" if (c.is_number and c.is_real and c < 0) else "+"
+            terms.append((sign, f"{mag}{names[j]}"))
+        if terms:
+            first = ("−" if terms[0][0] == "−" else "") + terms[0][1]
+            out.append(first + "".join(f" {sg} {t}" for sg, t in terms[1:]) + " = 0")
+    return out
 
 
 def _eigen_structured(core) -> dict:
@@ -596,7 +619,10 @@ def _eigen_checks(A, core) -> list[Check]:
     for e in core["entries"]:
         for v in e["basis"]:
             ok = _mat_eq(MA * sp.Matrix(v), e["value"] * sp.Matrix(v))
-            out.append(Check(method="Ax=λx", ok=ok, detail=f"λ = {disp(e['value'])}, x = {disp_vec(v)}"))
+            # 学生が自分で確かめられる形（A をかけると λ 倍になる）にする
+            Av = [simp(x) for x in (MA * sp.Matrix(v))]
+            out.append(Check(method="Ax=λx", ok=ok,
+                             detail=f"A{disp_vec(v)} = {disp_vec(Av)} = {paren(e['value'])} × {disp_vec(v)} が成り立つ"))
     return out
 
 
@@ -679,11 +705,17 @@ def _op_diagonalize(p: ExtractedProblem) -> CalcResult:
             ops=["D = " + disp_mat(D)])
     ok = _mat_eq(Pinv * sp.Matrix(A) * sp.Matrix(P), D)
     st.update({"diagonalizable": True, "P": str_mat(P), "D": str_mat(D), "P_inv": str_mat(Pinv.tolist())})
-    head = "固有値が複素数なので実数の範囲では対角化できませんが、複素数の範囲では次のように対角化できます。" \
-        if core["special"] == "complex_eigen" else ""
+    if core["special"] == "complex_eigen":
+        head = "固有値が複素数なので実数の範囲では対角化できませんが、複素数の範囲では次のように対角化できます。"
+    elif len(core["entries"]) == n:  # 「対角化できる？」に、可否と理由を先に答える（比較 4 回目の指摘）
+        head = "固有値がすべて異なるので対角化できます。"
+    else:
+        head = f"1次独立な固有ベクトルが {n} 本そろうので対角化できます。"
     return CalcResult(
         operation="diagonalize", special_case=core["special"],
-        answer=f"{head}P = {disp_mat(P)} とおくと P⁻¹{name}P = {disp_mat(D)}",
+        # P を [(行), (行)] と書くと列が固有ベクトルだと分からない（比較 5 回目）。列として言う
+        answer=(f"{head}固有ベクトル {'、'.join(disp_vec(c[1]) for c in cols)} を列に並べた行列を P とすると、"
+                f"P⁻¹{name}P は対角成分が {', '.join(disp(c[0]) for c in cols)} の対角行列 D になります。"),
         answer_latex=rf"P = {latex_mat(P)},\quad P^{{-1}}{name}P = {latex_mat(D)}",
         steps=rec.steps,
         checks=[*_eigen_checks(A, core), Check(method="P^{-1}AP=D", ok=ok, detail="P⁻¹AP を計算すると D に一致" if ok else "一致しない")],

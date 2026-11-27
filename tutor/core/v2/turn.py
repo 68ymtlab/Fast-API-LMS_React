@@ -547,7 +547,7 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     if mode == "none":
         notice = MSG_NOT_IN_TEXTBOOK + (" " + notice if notice else "")
     elif mode == "partial":
-        miss = aj.get("missing") or "質問の一部"
+        miss = (aj.get("missing") or "質問の一部").replace("位数", "階数")  # 判定の文言は規則の書き直しを通らない
         notice = f"教科書を探しましたが、「{miss}」についての説明は見つかりませんでした。「補足」以降は一般的な説明です。" + (" " + notice if notice else "")
     if mode != "full":  # 教科書に足りなかった質問を記録する（先生が教科書の不足を知る材料、KG の不完全さの分析）
         gaps = list(ctx.state.get("gaps") or [])
