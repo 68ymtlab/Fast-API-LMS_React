@@ -111,7 +111,7 @@ class InverseTest(unittest.TestCase):
     def test_no_inverse(self):
         res = compute_direct(P("inverse", matrices={"A": [["1", "2"], ["2", "4"]]}))
         self.assertEqual(res.special_case, "no_inverse")
-        self.assertIn("det A = 0", res.answer)
+        self.assertIn("|A| = 0", res.answer)
         self.assertEqual(res.steps[-1].value, "0")
         self.assertIsNone(res.structured["inverse"])
 

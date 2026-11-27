@@ -77,6 +77,29 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ProductFixTests(unittest.TestCase):
+    def test_wrong_product_is_corrected(self):
+        from v2 import mathtext as MT
+        t = ("$$ \\begin{pmatrix}5&6 \\\\7&8\\end{pmatrix}\\begin{pmatrix}1&2 \\\\3&4\\end{pmatrix} = "
+             "\\begin{pmatrix}5\\cdot1+6\\cdot3 & 5\\cdot2+6\\cdot4 \\\\ 7\\cdot1+8\\cdot3 & 7\\cdot2+8\\cdot4\\end{pmatrix} = "
+             "\\begin{pmatrix}23&29 \\\\31&42\\end{pmatrix} $$")
+        log = []
+        out = MT.fix_products(t, log)
+        self.assertIn("\\begin{pmatrix}23 & 34 \\\\ 31 & 46\\end{pmatrix}", out)
+        self.assertEqual(len(log), 1)
+
+    def test_correct_product_is_kept(self):
+        from v2 import mathtext as MT
+        t = "$\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\begin{pmatrix}5&6\\\\7&8\\end{pmatrix} = \\begin{pmatrix}19&22\\\\43&50\\end{pmatrix}$"
+        self.assertEqual(MT.fix_products(t), t)
+
+    def test_rules_round6(self):
+        self.assertIn("infinite_condition", rules_of("解が無数にあるのは、左側に零行が現れ、右辺も 0 になって「$0=0$」が残るときです。"))
+        self.assertIn("eigenspace_check", rules_of("固有空間の次元が、その固有値の重複度以下であることを確認する必要があります。"))
+        self.assertIn("misconception_form", rules_of("よくある誤解として、行列式が0なら正則でないという判定は一般のn次でも成り立ちます。"))
+        self.assertNotIn("misconception_form", rules_of("よくある誤解は、AB = BA だと思ってしまうことです。"))
+
+
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):
         # "\boldsymbol" や "\tilde" を普通の文字列に書くと、\b（後退）・\t（タブ）になってモデルに壊れた式が届く

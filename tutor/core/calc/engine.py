@@ -260,7 +260,7 @@ def _op_det(p: ExtractedProblem) -> CalcResult:
             structured["lowered"].append({"factor": fmt(F), "size": len(sub), "det": fmt(dsub)})
     return CalcResult(
         operation="det",
-        answer=f"det {name} = {disp(value)}{note}",
+        answer=f"|{name}| = {disp(value)}{note}",
         answer_latex=rf"|{name}| = {sp.latex(value)}",
         steps=rec.steps, checks=checks,
         structured=structured,
@@ -282,7 +282,7 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
         _det_steps(A, rec, "formula" if n == 2 else None, name)
         return CalcResult(
             operation="inverse", special_case="no_inverse",
-            answer=f"det {name} = 0 なので {name} は正則ではなく、逆行列はありません"
+            answer=f"|{name}| = 0 なので {name} は正則ではなく、逆行列はありません"
                    f"（正方行列 {name} が逆行列をもつ ⇔ det {name} ≠ 0）。",
             answer_latex=rf"|{name}| = 0\ \text{{なので}}\ {name}^{{-1}}\ \text{{は存在しない}}",
             steps=rec.steps,
@@ -315,7 +315,7 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
     ok = _mat_eq(sp.Matrix(A) * sp.Matrix(inv), sp.eye(n))
     return CalcResult(
         operation="inverse",
-        answer=f"{name}⁻¹ = {disp_mat(inv)}（det {name} = {disp(d)}）",
+        answer=f"{name}⁻¹ = {disp_mat(inv)}（|{name}| = {disp(d)}）",
         answer_latex=rf"{name}^{{-1}} = {latex_mat(inv)}",
         steps=rec.steps,
         checks=[Check(method="A·A^{-1}=E", ok=ok, detail="A と求めた逆行列の積が単位行列 E になる" if ok else "積が E にならない")],
@@ -767,7 +767,7 @@ def _op_power(p: ExtractedProblem) -> CalcResult:
     if k < 0:
         if MA.det() == 0:
             return CalcResult(operation="power", special_case="no_inverse",
-                              answer=f"det {name} = 0 で逆行列がないので、{name}^{k} は定義されません。",
+                              answer=f"|{name}| = 0 で逆行列がないので、{name}^{k} は定義されません。",
                               structured={"power": None, "det": "0"})
         base = MA.inv()
         rec.add(f"{name}⁻¹ を求める", before=A, after=base.tolist())

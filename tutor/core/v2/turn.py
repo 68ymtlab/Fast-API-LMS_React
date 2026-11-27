@@ -249,6 +249,10 @@ def _error(ctx: Ctx, msg: str, exc: BaseException) -> dict:
 def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> tuple[dict, dict]:
     if resp.get("text_md"):
         resp["text_md"] = MT.tidy(resp["text_md"])  # 数式の中の日本語を \text{} に
+        fixed: list = []
+        resp["text_md"] = MT.fix_products(resp["text_md"], fixed)  # モデルが自分で計算した行列の積の誤りを直す
+        if fixed:
+            ctx.debug["fixed_products"] = fixed
     ctx.debug["timings_ms"]["total"] = int((time.monotonic() - ctx.t0) * 1000)
     if not ctx.debug.get("char_count"):
         ctx.debug["char_count"] = char_count(resp.get("text_md", ""))

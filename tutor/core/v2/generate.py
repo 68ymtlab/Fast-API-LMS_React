@@ -196,7 +196,7 @@ def render(text: str, ph: dict[str, tuple[str, str]]) -> tuple[str, list[str]]:
     rendered = re.sub(r"(?m)^\s*(?:検算|確認)\s*[:：]?\s*(?:として)?[、,]?\s*$\n?", "", rendered)
     rendered = re.sub(r"\$\$\s*\$\$", "", rendered)
     # 答えを言い直すだけの文（「これは行列 … の固有値と固有ベクトルを求めた結果です。」）はモデルに禁じても出るので消す（比較 5 回目）
-    rendered = re.sub(r"これは[^。\n]{0,160}?(?:求めた|計算した|した)結果です。[ \t]*", "", rendered)
+    rendered = re.sub(r"これは[^。\n]{0,160}?(?:求めた|計算した|解いた|した)結果です。[ \t]*", "", rendered)
     return rendered, unknown
 
 

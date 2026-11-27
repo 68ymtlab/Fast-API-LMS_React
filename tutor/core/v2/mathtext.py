@@ -52,3 +52,71 @@ def tidy(text: str) -> str:
     if not text or "$" not in text:
         return text
     return _MATH.sub(lambda m: _ARRAY.sub(_fix_array, _BB_LOWER.sub(r"\\boldsymbol{\1}", _fix(m.group(0)))), text)
+
+
+# ---------------------------------------------------------------------------
+# モデルが自分で計算した行列の積を確かめる（比較 6 回目：BA の 2 成分を誤った）
+# 「(行列)(行列) = … = (数だけの行列)」の形を見つけ、最後の行列が積と違えば正しい値に置きかえる
+# ---------------------------------------------------------------------------
+
+_PMAT = re.compile(r"\\begin\{([pbv]?matrix)\}(.*?)\\end\{\1\}", re.S)
+
+
+def _num_matrix(body: str):
+    from fractions import Fraction
+    rows = [r for r in re.split(r"\\\\", body) if r.strip()]
+    out = []
+    for r in rows:
+        row = []
+        for c in r.split("&"):
+            c = c.strip().replace("−", "-").replace(" ", "")
+            m = re.fullmatch(r"(-?)\\[dt]?frac\{(\d+)\}\{(\d+)\}", c)
+            try:
+                row.append(Fraction(int(m.group(2)), int(m.group(3))) * (-1 if m.group(1) else 1) if m else Fraction(c))
+            except (ValueError, ZeroDivisionError):
+                return None
+        out.append(row)
+    return out if out and len({len(r) for r in out}) == 1 else None
+
+
+def _fmt(x) -> str:
+    if x.denominator == 1:
+        return str(x.numerator)
+    return ("-" if x < 0 else "") + f"\\frac{{{abs(x.numerator)}}}{{{x.denominator}}}"
+
+
+def fix_products(text: str, log: list | None = None) -> str:
+    def seg_fix(seg: str) -> str:
+        ms = list(_PMAT.finditer(seg))
+        repl = {}
+        for i in range(len(ms) - 2):
+            a, b = ms[i], ms[i + 1]
+            if seg[a.end():b.start()].strip(" \\cdot") != "":
+                continue  # 2 つの行列が並んでいる（積）ときだけ
+            A, B = _num_matrix(a.group(2)), _num_matrix(b.group(2))
+            if not A or not B or len(A[0]) != len(B):
+                continue
+            # 積のあとの「= …」の中で、最初の「数だけの行列」を結果とみなす
+            prev = b
+            for c in ms[i + 2:]:
+                between = seg[prev.end():c.start()]  # 直前の行列との間は「=」だけ（文や別の式があれば、積の結果ではない）
+                prev = c
+                if between.strip() != "=":
+                    break
+                C = _num_matrix(c.group(2))
+                if C is None:
+                    continue
+                P = [[sum(A[r][k] * B[k][q] for k in range(len(B))) for q in range(len(B[0]))] for r in range(len(A))]
+                if len(C) == len(P) and len(C[0]) == len(P[0]) and C != P:
+                    kind = c.group(1)
+                    repl[c.span()] = f"\\begin{{{kind}}}" + " \\\\ ".join(" & ".join(_fmt(x) for x in row) for row in P) + f"\\end{{{kind}}}"
+                    if log is not None:
+                        log.append({"wrote": c.group(0), "fixed": repl[c.span()]})
+                break
+        for (s, e) in sorted(repl, reverse=True):
+            seg = seg[:s] + repl[(s, e)] + seg[e:]
+        return seg
+
+    if not text or "matrix" not in text:
+        return text
+    return _MATH.sub(lambda m: seg_fix(m.group(0)), text)

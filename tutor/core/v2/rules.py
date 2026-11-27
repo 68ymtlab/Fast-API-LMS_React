@@ -93,8 +93,13 @@ def check(text: str) -> list[dict]:
             add("eigenspace_mult", sent, "固有空間の次元は重複度以下（1 ≦ 次元 ≦ 重複度）。対角化できるのは、すべての固有値で両者が等しいとき")
         if re.search(r"抜粋|証明参照|(?:例題|定理|例)\s*[0-9０-９]+(?:\.[0-9]+)?\s*(?:の[^。]{0,8})?(?:を参照|参照|を見ると|を見てください)", sent):
             add("invisible_ref", sent, "学生には教科書の抜粋が見えない。参照せず、使う例題・定理の式や行列をこの文の中に書く")
-        if re.search(r"0\s*=\s*0[^。]{0,40}(?:無数|無限)", sent) and not re.search(r"階数|rank|未知数の(?:数|個数)", sent):
+        if (re.search(r"0\s*=\s*0[^。]{0,40}(?:無数|無限)", sent) or re.search(r"(?:無数|無限)[^。]{0,160}0\s*=\s*0", sent)) \
+                and not re.search(r"階数|rank|未知数の(?:数|個数)", sent):
             add("infinite_condition", sent, "0 = 0 の行が出ただけでは解が無数とは限らない。係数行列と拡大係数行列の階数が等しく、未知数の個数より小さいとき無数")
+        if re.search(r"次元[^。]{0,30}重複度\s*以下[^。]{0,20}(?:確認|確かめ|調べ|必要)", sent):
+            add("eigenspace_check", sent, "次元は必ず重複度以下なので、確かめるのは「次元と重複度が等しいか」")
+        if re.search(r"よくある誤解", sent) and not re.search(r"思|考え|ではなく|ではありません|誤り|間違|勘違|取り違", sent):
+            add("misconception_form", sent, "誤解の中身を「〜と思いがちですが、実際は〜」の形で書く（正しい事実を誤解として書かない）")
         if re.search(r"符号[^。]{0,20}唯一|唯一[^。]{0,20}符号", sent):
             add("sign_only_swap", sent, "行列式の符号が変わるのは入れ替え（Ⅲ）だけではない（Ⅱ で負の数を掛けても変わる）")
         if re.search(r"特異行列", sent):
