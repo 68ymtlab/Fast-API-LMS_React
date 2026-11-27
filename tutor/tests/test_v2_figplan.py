@@ -1,0 +1,119 @@
+"""テンプレートの図の計画：使う条件（コードが決める）、前後の文の確かめ、定型文への差し替え、計算の回答への付け方。"""
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+
+from test_v2_turn import FakeLLM, FakeSearcher, classify_json, deps  # noqa: E402
+from v2 import cite, units  # noqa: E402
+from v2 import figplan as FP  # noqa: E402
+from v2.turn import handle_turn  # noqa: E402
+
+POS = {"固有ベクトルってどういう意味？": "eigen", "固有値の求め方を教えて": "eigen",
+       "行列式が負ってどういうこと？": "linmap", "行列式が0だとどうなる？": "linmap", "行列って何を表しているの？": "linmap",
+       "連立方程式の解がないのはどんなとき？": "solve", "解が無数にあるってどういうこと？": "solve"}
+NEG = ["固有多項式の展開のしかたは？", "行列式の計算方法は？", "3元連立方程式の解き方", "転置行列の求め方", "内積の計算",
+       "余因子って何？", "サラスの方法を教えて", "3×3 行列の固有値の求め方"]
+
+
+class SelectTests(unittest.TestCase):
+    def test_positive(self):
+        for q, t in POS.items():
+            p = FP.select(q, None)
+            self.assertIsNotNone(p, q)
+            self.assertEqual(p["template"], t, q)
+            self.assertTrue(p["look"] and p["learn"] and p["svg"].startswith("<svg"))
+
+    def test_negative(self):
+        for q in NEG:
+            self.assertIsNone(FP.select(q, None), q)
+
+    def test_hidden_template_not_selected(self):
+        self.assertIsNone(FP.select("固有ベクトルってどういう意味？", None, hidden={"T:eigen"}))
+
+    def test_case_specific_example(self):
+        self.assertEqual(FP.select("連立方程式の解がないのはどんなとき？", None)["data"]["case"], "none")
+        self.assertEqual(FP.select("解が無数にあるってどういうこと？", None)["data"]["case"], "infinite")
+        self.assertEqual(FP.select("行列式が負ってどういうこと？", None)["data"]["det"], "-3")
+
+
+class CheckEnsureTests(unittest.TestCase):
+    def setUp(self):
+        self.p = FP.select("固有ベクトルってどういう意味？", None)
+
+    def test_good_text_passes(self):
+        t = ("固有ベクトルは向きが変わらないベクトルです。\n\n下の図で、x と Ax が同じ直線に乗るところを探してください。\n\n"
+             "[[fig:T1]]\n\n同じ直線に乗る方向が固有ベクトルで、倍率が固有値 λ = 3, −1 です。")
+        self.assertEqual(FP.check(t, self.p), [])
+
+    def test_problems_found_and_fixed(self):
+        bad = "固有ベクトルの説明です。\n\n[[fig:T1]]\n\nこの図から 7 倍だと分かります。"
+        probs = FP.check(bad, self.p)
+        self.assertTrue(any("直前" in x for x in probs))
+        self.assertTrue(any("7" in x for x in probs))
+        fixed = FP.ensure(bad, self.p)
+        self.assertEqual(FP.check(fixed, self.p), [])
+        self.assertNotIn("7 倍", fixed)
+        self.assertEqual(fixed.count("[[fig:T1]]"), 1)
+
+    def test_missing_token_is_added(self):
+        fixed = FP.ensure("説明だけです。", self.p)
+        self.assertIn("[[fig:T1]]", fixed)
+        self.assertEqual(FP.check(fixed, self.p), [])
+
+
+class TurnTests(unittest.TestCase):
+    def setUp(self):
+        cite.set_index({"entities": {}, "labels": []})
+        units.set_data([])
+
+    def tearDown(self):
+        cite.set_index(None)
+        units.set_data(None)
+
+    def _run(self, answers):
+        llm = FakeLLM(classify=classify_json(goal="image", topic="固有ベクトル"), answer_concept=answers)
+        return handle_turn({}, {"text": "固有ベクトルってどういう意味？"}, deps(llm, FakeSearcher(split=False)))
+
+    def test_good_use(self):
+        good = ("固有ベクトルは向きが変わらないベクトルです。\n\n下の図で、x と Ax が同じ直線に乗るところを探してください。\n\n"
+                "[[fig:T1]]\n\n同じ直線に乗る方向が固有ベクトルで、倍率が固有値 λ = 3, −1 です。")
+        resp, _ = self._run(good)
+        figs = [f for f in resp["figures"] if f.get("kind") == "template"]
+        self.assertEqual(len(figs), 1)
+        self.assertEqual(figs[0]["template"], "eigen")
+        self.assertEqual([e["lambda"] for e in figs[0]["data"]["eigs"]], ["-1", "3"])  # 計算の手順と同じ小さい順
+        self.assertNotIn("figure_fallback", resp["debug"]["verify"]["quality"])
+
+    def test_bad_use_regenerates_then_falls_back(self):
+        bad = "固有ベクトルの説明です。\n\n[[fig:T1]]\n\n7 倍です。"
+        resp, _ = self._run([bad, bad])
+        q = resp["debug"]["verify"]["quality"]
+        self.assertTrue(q["attempts"][0]["figure"])
+        self.assertTrue(q.get("figure_fallback"))
+        self.assertIn("同じ直線に乗るところを探してみてください", resp["text_md"])
+        self.assertEqual(len([f for f in resp["figures"] if f.get("kind") == "template"]), 1)
+
+    def test_calc_answer_gets_figure_after_steps(self):
+        llm = FakeLLM(calc_explain="{{A}} の固有値を求めます。答えは {{answer}} です。")
+        resp, _ = handle_turn({}, {"text": "[[1,1],[4,1]] の固有値と固有ベクトルを求めて"}, deps(llm))
+        figs = [f for f in resp["figures"] if f.get("kind") == "template"]
+        self.assertEqual([f["template"] for f in figs], ["eigen"])
+        self.assertNotIn("[[fig:", resp["text_md"])
+
+
+class SolveStepsTests(unittest.TestCase):
+    def test_no_op_steps_dropped_and_zero_row_text(self):
+        p = FP.solve_plan(*FP.DEFAULTS["solve_none"])
+        texts = [st["text"] for st in p["data"]["steps"]]
+        self.assertEqual(texts, ["x + y = 1 ／ 2x + 2y = 3", "x + y = 1 ／ 0x + 0y = 1"])
+        self.assertIn("0x + 0y = 1", p["look"])
+
+
+if __name__ == "__main__":
+    unittest.main()

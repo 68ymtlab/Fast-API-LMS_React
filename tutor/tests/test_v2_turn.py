@@ -33,6 +33,7 @@ CONTRACT_KEYS = {"kind", "text_md", "echo", "steps", "options", "allow_free_text
 DEBUG_KEYS = {"route", "type_json", "ambiguity", "extraction", "calc_result", "verify", "char_count", "timings_ms"}
 TIMING_KEYS = {"m1", "retrieval", "extract", "sympy", "generate", "verify", "total"}
 
+NOFIG = {"inline_figures": False}  # 長さ・書き直しだけを確かめるテストでは図を入れない
 DET_TEXT = "[[1,2,3],[2,5,3],[1,0,8]] の行列式を求めて"
 
 GOOD_DET_EXPLAIN = (
@@ -481,7 +482,7 @@ class LengthAndChipsTests(unittest.TestCase):
     def test_800_chars_cut_after_one_shorten(self):
         llm = FakeLLM(classify=classify_json(goal="image", search_query="固有値 意味"),
                       answer_concept=self.LONG, shorten=self.LONG)
-        resp, _ = handle_turn({}, {"text": "固有値の意味をイメージで教えて"}, deps(llm, FakeSearcher(split=False)))
+        resp, _ = handle_turn({}, {"text": "固有値の意味をイメージで教えて", "prefs": NOFIG}, deps(llm, FakeSearcher(split=False)))
         self.assertEqual(resp["kind"], "answer")
         self.assertGreater(char_count(self.LONG), 800)
         self.assertLessEqual(char_count(resp["text_md"]), 800)
@@ -493,7 +494,7 @@ class LengthAndChipsTests(unittest.TestCase):
 
     def test_800_chars_shorten_succeeds(self):
         llm = FakeLLM(classify=classify_json(goal="image"), answer_concept=self.LONG, shorten=SHORT_ANSWER)
-        resp, _ = handle_turn({}, {"text": "固有値の意味をイメージで教えて"}, deps(llm, FakeSearcher(split=False)))
+        resp, _ = handle_turn({}, {"text": "固有値の意味をイメージで教えて", "prefs": NOFIG}, deps(llm, FakeSearcher(split=False)))
         self.assertEqual(resp["text_md"], SHORT_ANSWER)
         self.assertFalse(resp["debug"]["verify"]["length"]["cut"])
 
@@ -510,11 +511,11 @@ class LengthAndChipsTests(unittest.TestCase):
         llm = FakeLLM(classify=classify_json(goal="procedure"), answer_procedure=SHORT_ANSWER,
                       rewrite_detail="詳しい説明です。", rewrite_shorter="短い説明です。")
         s = FakeSearcher(split=False)
-        _, st = handle_turn({}, {"text": "固有値の求め方を教えて"}, deps(llm, s))
+        _, st = handle_turn({}, {"text": "固有値の求め方を教えて", "prefs": NOFIG}, deps(llm, s))
         n = len(s.queries)
-        resp, st = handle_turn(st, {"choice_id": "more_detail"}, deps(llm, s))
+        resp, st = handle_turn(st, {"choice_id": "more_detail", "prefs": NOFIG}, deps(llm, s))
         self.assertEqual(resp["text_md"], "詳しい説明です。")
-        resp, st = handle_turn(st, {"choice_id": "shorter"}, deps(llm, s))
+        resp, st = handle_turn(st, {"choice_id": "shorter", "prefs": NOFIG}, deps(llm, s))
         self.assertEqual(resp["text_md"], "短い説明です。")
         self.assertEqual(len(s.queries), n)
         resp, _ = handle_turn(st, {"choice_id": "figure"}, deps(llm, s))

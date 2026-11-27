@@ -300,8 +300,60 @@ figure.tfig figcaption { font-size: 12px; line-height: 18px; color: var(--fg-sof
 .side-link { border: 0; background: none; color: var(--accent); font-size: 12px; padding: 3px 8px; cursor: pointer; text-align: left; text-decoration: underline; }
 .source-body figure.tfig img { border: 0; margin: 0 auto; }
 
+/* ---------- テンプレート図（システムが描いた図・動く図） ---------- */
+figure.tfig-template { max-width: 640px; color: #171717; }
+figure.tfig-template.animating { max-width: 720px; }
+.tfig-stage svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.tfig-look { font-size: 13px; line-height: 20px; background: #fff7e0; border-left: 3px solid #E69F00; color: #5a4200; border-radius: 4px; padding: 4px 10px; margin-bottom: 8px; }
+.tfig-learn { font-size: 12px; line-height: 18px; color: var(--fg-soft); margin-top: 6px; }
+.tfig-where-line { font-size: 11px; color: var(--fg-muted); margin-top: 2px; }
+.tfig-actions { margin-top: 8px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.tfig-play { font-size: 13px; padding: 4px 12px; border-radius: 6px; border: 1px solid #0072B2; background: #f2f8fc; color: #0072B2; }
+.tfig-play:hover { background: #e6f2fa; }
+.tfig-err { font-size: 12px; color: var(--err-fg); }
+.tfig-after { margin: 4px 0 8px; }
+
+/* 動く図の中身（figanim.js） */
+.fa { font-size: 13px; line-height: 1.7; }
+.fa-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+.fa-fig { flex: 0 1 380px; min-width: 0; }
+.fa-svg { display: block; width: 100%; max-width: 380px; height: auto; background: #fff; border: 1px solid #eee; border-radius: 6px; touch-action: none; }
+.fa-eigen .fa-svg { cursor: crosshair; }
+.fa-panel { flex: 1; min-width: 200px; }
+.fa-ctrl { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.fa-btn { font-size: 13px; padding: 3px 10px; border-radius: 6px; border: 1px solid #bbb; background: #fafafa; color: #171717; }
+.fa-btn:hover:not(:disabled) { background: var(--accent-soft); }
+.fa-btn:disabled { opacity: .45; cursor: default; }
+.fa-range { width: 100%; max-width: 220px; }
+.fa-check { font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.fa-read { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; margin-top: 6px; }
+.fa-hitline { margin-top: 4px; min-height: 26px; }
+.fa-hit { display: inline-block; padding: 2px 8px; border-radius: 6px; font-weight: 700; visibility: hidden; }
+.fa-hit.on { visibility: visible; }
+.fa-end { display: none; margin-top: 6px; padding: 4px 8px; border-radius: 6px; background: #f3f3f3; font-weight: 700; font-size: 12.5px; }
+.fa-end.on { display: block; }
+.fa-end.fa-end-neg { background: #fbeee6; color: #D55E00; }
+.fa-note { font-size: 12px; color: #666; margin: 6px 0 0; }
+.fa-blue { color: #0072B2; font-weight: 700; } .fa-verm { color: #D55E00; font-weight: 700; } .fa-green { color: #009E73; font-weight: 700; }
+
 /* ---------- 教科書に基づくか ---------- */
 .grounding { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 8px; margin-bottom: 6px; }
 .grounding.g-textbook { background: #e8f3ec; color: #22663a; }
 .grounding.g-partial { background: #fff4dc; color: #8a5a00; }
 .grounding.g-none { background: #fde8e8; color: #9b2c2c; }
+
+/* 動く図：主ボタン・見つけた方向・段の点・det のグラフ */
+.fa-primary { border-color: #0072B2; background: #f2f8fc; color: #0072B2; font-weight: 600; }
+.fa-primary:hover:not(:disabled) { background: #e6f2fa; }
+.fa-goal { font-size: 12px; color: #555; margin-top: 8px; }
+.fa-found { list-style: none; margin: 2px 0 0; padding: 0; font-size: 12.5px; line-height: 20px; font-weight: 700; }
+.fa-found li.todo { color: #aaa; font-weight: 400; }
+.fa-sub { font-family: var(--font-sans, system-ui, sans-serif); color: #666; font-size: 12px; }
+.fa-graph { margin-top: 6px; border-color: #f0f0f0; }
+.fa-dots { display: flex; gap: 6px; margin-top: 8px; }
+.fa-dots span { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #0072B2; }
+.fa-dots span.done { background: #9cc6e2; border-color: #9cc6e2; }
+.fa-dots span.on { background: #0072B2; }
+.fa-linmap .fa-range { margin-top: 8px; display: block; }
+/* 数式の中の \text{日本語} は本文と同じゴシック体で */
+.katex .text { font-family: "Hiragino Sans", "Noto Sans CJK JP", sans-serif; }

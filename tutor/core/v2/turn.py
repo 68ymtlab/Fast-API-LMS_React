@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_timeout
 
 from . import answerable as AJ
+from . import figplan as FP
 from . import figures as FG
 from . import rules as RL
 from . import worked_example as WE
@@ -23,6 +24,7 @@ from . import calc_flow as CF
 from . import check_question as CQ
 from . import clarify as CL
 from . import generate as G
+from . import mathtext as MT
 from .llm import LLM
 from .retrieval import build_context, citations, default_searcher, search, sections_for_prompt
 from .router import GOAL_TO_ROUTE, classify, normalize, rule_route
@@ -189,6 +191,8 @@ def _error(ctx: Ctx, msg: str, exc: BaseException) -> dict:
 
 
 def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> tuple[dict, dict]:
+    if resp.get("text_md"):
+        resp["text_md"] = MT.tidy(resp["text_md"])  # 数式の中の日本語を \text{} に
     ctx.debug["timings_ms"]["total"] = int((time.monotonic() - ctx.t0) * 1000)
     if not ctx.debug.get("char_count"):
         ctx.debug["char_count"] = char_count(resp.get("text_md", ""))
@@ -408,12 +412,27 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
             except (LLMDownAbort, Exception) as exc:  # noqa: BLE001 - 例が作れなくても回答は返す
                 ctx.debug.setdefault("warnings", []).append(f"worked example failed: {type(exc).__name__}: {exc}"[:200])
                 ex = None
+    # テンプレートの図（使うかどうかはコードが決める。教科書外の回答には出さない）
+    fplan = None
+    # 教科書外の回答でも出す：図の数は計算エンジンの結果なので確かめ済み。教科書に幾何の説明が無い質問ほど図が効く
+    if ctx.inline_figures() and route in ("concept", "procedure", "reason"):
+        try:
+            fplan = FP.select(question, results, ex, ctx.hidden_figures())
+        except Exception as exc:  # noqa: BLE001 - 図が作れなくても回答は返す
+            ctx.debug.setdefault("warnings", []).append(f"figure plan failed: {type(exc).__name__}: {exc}"[:200])
+    if fplan:
+        cands = cands + [{"id": fplan["id"], "caption": fplan["caption"], "template": True}]
+    ctx.debug["figure_plan"] = {"template": fplan["template"], "topic": fplan.get("topic"), "look": fplan["look"]} if fplan else None
     no_numbers = mode in ("none", "partial") and ex is None  # 確かめられない数値の計算は書かせない
-    base_extra = "\n\n".join(x for x in [FG.context_lines(cands), ex["block"] if ex else "",
+    base_extra = "\n\n".join(x for x in [FG.context_lines([c for c in cands if not c.get("template")]),
+                                          FP.prompt_block(fplan) if fplan else "", ex["block"] if ex else "",
                                           WE.NO_NUMBERS_INSTRUCTION if no_numbers else ""] if x)
     text, ginfo, used, finfo, qc = _generate_checked(ctx, route, question, context, sections, base_extra, mode,
-                                                     aj.get("missing", ""), cands, ex, no_numbers=no_numbers)
-    figs = FG.public(used, results)
+                                                     aj.get("missing", ""), cands, ex, no_numbers=no_numbers,
+                                                     fplan=fplan)
+    figs = FG.public([u for u in used if not u.get("template")], results)
+    if fplan and f"[[fig:{fplan['id']}]]" in text:
+        figs = figs + [FP.public(fplan)]
     ctx.debug["figures"] = {**finfo, "inline_figures": ctx.inline_figures(), "hidden": sorted(ctx.hidden_figures())}
     ctx.debug["route"] = route
     ctx.debug["char_count"] = ginfo["char_count"]
@@ -482,7 +501,7 @@ def _research_missing(ctx: Ctx, question: str, results: list[dict], aj: dict, ad
 
 
 def _generate_checked(ctx: Ctx, route, question, context, sections, base_extra, mode, missing, cands, ex,
-                      no_numbers: bool = False):
+                      no_numbers: bool = False, fplan: dict | None = None):
     """生成 → 検査（計算済みの例の数・用語表の規則）→ 問題があれば1回だけ書き直す。
     例の数が2回とも合わなければ、例を書かない説明に、定型の例（計算エンジンの手順）を付ける。"""
     qc: dict = {"attempts": []}
@@ -506,10 +525,13 @@ def _generate_checked(ctx: Ctx, route, question, context, sections, base_extra, 
             else:
                 num = {"ok": True}
             viol = RL.check(text)
-        qc["attempts"].append({"numbers": num, "rules": viol})
-        if num["ok"] and not viol:
+            figp = FP.check(text, fplan, question) if fplan else []
+        qc["attempts"].append({"numbers": num, "rules": viol, "figure": figp})
+        if num["ok"] and not viol and not figp:
             break
         fixes = []
+        if figp:
+            fixes.append("図の使い方を直してください：" + "／".join(figp) + "。")
         if not num["ok"] and num.get("unchecked_numeric"):
             fixes.append("数を成分に持つ行列を書いていた。" + WE.NO_NUMBERS_INSTRUCTION)
         elif not num["ok"]:
@@ -531,6 +553,17 @@ def _generate_checked(ctx: Ctx, route, question, context, sections, base_extra, 
         qc["fallback_example"] = True
     elif ex:
         text = WE.render(text, ex)
+    if fplan and FP.check(text, fplan, question):
+        # 前後の文が2回とも確かめに通らなかった：図のまわりをコードの定型文に差し替える
+        text = FP.ensure(text, fplan)
+        qc["figure_fallback"] = True
+        # 定型文を足して上限を超えたら、図より後ろの段落を後ろから落として収める
+        tok = f"[[fig:{fplan['id']}]]"
+        paras = [x for x in text.split("\n\n") if x.strip()]
+        k = next((i for i, x in enumerate(paras) if tok in x), len(paras))
+        while char_count("\n\n".join(paras)) > G.CHAR_LIMIT and len(paras) > k + 2:
+            paras.pop()
+        text = "\n\n".join(paras)
     qc["rules_left"] = RL.check(text)
     qc["unchecked_numeric_left"] = WE.numeric_structures(text) if no_numbers else []
     ctx.debug["verify"] = {"numbers_checked": bool(ex), "quality": qc,
@@ -591,7 +624,8 @@ def _regenerate(ctx: Ctx, mode: str) -> dict:
                       "定義と要点の言い換えを丁寧にするだけにする。新しい数値の例や数の入った行列を書かない。")
     with ctx.timer("generate"):
         text, ginfo = G.rewrite_text(ctx.llm, la["text_md"], mode, la.get("context", ""), extra=extra_rule)
-    prev_figs = [f for f in (la.get("figures") or []) if f["id"] not in ctx.hidden_figures()]
+    tmpl_figs = [f for f in (la.get("figures") or []) if f.get("kind") == "template"]
+    prev_figs = [f for f in (la.get("figures") or []) if f.get("kind") != "template" and f["id"] not in ctx.hidden_figures()]
     text, used, _finfo = FG.place(text, [{**f, "path": f["src"]} for f in prev_figs] if ctx.inline_figures() else [])
     figs = [f for f in prev_figs if f["id"] in {u["id"] for u in used}]
     if ctx.inline_figures():  # 書き直しで図の行が消えたら、元の図を最後に添える
@@ -604,6 +638,11 @@ def _regenerate(ctx: Ctx, mode: str) -> dict:
     ctx.debug["verify"] = {"numbers_checked": False, "numbers_logged": ginfo["numbers_logged"],
                            "length": ginfo["length"]}
     ctx.debug["char_count"] = ginfo["char_count"]
+    for f in tmpl_figs:  # テンプレートの図は書き直しの後も残す（図の行が消えたら、定型の前後の文とともに戻す）
+        tok = f"[[fig:{f['id']}]]"
+        if tok not in text:
+            text += f"\n\n下の図で、{f['look']}を見てください。\n\n{tok}\n\n{f['learn']}です。"
+        figs.append(f)
     ctx.state["last_answer"] = {**la, "text_md": text, "figures": figs}
     other = "shorter" if mode == "detail" else "more_detail"
     chips = [{"id": other, "label": "もっと短く" if other == "shorter" else "もっと詳しく"},

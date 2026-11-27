@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import math
+
 import re
 from typing import get_args
 
@@ -116,6 +118,8 @@ DEFAULT_EXAMPLES = {
     "eigen": [["1", "1"], ["4", "1"]],
     "lu": [["2", "1", "1"], ["4", "3", "3"], ["8", "7", "9"]],
 }
+# 行列式の例は、符号ごとに形の見やすい行列（列の向きが十分ちがう）
+DEFAULT_DET = {1: [["2", "1"], ["1", "2"]], -1: [["1", "2"], ["2", "1"]]}
 
 
 def trivial_reason(p: ExtractedProblem) -> str | None:
@@ -135,7 +139,18 @@ def trivial_reason(p: ExtractedProblem) -> str | None:
         return "すでにジョルダン標準形"
     if p.operation == "lu" and (lower_zero or upper_zero):
         return "すでに三角行列"
+    if p.operation == "det" and n == 2 and _thin_2x2(v):
+        return "2本の列がほぼ同じ向き（面積の図が細い線になる）"
     return None
+
+
+def _thin_2x2(v) -> bool:
+    """2×2 で、列ベクトルの間の角が小さい（sin < 0.3）。det が 0 の行列はわざと選んだ例なので除く。
+    例 (1 2 / 3 4) は列 (1,3) と (2,4) の角が約8°で、行列式の意味の図にすると平行四辺形が線にしか見えない。"""
+    d = v[0][0] * v[1][1] - v[0][1] * v[1][0]
+    n1 = math.hypot(v[0][0], v[1][0])
+    n2 = math.hypot(v[0][1], v[1][1])
+    return d != 0 and n1 > 0 and n2 > 0 and abs(d) / (n1 * n2) < 0.3
 
 
 def build(ctx, question: str) -> dict | None:
@@ -156,6 +171,10 @@ def build(ctx, question: str) -> dict | None:
         # そこで、操作ごとの定番の例に差しかえる（計算はエンジンがするので、例の正しさは変わらない）
         info["rejected"] = triv
         default = DEFAULT_EXAMPLES.get(p.operation)
+        if p.operation == "det":
+            A0 = p.matrices["A"]
+            sign = 1 if int(A0[0][0]) * int(A0[1][1]) - int(A0[0][1]) * int(A0[1][0]) > 0 else -1
+            default = DEFAULT_DET[sign]
         if default is None:
             info["validate"] = "trivial"
             return None

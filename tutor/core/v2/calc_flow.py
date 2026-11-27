@@ -259,8 +259,19 @@ def from_problem(ctx, p: ExtractedProblem, input_text: str | None, *, with_check
     ctx.state["last_answer"] = {"route": "calc", "text_md": text, "question": input_text or ""}
     chips = [c for c in CHIPS_ANSWER if not (mode == "detail" and c["id"] == "more_detail")
              and not (mode == "shorter" and c["id"] == "shorter")]
+    # 図（固有値・2元の連立方程式）：手順の後ろの決まった位置に出す。前後の文はコードの定型文（モデルは使わない）
+    figs = []
+    try:
+        from . import figplan as FP
+
+        fplan = FP.for_calc(p, res)
+        if fplan and f"T:{fplan['template']}" not in ctx.hidden_figures() and ctx.inline_figures():
+            figs = [FP.public(fplan)]
+            ctx.debug["figure_plan"] = {"template": fplan["template"], "where": "calc_after_steps"}
+    except Exception as exc:  # noqa: BLE001 - 図が作れなくても計算の答えは返す
+        ctx.debug.setdefault("warnings", []).append(f"calc figure failed: {type(exc).__name__}: {exc}"[:200])
     return ctx.response("answer", text, echo=echo(p), steps=_steps_view(res), check_question=cq_public,
-                        chips=chips[:2], citations=cites, notice=notice)
+                        chips=chips[:2], citations=cites, notice=notice, figures=figs)
 
 
 def regenerate(ctx, mode: str) -> dict:

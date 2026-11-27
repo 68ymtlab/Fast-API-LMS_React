@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 MAX_INLINE = 2
-TOKEN_RE = re.compile(r"\[\[\s*fig\s*:\s*(F\d{2,3})\s*\]\]")
+TOKEN_RE = re.compile(r"\[\[\s*fig\s*:\s*(F\d{2,3}|T\d)\s*\]\]")  # F..: 教科書の図、T.: テンプレートの図
 
 
 def candidates(results: list[dict], hidden: set[str] | frozenset = frozenset()) -> list[dict]:
@@ -47,7 +47,9 @@ def place(text: str, cands: list[dict], *, max_inline: int = MAX_INLINE) -> tupl
 
     def repl(m: re.Match) -> str:
         fid = m.group(1)
-        if fid in allowed and fid not in [u["id"] for u in used] and len(used) < max_inline:
+        n_book = sum(1 for u in used if not u["id"].startswith("T"))
+        within = fid.startswith("T") or n_book < max_inline  # 上限は教科書の図だけに数える（テンプレートの図は別枠で1枚）
+        if fid in allowed and fid not in [u["id"] for u in used] and within:
             used.append(allowed[fid])
             return f"\n\n[[fig:{fid}]]\n\n"
         dropped.append(fid)
@@ -55,7 +57,8 @@ def place(text: str, cands: list[dict], *, max_inline: int = MAX_INLINE) -> tupl
 
     out = TOKEN_RE.sub(repl, text or "")
     out = re.sub(r"\n{3,}", "\n\n", out).strip()
-    out, moved = relocate(out, {u["id"]: u["caption"] for u in used})
+    # 位置の直しは教科書の図だけ（テンプレートの図は前後の文を figplan で確かめる）
+    out, moved = relocate(out, {u["id"]: u["caption"] for u in used if not u["id"].startswith("T")})
     info = {"candidates": [f["id"] for f in cands], "used": [u["id"] for u in used], "dropped": dropped,
             "moved": moved}
     return out, used, info

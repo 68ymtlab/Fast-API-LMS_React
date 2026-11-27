@@ -122,28 +122,97 @@ function figureEl(f, where) {
   const hide = el("button", "tfig-hide", "この図はいらない");
   hide.type = "button";
   hide.title = "この図を今後は出しません（サイドバーで元に戻せます）";
-  hide.onclick = () => {
-    figPrefs.hidden.add(f.id);
-    figPrefs.save();
-    document.querySelectorAll(`figure.tfig[data-fig="${f.id}"]`).forEach((x) => {
-      x.replaceWith(el("div", "tfig-hidden", `図を隠しました（${esc(f.caption || f.id)}）`));
-    });
-  };
+  hide.onclick = () => hideFigures(f.id, f.caption);
   cap.appendChild(hide);
   fig.appendChild(cap);
   return fig;
 }
 
-// 本文の [[fig:F28]] を図にする（隠した図は出さない）
-const FIG_TOKEN = /\[\[\s*fig\s*:\s*(F\d{2,3})\s*\]\]/g;
+// テンプレート図（システムが描いた図。id は T1, T2…）。隠すときは種類ごと（例 "T:eigen"）
+const isTemplateFig = (f) => !!f && (f.kind === "template" || /^T\d+$/.test(String(f.id || "")));
+const tplKey = (f) => `T:${f.template || f.id}`;
+const figHidden = (f) => figPrefs.hidden.has(isTemplateFig(f) ? tplKey(f) : f.id);
+
+function hideFigures(key, caption) {
+  figPrefs.hidden.add(key);
+  figPrefs.save();
+  document.querySelectorAll("figure.tfig").forEach((x) => {
+    if (x.dataset.fig !== key) return;
+    if (x._figDestroy) x._figDestroy();
+    x.replaceWith(el("div", "tfig-hidden", `図を隠しました（${esc(caption || key)}）`));
+  });
+}
+
+// テンプレート図1枚：動く図の部品を、はじめから「要点の1コマ」（静止）で出す。
+// 動かすのは部品の「▶ 動かして見る」。静止図と動く図を別の絵にしない（部品が使えないときだけ svg の静止図）
+function templateFigureEl(f) {
+  const key = tplKey(f);
+  const fig = el("figure", "tfig tfig-template");
+  fig.dataset.fig = key;
+  fig.dataset.tpl = f.template || "";
+  const look = el("div", "tfig-look", `<b>見るポイント：</b>${esc(f.look || "")}`);
+  look.hidden = !f.look;
+  const stage = el("div", "tfig-stage");
+  const showStatic = () => { stage.innerHTML = f.svg || ""; };
+  fig.append(look, stage);
+  const learn = el("div", "tfig-learn", `<b>わかること：</b>${esc(f.learn || "")}`);
+  learn.hidden = !f.learn;
+  fig.appendChild(learn);
+
+  const cap = el("figcaption", "", esc(f.caption || ""));
+  const hide = el("button", "tfig-hide", "この図はいらない");
+  hide.type = "button";
+  hide.title = "この種類の図を今後は出しません（サイドバーで元に戻せます）";
+  hide.onclick = () => hideFigures(key, f.caption || f.template);
+  cap.appendChild(hide);
+  fig.appendChild(cap);
+  if (f.where) fig.appendChild(el("div", "tfig-where-line", esc(f.where)));
+
+  const mount = window.figanim && window.figanim.mounters[f.template];
+  let inst = null;
+  if (f.anim && mount && f.data) {
+    const box = el("div", "tfig-anim");
+    stage.appendChild(box);
+    try {
+      inst = mount(box, f.data);
+      fig.classList.add("animating");
+    } catch (e) {
+      console.warn("動く図を作れませんでした（静止図を出します）", f.id, e);
+      inst = null;
+      showStatic();
+    }
+  } else {
+    showStatic();
+  }
+  fig._figDestroy = () => { if (inst) { inst.destroy(); inst = null; } };
+  return fig;
+}
+
+function anyFigureEl(f) {
+  return isTemplateFig(f) ? templateFigureEl(f) : figureEl(f, f.where);
+}
+
+// 本文の [[fig:F28]] / [[fig:T1]] を図にする（隠した図は出さない）
+const FIG_TOKEN = /\[\[\s*fig\s*:\s*(F\d{2,3}|T\d+)\s*\]\]/g;
 function renderAnswerMd(md, figs) {
   const byId = Object.fromEntries((figs || []).map((f) => [f.id, f]));
-  const src = String(md).replace(FIG_TOKEN, (_m, id) => (byId[id] && !figPrefs.hidden.has(id) ? `\n\n<div data-figslot="${id}"></div>\n\n` : ""));
+  const src = String(md).replace(FIG_TOKEN, (_m, id) => (byId[id] && !figHidden(byId[id]) ? `\n\n<div data-figslot="${id}"></div>\n\n` : ""));
   const box = el("div", "md", renderMd(src));
   box.querySelectorAll("[data-figslot]").forEach((slot) => {
-    const f = byId[slot.dataset.figslot];
-    slot.replaceWith(figureEl(f, f.where));
+    slot.replaceWith(anyFigureEl(byId[slot.dataset.figslot]));
   });
+  return box;
+}
+
+// 本文に印のないテンプレート図（計算の回答で、手順のあとに出す）
+function untokenedTemplateFigs(md, figs) {
+  const used = new Set([...String(md).matchAll(FIG_TOKEN)].map((m) => m[1]));
+  return (figs || []).filter((f) => isTemplateFig(f) && !used.has(f.id) && !figHidden(f));
+}
+
+function renderExtraFigs(figs) {
+  const box = el("div", "tfig-after");
+  for (const f of figs) box.appendChild(templateFigureEl(f));
   return box;
 }
 
@@ -293,14 +362,19 @@ function addTutorMessage(resp, turnIndex, elapsedMs) {
     const box = el("div", "error-box");
     box.appendChild(el("div", "md", renderMd(md || "エラーが起きました。")));
     body.appendChild(box);
-  } else if (steps.length && STEPS_MARK.test(md)) {
-    const [before, after] = md.split(STEPS_MARK);
-    body.appendChild(renderAnswerMd(before, resp.figures));
-    body.appendChild(renderSteps(steps));
-    body.appendChild(renderAnswerMd(after, resp.figures));
   } else {
-    body.appendChild(renderAnswerMd(md, resp.figures));
-    if (steps.length) body.appendChild(renderSteps(steps));
+    const extra = untokenedTemplateFigs(md, resp.figures);
+    if (steps.length && STEPS_MARK.test(md)) {
+      const [before, after] = md.split(STEPS_MARK);
+      body.appendChild(renderAnswerMd(before, resp.figures));
+      body.appendChild(renderSteps(steps));
+      if (extra.length) body.appendChild(renderExtraFigs(extra));
+      body.appendChild(renderAnswerMd(after, resp.figures));
+    } else {
+      body.appendChild(renderAnswerMd(md, resp.figures));
+      if (steps.length) body.appendChild(renderSteps(steps));
+      if (extra.length) body.appendChild(renderExtraFigs(extra));
+    }
   }
 
   // 選択肢（clarify / confirm_matrix）
@@ -466,6 +540,7 @@ async function resetSession() {
   $("session-id").textContent = sessionId;
   turns.length = 0;
   selectedTurn = -1;
+  document.querySelectorAll("#messages figure.tfig").forEach((x) => { if (x._figDestroy) x._figDestroy(); });
   $("messages").innerHTML = "";
   showEmpty();
   renderDebug();
