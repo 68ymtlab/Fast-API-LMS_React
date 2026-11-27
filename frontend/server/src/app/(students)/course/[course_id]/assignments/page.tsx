@@ -548,16 +548,22 @@ export default function StudentAssignmentsPage() {
 																		<div className="flex items-center gap-3">
 																			<label
 																				htmlFor={`file-${a.id}`}
-																				className="flex-1 flex items-center gap-2 border-2 border-dashed border-gray-300 hover:border-primary/50 rounded-lg px-4 py-3 cursor-pointer transition-colors text-sm text-gray-500 hover:text-primary"
+																				onDragOver={(e) => e.preventDefault()}
+																				onDrop={(e) => {
+																					e.preventDefault();
+																					const dropped = e.dataTransfer.files?.[0];
+																					if (dropped) handleFileChange(a.id, dropped);
+																				}}
+																				className="flex-1 min-w-0 flex items-center gap-2 border-2 border-dashed border-gray-300 hover:border-primary/50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/40 rounded-lg px-4 py-3 cursor-pointer transition-colors text-sm text-gray-500 hover:text-primary"
 																			>
 																				<Upload className="w-4 h-4 flex-shrink-0" />
 																				{selectedFiles[a.id]
 																					? selectedFiles[a.id]!.name
-																					: "クリックまたはドロップ"}
+																					: "ファイルを選択（ドラッグ＆ドロップも可）"}
 																				<input
 																					id={`file-${a.id}`}
 																					type="file"
-																					className="hidden"
+																					className="sr-only"
 																					ref={(el) => {
 																						fileInputRefs.current[a.id] = el;
 																					}}

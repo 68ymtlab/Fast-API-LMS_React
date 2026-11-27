@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, Clock, Menu, Star, Target } from "lucide-react";
+import { Bell, Menu } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { type FC, memo, useEffect, useState } from "react";
 import { AnnouncementsDialog } from "@/components/students/AnnouncementsDialog";
@@ -10,12 +10,6 @@ import {
 	DropdownMenuContent,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-	Tooltip,
-	TooltipContent,
-	TooltipProvider,
-	TooltipTrigger,
-} from "@/components/ui/tooltip";
 import apiClient from "@/lib/api/apiClient";
 import { useSidebar } from "@/components/ui/sidebar";
 import { TextSizeMenu } from "./TextSizeMenu";
@@ -26,8 +20,6 @@ export const StudentHeader: FC = memo(() => {
 	const router = useRouter();
 	const pathname = usePathname();
 	const [username, setUsername] = useState("");
-	const [point, setPoint] = useState("0");
-	const [loginNum, setLoginNum] = useState(0);
 	const [isAnnouncementsOpen, setIsAnnouncementsOpen] = useState(false);
 	const [unreadAnnouncementCount, setUnreadAnnouncementCount] = useState(0);
 
@@ -45,28 +37,6 @@ export const StudentHeader: FC = memo(() => {
 			})
 			.catch((error) => {
 				console.error("ユーザー名の取得に失敗しました:", error);
-			});
-
-		apiClient
-			.get("/progress/points")
-			.then((res) => {
-				if (res.status === 200) {
-					setPoint(res.data?.toString());
-				}
-			})
-			.catch((error) => {
-				console.error("ポイントの取得に失敗しました:", error);
-			});
-
-		apiClient
-			.get("/progress/logindays")
-			.then((res) => {
-				if (res.status === 200) {
-					setLoginNum(res.data);
-				}
-			})
-			.catch((error) => {
-				console.error("ログイン日数の取得に失敗しました:", error);
 			});
 
 		apiClient
@@ -106,7 +76,7 @@ export const StudentHeader: FC = memo(() => {
 					variant="ghost"
 					size="icon"
 					onClick={() => toggleSidebar()}
-					className="text-gray-500 hover:bg-gray-200/70 h-9 w-9"
+					className="text-gray-500 hover:bg-gray-200/70 h-11 w-11 md:h-9 md:w-9"
 					aria-label="サイドバーの開閉"
 				>
 					<Menu className="size-6" />
@@ -129,37 +99,7 @@ export const StudentHeader: FC = memo(() => {
 				)}
 
 				{/* ユーザー情報（右寄せ） */}
-				<div className="flex items-center gap-3 shrink-0">
-					{/* ログイン日数 */}
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<div className="flex items-center gap-1 text-gray-400 cursor-default">
-									<Clock className="size-3.5 flex-shrink-0" />
-									<span className="text-xs font-medium">{loginNum}日</span>
-								</div>
-							</TooltipTrigger>
-							<TooltipContent>
-								<p>ログイン日数</p>
-							</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
-
-					{/* ポイント */}
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<div className="flex items-center gap-1 text-gray-400 cursor-default">
-									<Star className="size-3.5 flex-shrink-0 text-secondary" />
-									<span className="text-xs font-medium">{point}pt</span>
-								</div>
-							</TooltipTrigger>
-							<TooltipContent>
-								<p>獲得ポイント</p>
-							</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
-
+				<div className="flex items-center gap-0 md:gap-3 shrink-0">
 					{/* 文字サイズ */}
 					<TextSizeMenu />
 
@@ -172,7 +112,7 @@ export const StudentHeader: FC = memo(() => {
 							<Button
 								variant="ghost"
 								size="icon"
-								className="text-gray-500 hover:bg-gray-200/70 h-7 w-7 relative"
+								className="text-gray-500 hover:bg-gray-200/70 h-11 w-11 md:h-7 md:w-7 relative"
 								aria-label="お知らせを開く"
 							>
 								<Bell className="size-4" />
@@ -193,26 +133,6 @@ export const StudentHeader: FC = memo(() => {
 							/>
 						</DropdownMenuContent>
 					</DropdownMenu>
-
-					{/* 目標（TODO: 実装予定）: 未実装のため狭い画面では非表示 */}
-					<TooltipProvider>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									variant="ghost"
-									size="icon"
-									className="hidden sm:inline-flex text-gray-300 cursor-not-allowed h-7 w-7"
-									disabled
-									aria-label="目標（実装予定）"
-								>
-									<Target className="size-4" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent>
-								<p>目標（実装予定）</p>
-							</TooltipContent>
-						</Tooltip>
-					</TooltipProvider>
 
 					{/* セパレーター */}
 					<div className="hidden sm:block w-px h-4 bg-gray-300" />

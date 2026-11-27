@@ -1,8 +1,7 @@
 "use client";
 
-//// email変更
-
 import { zodResolver } from "@hookform/resolvers/zod";
+import { isAxiosError } from "axios";
 import { AlertCircle, CheckCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -32,7 +31,10 @@ import axios from "@/lib/axios";
 const formSchema = z
 	.object({
 		currentPassword: z.string().min(1, "現在のパスワードを入力してください"),
-		newPassword: z.string().min(1, "新しいパスワードを入力してください"),
+		newPassword: z
+			.string()
+			.min(4, "新しいパスワードは4文字以上で入力してください")
+			.max(50, "新しいパスワードは50文字以内で入力してください"),
 		confirmPassword: z.string().min(1, "パスワードの確認を入力してください"),
 	})
 	.refine((data) => data.newPassword === data.confirmPassword, {
@@ -67,28 +69,24 @@ function PasswordUpdatePage() {
 		setSuccess(false);
 
 		try {
-			const params = {
-				email: "email@example.com",
-				old_password: data.currentPassword,
+			// ログイン中の本人のパスワードを変更する（成功時は 204）
+			await axios.put("/users/me/password", {
+				current_password: data.currentPassword,
 				new_password: data.newPassword,
-			};
-
-			const response = await axios.post("/update_password", params);
-
-			if (response.data.success) {
-				setSuccess(true);
-				form.reset();
+			});
+			setSuccess(true);
+			form.reset();
+		} catch (error: unknown) {
+			console.error("Error updating password:", error);
+			const status = isAxiosError(error) ? error.response?.status : undefined;
+			if (status === 400) {
+				setErrorMessage("現在のパスワードが正しくありません");
+			} else if (status === 422) {
+				setErrorMessage("新しいパスワードは4〜50文字で入力してください");
 			} else {
 				setErrorMessage(
-					response.data.error_msg || "パスワードの更新に失敗しました",
+					"パスワードを更新できませんでした。通信環境を確認して、もう一度お試しください",
 				);
-			}
-		} catch (error: any) {
-			console.error("Error updating password:", error);
-			if (error.response?.status === 401) {
-				setErrorMessage("現在のパスワードが正しくありません");
-			} else {
-				setErrorMessage("パスワードの更新に失敗しました");
 			}
 		} finally {
 			setLoading(false);

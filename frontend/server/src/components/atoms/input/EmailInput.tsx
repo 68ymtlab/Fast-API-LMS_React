@@ -3,15 +3,18 @@ import { Input } from "@/components/ui/input";
 
 type Props = {
 	placeholder?: string;
+	id?: string;
 	email: string;
 	setEmail: Dispatch<SetStateAction<string>>;
 };
 
 export const EmailInput: FC<Props> = memo((props) => {
-	const { placeholder = "メールアドレス", email, setEmail } = props;
+	const { placeholder = "メールアドレス", id, email, setEmail } = props;
 	return (
 		<Input
+			id={id}
 			type="email"
+			autoComplete="username"
 			placeholder={placeholder}
 			value={email}
 			onChange={(e) => setEmail(e.target.value)}

@@ -10,7 +10,7 @@ export default function NotFound() {
 		router.back();
 	};
 	const handleHome = () => {
-		router.push("/login");
+		router.push("/home");
 	};
 
 	return (

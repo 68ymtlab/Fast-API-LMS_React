@@ -1,27 +1,38 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 
-export default function ErrorPage() {
+export default function ErrorPage({
+	error,
+	reset,
+}: {
+	error: Error & { digest?: string };
+	reset: () => void;
+}) {
+	useEffect(() => {
+		console.error(error);
+	}, [error]);
+
 	return (
-		<div className="flex flex-col items-center justify-center text-center py-20">
-			<h1 className="text-5xl font-bold pb-6">500 Internal Server Error</h1>
-			<p className="text-2xl font-bold pb-12">予期せぬエラーが発生しました</p>
+		<div className="flex flex-col items-center justify-center px-4 py-20 text-center">
+			<h1 className="pb-6 text-3xl font-bold sm:text-4xl">
+				エラーが発生しました
+			</h1>
 			<p className="pb-4">
-				サーバーでエラーが発生しました。お手数ですが、時間をおいて再度お試しください。
+				画面の表示中に問題が起きました。もう一度試すか、ホームに戻ってください。
 				<br />
-				解決しない場合は、以下のリンクからトップページに戻るか、お問い合わせください。
+				解決しない場合は、担当の先生に、操作していた画面と時刻を伝えてください。
 			</p>
 
-			<div className="flex gap-4 mt-6">
-				<Button variant="default" onClick={() => window.location.reload()}>
-					再試行
+			<div className="mt-6 flex flex-wrap justify-center gap-4">
+				<Button variant="default" onClick={() => reset()}>
+					もう一度試す
 				</Button>
-
-				<Link href="/contact">
-					<Button variant="default">お問い合わせへ</Button>
-				</Link>
+				<Button variant="outline" asChild>
+					<Link href="/home">ホームに戻る</Link>
+				</Button>
 			</div>
 		</div>
 	);

@@ -6,6 +6,7 @@ import { MathJax } from "@/components/shared/MathJax";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import axios from "@/lib/axios";
+import { isImeComposing, useAnswerSubmission } from "./useAnswerSubmission";
 
 interface PageContent {
 	content: string;
@@ -41,6 +42,7 @@ const SingleTextQuestion: React.FC<SingleTextQuestionProps> = ({
 	const [answer, setAnswer] = useState<string>("");
 	const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
 	const [isAnswered, setIsAnswered] = useState(false);
+	const { isSubmitting, submitError, submit } = useAnswerSubmission();
 
 	// Initialize answer
 	useEffect(() => {
@@ -62,17 +64,17 @@ const SingleTextQuestion: React.FC<SingleTextQuestionProps> = ({
 		setAnswer(value);
 	};
 
-	const registerAnswer = async () => {
-		const params = [
-			{
-				flow_session_id,
-				page,
-				blank_id: page_content.blank_id,
-				answer,
-			},
-		];
+	const registerAnswer = () =>
+		submit(async () => {
+			const params = [
+				{
+					flow_session_id,
+					page,
+					blank_id: page_content.blank_id,
+					answer,
+				},
+			];
 
-		try {
 			const response = await axios.post<AnswerResponse[]>(
 				"/register_blank_answer",
 				params,
@@ -86,13 +88,10 @@ const SingleTextQuestion: React.FC<SingleTextQuestionProps> = ({
 			if (onAnswerUpdate) {
 				onAnswerUpdate(page, isAnswerCorrect);
 			}
-		} catch (error) {
-			console.error("Error registering answer:", error);
-		}
-	};
+		});
 
 	const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-		if (e.key === "Enter") {
+		if (e.key === "Enter" && !isImeComposing(e)) {
 			registerAnswer();
 		}
 	};
@@ -114,9 +113,17 @@ const SingleTextQuestion: React.FC<SingleTextQuestionProps> = ({
 						onKeyDown={handleKeyDown}
 						className="mb-4"
 						placeholder="解答を入力"
+						aria-label="解答"
 					/>
+					{submitError && (
+						<p role="alert" className="mb-3 text-sm text-red-700">
+							{submitError}
+						</p>
+					)}
 					<div className="flex justify-end">
-						<Button onClick={registerAnswer}>解答する</Button>
+						<Button onClick={registerAnswer} disabled={isSubmitting}>
+							{isSubmitting ? "送信中…" : "解答する"}
+						</Button>
 					</div>
 				</div>
 			</div>

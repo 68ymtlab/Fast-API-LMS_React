@@ -71,6 +71,8 @@ const StudentHome = () => {
 	const [subjects, setSubjects] = useState<SubjectCard[]>([]);
 	const [username, setUsername] = useState("");
 	const [isCoursesLoading, setIsCoursesLoading] = useState(true);
+	const [coursesError, setCoursesError] = useState(false);
+	const [reloadKey, setReloadKey] = useState(0);
 	const [resumeSnapshot, setResumeSnapshot] =
 		useState<StudentResumeSnapshot | null>(null);
 	const [greetingMessage, setGreetingMessage] = useState("こんにちは");
@@ -89,7 +91,7 @@ const StudentHome = () => {
 		}
 
 		const subjectTitle = resumeCourse?.title ?? "科目不明";
-		return `前回は「${subjectTitle}」の第${resumeSnapshot.lessonItemId}回・${resumeSnapshot.page}ページ目まで学習しました。`;
+		return `前回は「${subjectTitle}」の教材を${resumeSnapshot.page}ページ目まで学習しました。`;
 	}, [resumeCourse, resumeSnapshot]);
 	const canResumeLearning = Boolean(resumeSnapshot?.href || firstSubject);
 	const resumeButtonClassName =
@@ -122,11 +124,13 @@ const StudentHome = () => {
 		setGreetingMessage("こんばんは");
 	}, []);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は「再読み込み」ボタンで取得をやり直すためのトリガー
 	useEffect(() => {
 		let active = true;
 
 		const fetchInitialData = async () => {
 			setIsCoursesLoading(true);
+			setCoursesError(false);
 
 			const [coursesResult, userResult] =
 				await Promise.allSettled([
@@ -150,6 +154,7 @@ const StudentHome = () => {
 			} else {
 				console.error("コースの取得に失敗しました:", coursesResult);
 				setSubjects([]);
+				setCoursesError(true);
 			}
 
 			if (userResult.status === "fulfilled" && userResult.value.status === 200) {
@@ -180,7 +185,7 @@ const StudentHome = () => {
 		return () => {
 			active = false;
 		};
-	}, []);
+	}, [reloadKey]);
 
 	useEffect(() => {
 		if (typeof window === "undefined" || isCoursesLoading) return;
@@ -239,9 +244,14 @@ const StudentHome = () => {
 		}
 	}, [isCoursesLoading, subjects]);
 
+	// 途中で閉じた場合は「表示済み」にせず、次回もう一度案内する
 	const handleOnboardingOpenChange = (open: boolean) => {
 		setOpenDialog(open);
-		if (!open && onboardingStorageKey && typeof window !== "undefined") {
+	};
+
+	const handleOnboardingComplete = () => {
+		setOpenDialog(false);
+		if (onboardingStorageKey && typeof window !== "undefined") {
 			window.localStorage.setItem(onboardingStorageKey, "1");
 		}
 	};
@@ -251,7 +261,7 @@ const StudentHome = () => {
 			<TcAccessTime page="student_home" />
 			<main className="min-h-screen bg-slate-100 pb-12 pt-4">
 				<div className="mx-auto w-full max-w-7xl space-y-4 px-4 sm:px-6 lg:px-8">
-					<section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm animate-in fade-in-0 duration-400">
+					<section className="rounded-lg border border-grid bg-white p-4">
 						<div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
 							<div className="min-w-0">
 								<p className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
@@ -268,7 +278,7 @@ const StudentHome = () => {
 							</div>
 							<div className="flex flex-wrap items-center gap-2">
 								<Button
-									className={resumeButtonClassName}
+									className={`${resumeButtonClassName} max-sm:h-11 max-sm:w-full`}
 									onClick={() =>
 										handleButtonClick("resume-learning", () => {
 											if (resumeSnapshot?.href) {
@@ -298,7 +308,7 @@ const StudentHome = () => {
 						<div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
 							<div>
 								<h2 className="text-xl font-semibold text-slate-800 sm:text-2xl">学習科目</h2>
-								<p className="text-sm text-slate-600">
+								<p className="text-sm text-slate-600 max-sm:hidden">
 									学習開始・進捗確認・シラバス確認ができます。
 								</p>
 							</div>
@@ -322,6 +332,24 @@ const StudentHome = () => {
 									</Card>
 								))}
 							</div>
+						) : coursesError ? (
+							<Card className="border-red-200 bg-white/80">
+								<CardContent className="flex flex-col items-center gap-3 py-14 text-center" role="alert">
+									<h3 className="text-lg font-semibold text-red-700">
+										受講中の科目を読み込めませんでした
+									</h3>
+									<p className="max-w-md text-sm text-slate-600">
+										通信環境を確認して、もう一度お試しください。
+									</p>
+									<Button
+										variant="outline"
+										onClick={() => setReloadKey((k) => k + 1)}
+										className="mt-2"
+									>
+										再読み込み
+									</Button>
+								</CardContent>
+							</Card>
 						) : subjects.length === 0 ? (
 							<Card className="border-dashed border-slate-300 bg-white/80">
 								<CardContent className="flex flex-col items-center gap-3 py-14 text-center">
@@ -334,7 +362,7 @@ const StudentHome = () => {
 									</p>
 									<Button
 										variant="outline"
-										onClick={() => router.refresh()}
+										onClick={() => setReloadKey((k) => k + 1)}
 										className="mt-2"
 									>
 										再読み込み
@@ -343,17 +371,15 @@ const StudentHome = () => {
 							</Card>
 						) : (
 							<div className="grid grid-cols-1 gap-3 xl:grid-cols-2 lg:gap-4">
-								{subjects.map((subject, index) => (
+								{subjects.map((subject) => (
 									<Card
 										key={subject.id}
-										className="group relative w-full overflow-hidden border-slate-200/90 bg-gradient-to-br from-white to-slate-50/70 shadow-sm ring-1 ring-white/70 transition-all duration-300 hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-[0_10px_24px_rgba(15,23,42,0.10)] animate-in fade-in-0 slide-in-from-bottom-2 md:max-w-[520px] md:justify-self-center"
-										style={{ animationDelay: `${index * 70}ms` }}
+										className="relative w-full border-grid bg-white shadow-none transition-colors hover:border-gray-400 md:max-w-[520px] md:justify-self-center max-sm:gap-3 max-sm:py-4"
 									>
-										<div className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-sky-100/60 blur-xl" />
-										<CardHeader className="space-y-1.5 pt-4 pb-2">
+										<CardHeader className="space-y-1.5 pt-4 pb-2 max-sm:px-4 max-sm:pt-0 max-sm:pb-0">
 											<div className="flex items-start justify-between gap-3">
 												<div className="flex min-w-0 items-center gap-3">
-													<div className="rounded-xl bg-gradient-to-br from-sky-100 to-cyan-50 p-2 text-sky-700 ring-1 ring-sky-200/70">
+													<div className="rounded-md bg-paper p-2 text-pencil">
 														<BookOpen className="h-5 w-5" />
 													</div>
 													<div className="min-w-0">
@@ -372,29 +398,29 @@ const StudentHome = () => {
 												) : null}
 											</div>
 										</CardHeader>
-										<CardFooter className="flex flex-col items-stretch gap-2 pt-1 sm:flex-row sm:items-end sm:justify-between">
+										<CardFooter className="flex flex-col items-stretch gap-2 pt-1 sm:flex-row sm:items-end sm:justify-between max-sm:flex-row-reverse max-sm:px-4">
 											<div className="flex items-center gap-1.5">
 												<Button
 													type="button"
 													variant="outline"
-													className="h-8 rounded-md px-2.5 text-xs text-slate-600"
+													className="h-8 rounded-md px-2.5 text-xs text-slate-600 max-sm:h-11 max-sm:text-sm"
 													onClick={() => router.push(`/coursescore/${subject.id}`)}
 												>
 													<BarChart className="h-3.5 w-3.5" />
-													成績照会
+													<span>成績<span className="max-sm:hidden">照会</span></span>
 												</Button>
 												<Button
 													type="button"
 													variant="outline"
-													className="h-8 rounded-md px-2.5 text-xs text-slate-600"
+													className="h-8 rounded-md px-2.5 text-xs text-slate-600 max-sm:h-11 max-sm:text-sm"
 													onClick={() => router.push(`/course/${subject.id}/syllabus`)}
 												>
 													<BookText className="h-3.5 w-3.5" />
-													シラバス照会
+													<span>シラバス<span className="max-sm:hidden">照会</span></span>
 												</Button>
 											</div>
 											<Button
-												className="h-9 w-full rounded-lg px-3.5 text-sm font-semibold shadow-sm bg-sky-600 text-white hover:bg-sky-700 sm:w-auto"
+												className="h-9 w-full rounded-lg px-3.5 text-sm font-semibold shadow-sm bg-sky-600 text-white hover:bg-sky-700 sm:w-auto max-sm:h-11 max-sm:w-auto max-sm:min-w-0 max-sm:flex-1 max-sm:px-2"
 												onClick={() =>
 													handleButtonClick(`course-${subject.id}`, () =>
 														router.push(`/course/${subject.id}`),
@@ -421,6 +447,7 @@ const StudentHome = () => {
 			<OnboardingDialog
 				open_dialog={openDialog}
 				setOpenDialog={handleOnboardingOpenChange}
+				onComplete={handleOnboardingComplete}
 			/>
 		</>
 	);

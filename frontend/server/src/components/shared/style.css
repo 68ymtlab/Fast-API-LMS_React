@@ -2,6 +2,61 @@
 .textbook {
 	padding: 10px;
 	line-height: 2;
+	/* 本文の列（40 字）＋右余白（10 字）。右余白には、図と文章を横に並べた表の図が入る */
+	max-width: calc(50em + 20px);
+	margin-inline: auto;
+	color: var(--color-ink);
+}
+
+/* 見出しの階層: 章 > 節 > 小見出し がひと目で分かる大きさに */
+.textbook h1 {
+	font-size: 1.75rem;
+	font-weight: 700;
+	margin: 0 0 1rem;
+}
+.textbook h2 {
+	font-size: 1.5rem;
+	font-weight: 700;
+	margin: 2rem 0 0.75rem;
+}
+.textbook h3 {
+	font-size: 1.25rem;
+	font-weight: 700;
+	margin: 1.75rem 0 0.5rem;
+}
+.textbook h4 {
+	font-size: 1.0625rem;
+	font-weight: 700;
+	margin: 1.5rem 0 0.5rem;
+}
+
+/* 本文の 1 行を全角 40 字以内にする（WCAG 2.2 達成基準 1.4.8: CJK は 40 字以内）。
+   全角 1 字 = 1em。表の中（図と並べた本文）は表の幅に従う */
+.textbook :is(p, ul, ol, blockquote, img, mjx-container[display="true"]):not(td *) {
+	max-width: min(100%, 40em);
+}
+
+/* 教材の「文章 80% ＋ 図 20%」の横並び表（<table width="1000">）は、外枠いっぱいに広げる。
+   外枠 50 字 × 80% = 40 字なので、表の中の文章も他の段落と同じ幅・同じ右端で揃う */
+.textbook table[width] {
+	display: table;
+	width: 100%;
+	max-width: 100%;
+	overflow-x: visible;
+}
+
+/* 図は、それを説明する文章の書き出しと同じ高さに置く（既定の縦中央だと下にずれる） */
+.textbook table[width] td {
+	vertical-align: top;
+}
+
+
+
+/* 本文中のリンクはリンクと分かる見た目にする */
+.textbook a {
+	color: var(--color-pencil);
+	text-decoration: underline;
+	text-underline-offset: 3px;
 }
 
 /* MathJaxの補助MML（不可視テキスト）は選択対象から外す */
@@ -34,10 +89,10 @@
 .textbook img[width],
 .textbook img[style] {
 	width: revert;
-	max-width: none;
+	max-width: 100%;
 }
-/* height属性が指定されている場合 */
-.textbook img[height] {
+/* height属性だけ指定されている場合はその値を使う（width もある場合は縦横比を保って縮める） */
+.textbook img[height]:not([width]) {
 	height: revert;
 }
 /* 教科書の表は width 属性などで固定幅に書かれていることがある。
@@ -237,4 +292,34 @@
 }
 .custom-scrollbar::-webkit-scrollbar-track {
 	background: transparent;
+}
+
+/* スマホなど狭い画面では横並びをやめ、文章の下に図を置く */
+@media (max-width: 767px) {
+	.textbook {
+		padding-inline: 16px;
+	}
+	.textbook h1 {
+		font-size: 1.5rem;
+	}
+	.textbook h2 {
+		font-size: 1.3rem;
+	}
+	.textbook h3 {
+		font-size: 1.15rem;
+	}
+	.textbook table[width],
+	.textbook table[width] > tbody,
+	.textbook table[width] > tbody > tr,
+	.textbook table[width] > tbody > tr > td {
+		display: block;
+		width: 100%;
+	}
+	.textbook table[width] td img {
+		display: block;
+		width: auto;
+		max-width: 100%;
+		max-height: 50vh;
+		margin: 0.5rem auto;
+	}
 }

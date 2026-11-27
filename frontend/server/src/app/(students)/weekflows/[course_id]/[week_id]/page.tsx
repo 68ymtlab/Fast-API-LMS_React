@@ -40,7 +40,10 @@ const WeekFlowsPage = () => {
 	const [exerciseSets, setExerciseSets] = useState<ExerciseSet[]>([]);
 	const [sessionError, setSessionError] = useState(false);
 	const [loading, setLoading] = useState(true);
+	const [setsError, setSetsError] = useState(false);
+	const [reloadKey, setReloadKey] = useState(0);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey は「再読み込み」ボタンで取得をやり直すためのトリガー
 	useEffect(() => {
 		// course_id と week_id が取得できてからAPIコールを実行
 		if (!course_id || !week_id) {
@@ -68,6 +71,8 @@ const WeekFlowsPage = () => {
 		};
 
 		const getExerciseSets = () => {
+			setLoading(true);
+			setSetsError(false);
 			axios
 				.get(`/courses/${course_id}/exercise-sets`)
 				.then((response) => {
@@ -75,6 +80,7 @@ const WeekFlowsPage = () => {
 				})
 				.catch((error) => {
 					console.error("演習セットの取得に失敗しました:", error);
+					setSetsError(true);
 				})
 				.finally(() => {
 					setLoading(false);
@@ -83,7 +89,7 @@ const WeekFlowsPage = () => {
 
 		getWeek();
 		getExerciseSets();
-	}, [course_id, week_id]);
+	}, [course_id, week_id, reloadKey]);
 
 	const handleStartSet = (setId: number) => {
 		router.push(`/weekflows/${course_id}/${week_id}/set/${setId}`);
@@ -131,20 +137,38 @@ const WeekFlowsPage = () => {
 					<div className="container mx-auto px-4 py-8">
 						{/* 週情報のヘッダー */}
 						<div className="mb-8">
-							<h1 className="text-2xl sm:text-3xl font-bold mb-2">
-								{week
-									? `第${week.lesson_number}回　${week.title}の演習問題一覧`
-									: "演習問題一覧"}
-							</h1>
+							{week && (
+								<p className="text-sm text-gray-600 mb-1">
+									{/* タイトルが「第1回」のように回番号と同じ場合は重複して出さない */}
+									{week.title && week.title !== `第${week.lesson_number}回`
+										? `第${week.lesson_number}回　${week.title}`
+										: `第${week.lesson_number}回`}
+								</p>
+							)}
+							<h1 className="text-2xl sm:text-3xl font-bold mb-2">演習問題一覧</h1>
+							<p className="text-sm text-gray-600">
+								演習セットはこのコース全体で共通です。
+							</p>
 						</div>
 
 						{/* 演習問題一覧 */}
 						<div className="space-y-6">
-							{exerciseSets.length > 0 ? (
+							{setsError ? (
+								<Card className="w-full">
+									<CardContent className="pt-6 flex flex-col items-center gap-3" role="alert">
+										<p className="text-center text-red-700">
+											演習セットを読み込めませんでした。通信環境を確認して、もう一度お試しください。
+										</p>
+										<Button variant="outline" onClick={() => setReloadKey((k) => k + 1)}>
+											再読み込み
+										</Button>
+									</CardContent>
+								</Card>
+							) : exerciseSets.length > 0 ? (
 								exerciseSets.map((set, index) => (
 									<Card key={set.id} className="w-full">
 										<CardHeader>
-											<CardTitle>演習セット{index + 1}</CardTitle>
+											<CardTitle>{set.title || `演習セット${index + 1}`}</CardTitle>
 											<CardDescription>
 												{set.description || "演習セットの説明がありません"}
 											</CardDescription>
@@ -164,7 +188,7 @@ const WeekFlowsPage = () => {
 											<Button
 												onClick={() => handleStartSet(set.id)}
 												disabled={!!set.due_date && new Date(set.due_date) < new Date()}
-												className="w-auto"
+												className="w-auto max-sm:h-11"
 											>
 												{!!set.due_date && new Date(set.due_date) < new Date() ? "解答期限切れ" : "このセットを解く"}
 											</Button>
@@ -175,7 +199,7 @@ const WeekFlowsPage = () => {
 								<Card className="w-full">
 									<CardContent className="pt-6">
 										<p className="text-center text-gray-500">
-											この週には演習問題がありません。
+											このコースにはまだ演習問題がありません。
 										</p>
 									</CardContent>
 								</Card>

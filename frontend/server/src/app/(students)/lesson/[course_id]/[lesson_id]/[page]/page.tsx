@@ -1459,25 +1459,31 @@ const LessonPage = () => {
 			</Sheet>
 
 			{/* マーカーモードトグル（画面右上に固定）＋簡単なガイド */}
-			<div className="fixed right-4 top-20 z-40 flex flex-col items-end gap-2">
+			{/* PC: 右上に固定。スマホでは下部の操作バーに同じボタンを置く */}
+			<div className="fixed right-4 top-20 z-40 flex flex-col items-end gap-2 max-md:hidden">
+				{/* 機能が分かるよう文字ラベルを付ける（スマホでは本文を隠さないようアイコンのみ） */}
 				<Button
-					size="icon"
 					variant={tutorOpen ? "default" : "outline"}
 					onClick={() => setTutorOpen(true)}
 					aria-label="AIチューターに質問する"
 					title="AIチューターに質問する"
+					className="h-9 gap-1.5 bg-white px-2 md:px-3"
 				>
-					<span className="text-xl">🤖</span>
+					<span className="text-lg" aria-hidden="true">🤖</span>
+					<span className="hidden text-sm md:inline">AIに質問</span>
 				</Button>
 				<Button
-					size="icon"
 					variant={markerMode ? "default" : "outline"}
-					className={markerMode ? "bg-yellow-300 text-black hover:bg-yellow-400" : ""}
+					className={`h-9 gap-1.5 px-2 md:px-3 ${markerMode ? "bg-yellow-300 text-black hover:bg-yellow-400" : "bg-white"}`}
 					onClick={() => setMarkerMode((v) => !v)}
 					aria-pressed={markerMode}
-					aria-label={markerMode ? "マーカーモードON" : "マーカーモードOFF"}
+					aria-label="マーカー"
+					title="マーカー"
 				>
-					<span className="text-xl">🖊</span>
+					<span className="text-lg" aria-hidden="true">🖊</span>
+					<span className="hidden text-sm md:inline">
+						マーカー{markerMode ? "：ON" : ""}
+					</span>
 				</Button>
 				{markerMode && showMarkerHint && (
 					<div className="rounded-md border bg-white/90 px-3 py-2 text-xs text-gray-700 shadow-md max-w-xs">
@@ -1499,7 +1505,7 @@ const LessonPage = () => {
 				)}
 			</div>
 
-			<div className="w-full flex justify-center mb-6 pt-4">
+			<div className="w-full flex justify-center mb-6 pt-4 max-md:hidden">
 				{totalPages > 0 && (
 					<Tabs value={page} className="smart-tabs-bar">
 						<TabsList className="flex underline-tabs-bar">
@@ -1521,7 +1527,7 @@ const LessonPage = () => {
 					</Tabs>
 				)}
 			</div>
-			<div className="container textbook max-md:px-4">
+			<div className="container textbook max-md:px-4 max-md:pb-24">
 				<h1>{lessonItem?.title || currentPage?.title || ""}</h1>
 
 				{markerMessage && (
@@ -1687,11 +1693,65 @@ const LessonPage = () => {
 					)}
 
 					{Number(page) === totalPages ? (
-						<Button onClick={go_lesson_page}>コンテンツ一覧に戻る</Button>
+						<div className="flex flex-wrap justify-end gap-2">
+							<Button variant="outline" onClick={go_lesson_page}>
+								コンテンツ一覧に戻る
+							</Button>
+							{lessonItem?.lesson_id != null && (
+								<Button
+									onClick={() =>
+										router.push(`/weekflows/${course_id}/${lessonItem.lesson_id}`)
+									}
+								>
+									この回の演習へ
+								</Button>
+							)}
+						</div>
 					) : (
 						<Button onClick={go_next_page}>次のページ</Button>
 					)}
 				</div>
+			</div>
+
+			{/* スマホ: AIに質問・マーカー・ページ送りを画面下にまとめる（PC と同じボタン） */}
+			<div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-grid bg-white px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden">
+				<Button
+					variant={tutorOpen ? "default" : "outline"}
+					className="h-11 gap-1.5 px-3"
+					onClick={() => setTutorOpen(true)}
+					aria-label="AIチューターに質問する"
+				>
+					<span aria-hidden="true">🤖</span>
+					AIに質問
+				</Button>
+				<Button
+					variant={markerMode ? "default" : "outline"}
+					className={`h-11 gap-1.5 px-3 ${markerMode ? "bg-yellow-300 text-black hover:bg-yellow-400" : ""}`}
+					onClick={() => setMarkerMode((v) => !v)}
+					aria-pressed={markerMode}
+				>
+					<span aria-hidden="true">🖊</span>
+					マーカー
+				</Button>
+				{totalPages > 0 && (
+					<span className="ml-auto text-xs tabular-nums text-gray-500">
+						{page} / {totalPages}
+					</span>
+				)}
+				{Number(page) === totalPages ? (
+					lessonItem?.lesson_id != null && (
+						<Button
+							className="h-11 px-3"
+							onClick={() => router.push(`/weekflows/${course_id}/${lessonItem.lesson_id}`)}
+						>
+							演習へ
+						</Button>
+					)
+				) : (
+					<Button className="h-11 px-3" onClick={go_next_page}>
+						次のページ
+					</Button>
+				)}
 			</div>
 		</div>
 	);

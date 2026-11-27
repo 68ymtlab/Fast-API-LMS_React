@@ -160,7 +160,7 @@ export function AnnouncementsDialog({
 			: announcements;
 
 	return (
-		<div className="w-[26rem]">
+		<div className="w-[min(26rem,calc(100vw-1.5rem))]">
 			<div className="px-3 py-2 border-b space-y-2">
 				<div className="flex items-center justify-between">
 					<p className="text-sm font-semibold flex items-center gap-2">

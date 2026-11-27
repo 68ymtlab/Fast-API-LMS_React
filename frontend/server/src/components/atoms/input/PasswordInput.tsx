@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 
 type Props = {
 	placeholder?: string;
+	id?: string;
+	autoComplete?: string;
 	disabled?: boolean;
 	password: string;
 	setPassword: Dispatch<SetStateAction<string>>;
@@ -19,6 +21,8 @@ type Props = {
 export const PasswordInput: FC<Props> = memo((props) => {
 	const {
 		placeholder = "パスワード",
+		id,
+		autoComplete = "current-password",
 		disabled = false,
 		password,
 		setPassword,
@@ -27,6 +31,8 @@ export const PasswordInput: FC<Props> = memo((props) => {
 	return (
 		<div className="relative flex items-center">
 			<Input
+				id={id}
+				autoComplete={autoComplete}
 				type={showPassword ? "text" : "password"}
 				placeholder={placeholder}
 				value={password}
@@ -41,7 +47,7 @@ export const PasswordInput: FC<Props> = memo((props) => {
 				className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 hover:cursor-pointer"
 				onClick={() => setShowPassword(!showPassword)}
 				disabled={password === "" || disabled}
-				aria-label={showPassword ? "Hide password" : "Show password"}
+				aria-label={showPassword ? "パスワードを隠す" : "パスワードを表示"}
 			>
 				{showPassword ? (
 					<EyeOff className="size-4" aria-hidden="true" />

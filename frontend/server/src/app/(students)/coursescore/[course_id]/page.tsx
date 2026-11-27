@@ -19,12 +19,15 @@ import {
 	Target,
 	TrendingUp,
 } from "lucide-react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Bar, Line } from "react-chartjs-2";
+import { LearningRecordBadges } from "@/components/students/LearningRecordBadges";
 import TcAccessTime from "@/components/tc_access_time";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
 	Card,
 	CardContent,
@@ -421,14 +424,14 @@ const Page = () => {
 		<>
 			<TcAccessTime page="student_coursescore" />
 			<div className="min-h-screen bg-gradient-to-b from-slate-50 via-white to-sky-50/40">
-				<main className="mx-auto w-full max-w-6xl px-4 pb-8 pt-4 sm:px-6">
+				<main className="mx-auto w-full max-w-6xl px-4 pb-8 pt-4 sm:px-6 max-sm:px-3 max-sm:pt-3">
 					<Card className="border-slate-200/80 bg-white/95 shadow-sm">
 						<CardHeader className="space-y-2">
 							<CardTitle className="flex items-center gap-2 text-2xl text-slate-900">
 								<BarChart3 className="h-6 w-6 text-sky-600" />
 								成績照会
 							</CardTitle>
-							<CardDescription className="text-sm text-slate-600">
+							<CardDescription className="text-sm text-slate-600 max-sm:hidden">
 								演習ごとの得点と推移を見やすく整理して表示します。
 							</CardDescription>
 						</CardHeader>
@@ -446,6 +449,7 @@ const Page = () => {
 								>
 									試行回数 {lineData.length}
 								</Badge>
+								<LearningRecordBadges />
 							</div>
 						</CardContent>
 					</Card>
@@ -464,15 +468,19 @@ const Page = () => {
 							</CardContent>
 						</Card>
 					) : !hasBarData && !hasTrendData ? (
-						<Card className="mt-5 border-slate-200 bg-white/90">
-							<CardContent className="py-12 text-center">
-								<Target className="mx-auto mb-3 h-10 w-10 text-slate-400" />
+						<Card className="mt-5 border-slate-200 bg-white/90 max-sm:mt-3">
+							<CardContent className="py-12 text-center max-sm:py-6">
+								<Target className="mx-auto mb-3 h-10 w-10 text-slate-400 max-sm:hidden" />
 								<p className="text-base font-medium text-slate-700">
 									成績データがありません
 								</p>
 								<p className="mt-1 text-sm text-slate-500">
 									演習を解くとここに得点の推移が表示されます。
 								</p>
+								{/* 空のときは次の行動を示す */}
+								<Button asChild className="mt-4 max-sm:h-11 max-sm:w-full">
+									<Link href={`/course/${courseId}`}>コースの演習へ</Link>
+								</Button>
 							</CardContent>
 						</Card>
 					) : (
