@@ -422,6 +422,9 @@ def det_textbook(M, rec: Recorder | None):
             if F != facs[0][1]:
                 parts = ([paren(F_before)] if F_before != 1 else []) + [str(g) for _, g in facs]
                 ops.append(f"前に出る数：{' × '.join(parts)} = {disp(F)}")
+            else:
+                # くくり出した数が行列式の前に残ることを示す（行列そのものが変わったように読めないように）
+                ops.append(f"前に出る数：{disp(F)}（もとの行列式 = {disp(F)} × この行列の行列式）")
             add(label, ops, before, cur, value=fmt(F))
         same = next(((i, j) for i in range(m) for j in range(i + 1, m)
                      if all(is_zero(simp(a - b)) for a, b in zip(cur[i], cur[j]))), None)

@@ -282,7 +282,10 @@ def explain_calc(llm, problem: ExtractedProblem, res: CalcResult, *, mode: str =
         return text, info, timings
 
     step_lines = _step_lines(res, ph)
-    names = sorted(ph)
+    # 検算の文はモデルに書かせない（自分の文の中に組み込んで崩す：「検算として、（検算：…）を確認してください」）。
+    # 確かめに通った説明の最後に、コードが 1 回だけ付ける
+    check_text = ph.get("check", ("", "text"))[0]
+    names = sorted(n for n in ph if n != "check")
     extra = ""
     if mode == "detail":
         extra = P.DETAIL_INSTRUCTION
@@ -334,6 +337,8 @@ def explain_calc(llm, problem: ExtractedProblem, res: CalcResult, *, mode: str =
                                          "note": "shorten_failed_kept_original_cut"})
         if ok:
             info.update(ok=True, numbers_found=chk["numbers_found"], not_allowed=[], char_count=n_chars)
+            if check_text and check_text not in rendered:
+                rendered = rendered.rstrip() + "\n\n" + check_text
             return rendered, info, timings
         if attempt == 0:
             info["regenerations"] += 1
