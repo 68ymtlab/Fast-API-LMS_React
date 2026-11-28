@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_timeout
 
 from . import calc_tools as CTL
+from . import claim_check as CC
 from . import contrast as CTR
 from . import answerable as AJ
 from . import figplan as FP
@@ -115,6 +116,8 @@ STAGES = {
     "retrieval_again": ("教科書に足りない所を探し直しています", "足りない所を探し直した"),
     "judge_again": ("探し直した結果を確かめています", "探し直した結果を確かめた"),
     "verify": ("数・用語・図の説明を確かめています", "確かめた"),
+    "claim_check": ("回答の文を 1 つずつ確かめています", "回答の文を確かめた"),
+    "claim_fix": ("誤りのある文を直しています", "誤りのある文を直した"),
 }
 
 
@@ -633,6 +636,22 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     text, ginfo, used, finfo, qc = _generate_checked(ctx, route, question, context, sections, base_extra, mode,
                                                      aj.get("missing", ""), cands, ex, no_numbers=no_numbers,
                                                      fplan=fplan)
+    # 説明の文を 1 文ずつ確かめ、誤りの文だけ直す（直せなければ消す）。コードが足す対比の例はこのあと
+    claim_notice = None
+    if CC.enabled():
+        try:
+            with ctx.timer("claim_check"):
+                text, cinfo = CC.check_and_fix(ctx.llm, question, text, on_stage=lambda: ctx.progress("claim_fix"))
+            ctx.debug["claim_check"] = cinfo
+            if cinfo.get("removed"):
+                claim_notice = "確かめきれなかった文を省いています。"
+        except LLMDownAbort:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 確かめに失敗しても回答は返す（注意書きを出す）
+            if is_llm_unavailable(exc):
+                raise
+            ctx.debug.setdefault("warnings", []).append(f"claim check failed: {type(exc).__name__}: {exc}"[:200])
+            claim_notice = "回答の文を確かめきれていません。教科書でも確かめてください。"
     if ctr:
         text = text.rstrip() + "\n\n" + ctr["md"]
         ctx.debug["contrast"] = ctr["topic"]
@@ -647,6 +666,8 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
         notice = "一部の記述を教科書の用語で確かめきれていません。教科書でも確かめてください。"
     if qc.get("unchecked_numeric_left"):
         notice = ((notice + " ") if notice else "") + "数値の例は確かめていません。"
+    if claim_notice:
+        notice = ((notice + " ") if notice else "") + claim_notice
     if mode == "none":
         notice = MSG_NOT_IN_TEXTBOOK + (" " + notice if notice else "")
     elif mode == "partial":

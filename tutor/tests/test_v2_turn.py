@@ -14,6 +14,7 @@ import httpx
 import openai
 
 CORE_DIR = Path(__file__).resolve().parents[1] / "core"
+os.environ.setdefault("TUTOR_CLAIM_CHECK", "0")  # 偽の LLM では文の確かめは動かさない（claim_check は専用のテスト）
 sys.path.insert(0, str(CORE_DIR))
 
 from calc.engine import compute_direct  # noqa: E402

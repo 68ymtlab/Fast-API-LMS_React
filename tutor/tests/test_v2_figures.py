@@ -1,10 +1,12 @@
 """教科書の図：候補の作り方、本文への差し込み（番号の確認・上限）、入れない設定、隠した図、「図で見る」。"""
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
 
+os.environ.setdefault("TUTOR_CLAIM_CHECK", "0")  # 偽の LLM では文の確かめは動かさない（claim_check は専用のテスト）
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 
