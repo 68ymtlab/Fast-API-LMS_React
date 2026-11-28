@@ -142,6 +142,22 @@ class ComposedCalcTextTests(unittest.TestCase):
                 G.explain_calc(None, p, compute(p))
 
 
+class RefTests(unittest.TestCase):
+    def tearDown(self):
+        from v2 import units as UN
+        UN.set_data(None)
+
+    def test_refs_point_to_textbook_units(self):
+        from v2 import units as UN
+        UN.set_data([
+            {"uid": "U1", "kind": "例題", "section": "2.3 連立1次方程式", "subsection": "", "text": "例題2.4 次の連立方程式を解け。"},
+            {"uid": "U2", "kind": "解答", "section": "2.3 連立1次方程式", "subsection": "", "text": "解答 拡大係数行列を…", "parent": "U1"},
+            {"uid": "U3", "kind": "定理", "section": "3.2 行列式の性質", "subsection": "", "text": "定理3.6 行列式は…"},
+        ])
+        out = UN.refs_in("例題 2.4 の解答を見ると 0 = −1 の行が出ます。定理３．６ より。例題 9.9 は無い。")
+        self.assertEqual(out, [{"label": "例題2.4", "uid": "U1"}, {"label": "定理3.6", "uid": "U3"}])
+
+
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):
         # "\boldsymbol" や "\tilde" を普通の文字列に書くと、\b（後退）・\t（タブ）になってモデルに壊れた式が届く

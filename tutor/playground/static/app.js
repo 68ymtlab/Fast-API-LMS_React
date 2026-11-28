@@ -503,6 +503,22 @@ function addTutorMessage(resp, turnIndex, elapsedMs) {
     body.appendChild(box);
   }
 
+  // 本文に出てきた「例題 2.4」など（出典にない塊だけ）。押すと出典の欄で開く
+  const cited = new Set((resp.citations || []).map((c) => c.uid).filter(Boolean));
+  const refs = (resp.refs || []).filter((r) => r && r.uid && r.label && !cited.has(r.uid));
+  if (refs.length) {
+    const line = el("div", "citations", "本文に出てきた教科書の箇所: ");
+    refs.forEach((r, i) => {
+      if (i) line.appendChild(document.createTextNode("　・　"));
+      const b = el("button", "cite-link", esc(r.label));
+      b.type = "button";
+      b.title = "教科書のこの箇所を開く";
+      b.onclick = () => openSource({ uid: r.uid, label: r.label });
+      line.appendChild(b);
+    });
+    body.appendChild(line);
+  }
+
   if (Array.isArray(resp.citations) && resp.citations.length) {
     const line = el("div", "citations", "出典: ");
     resp.citations.forEach((x, i) => {

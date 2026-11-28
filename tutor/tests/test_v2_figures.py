@@ -91,7 +91,8 @@ class TurnFigureTests(unittest.TestCase):
         self.assertEqual(resp["figures"][0]["src"], "images/第10回/w10_08.png")
         self.assertIn("[[fig:F31]]", resp["text_md"])
         # 候補はモデルに渡っている（図の行）
-        user_msg = llm.calls[-1]["kwargs"]["messages"][-1]["content"]
+        # 説明用の例は別のスレッドで同時に作るので、最後の呼び出しが回答とは限らない。回答の呼び出しを名前で探す
+        user_msg = next(c for c in reversed(llm.calls) if c["task"].startswith("answer"))["kwargs"]["messages"][-1]["content"]
         self.assertIn("[[fig:F28]]", user_msg)
         self.assertNotIn("[[fig:F11]]", user_msg)  # inline_ok=false は渡さない
         # 「図で見る」：本文に入れなかった F28 も出せる
@@ -106,7 +107,8 @@ class TurnFigureTests(unittest.TestCase):
         self.assertEqual(resp["figures"], [])
         self.assertNotIn("[[fig:", resp["text_md"])
         self.assertEqual(resp["chips"][0]["id"], "figure")
-        user_msg = llm.calls[-1]["kwargs"]["messages"][-1]["content"]
+        # 説明用の例は別のスレッドで同時に作るので、最後の呼び出しが回答とは限らない。回答の呼び出しを名前で探す
+        user_msg = next(c for c in reversed(llm.calls) if c["task"].startswith("answer"))["kwargs"]["messages"][-1]["content"]
         self.assertNotIn("[[fig:", user_msg)
 
     def test_hidden_figure_never_used(self):

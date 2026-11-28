@@ -253,6 +253,13 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
         resp["text_md"] = MT.fix_products(resp["text_md"], fixed)  # モデルが自分で計算した行列の積の誤りを直す
         if fixed:
             ctx.debug["fixed_products"] = fixed
+        try:
+            from . import units as UN
+            refs = UN.refs_in(resp["text_md"])
+        except Exception:  # noqa: BLE001  教科書の塊が読めなくても回答は返す
+            refs = []
+        if refs:
+            resp["refs"] = refs
     ctx.debug["timings_ms"]["total"] = int((time.monotonic() - ctx.t0) * 1000)
     if not ctx.debug.get("char_count"):
         ctx.debug["char_count"] = char_count(resp.get("text_md", ""))

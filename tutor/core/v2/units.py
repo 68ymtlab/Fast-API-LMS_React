@@ -130,6 +130,30 @@ def examples_for(uid: str) -> list[str]:
     return []
 
 
+_REF_RE = re.compile(r"(例題|定理|定義|系|問)[ \u3000]*([0-9０-９]+)[.．]([0-9０-９]+)")
+
+
+def refs_in(text: str) -> list[dict]:
+    """本文に出てくる「例題 2.4」「定理3.6」などを、教科書の塊（uid）に結びつける（画面で開けるように）。
+    学生には教科書の抜粋が見えないので、参照された例題を出典欄から開けるようにする（比較 8 回目）。"""
+    if not text or not available():
+        return []
+    d = data()
+    by_label: dict[str, str] = {}
+    for uid in d["order"]:
+        lab = d["loc"][uid].get("label")
+        if lab and lab not in by_label and d["by"][uid].get("kind") != "解答":
+            by_label[lab] = uid
+    out, seen = [], set()
+    for m in _REF_RE.finditer(text):
+        lab = f"{m.group(1)}{int(m.group(2).translate(Z2H))}.{int(m.group(3).translate(Z2H))}"
+        if lab in seen or lab not in by_label:
+            continue
+        seen.add(lab)
+        out.append({"label": lab, "uid": by_label[lab]})
+    return out[:4]
+
+
 _TEXT_CACHE: dict = {}
 
 

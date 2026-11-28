@@ -11,6 +11,8 @@ import {
 	normalizeCell,
 	parseMatrixPaste,
 	protectMath,
+	refAsCitation,
+	refsNotCited,
 	splitAnswerSegments,
 	splitAtStepsMark,
 	splitSourceFigures,
@@ -194,4 +196,16 @@ test("行列の入力：貼り付け・マスの読み取り・LaTeX", () => {
 
 test("数式の中のバックスラッシュだけを二重にする", () => {
 	assert.equal(protectMath("a \\ b $x \\\\ y$"), "a \\ b $x \\\\\\\\ y$");
+});
+
+test("本文の参照は、出典にある塊を除いて出す", () => {
+	const refs = [
+		{ label: "例題2.4", uid: "V0068" },
+		{ label: "定理3.6", uid: "V0131" },
+		{ label: "", uid: "V0001" },
+	];
+	const out = refsNotCited(refs, [{ uid: "V0131", label: "教科書 3.2" }]);
+	assert.deepEqual(out, [{ label: "例題2.4", uid: "V0068" }]);
+	assert.deepEqual(refsNotCited(undefined, []), []);
+	assert.deepEqual(refAsCitation(out[0]), { uid: "V0068", label: "例題2.4", example: "例題2.4" });
 });

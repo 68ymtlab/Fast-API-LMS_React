@@ -13,6 +13,8 @@ import {
 	citationLabel,
 	GROUNDING_LABEL,
 	protectMath,
+	refAsCitation,
+	refsNotCited,
 	splitAnswerSegments,
 	splitAtStepsMark,
 	type TutorV2,
@@ -306,6 +308,7 @@ export function TutorV2Answer({
 		options = CONFIRM_MATRIX_DEFAULT;
 	const chips = (Array.isArray(v2.chips) ? v2.chips : []).slice(0, 2);
 	const citations = Array.isArray(v2.citations) ? v2.citations : [];
+	const refs = refsNotCited(v2.refs, citations);
 	const grounding =
 		v2.grounding && GROUNDING_LABEL[v2.grounding] ? v2.grounding : null;
 
@@ -425,6 +428,27 @@ export function TutorV2Answer({
 						onSend({ answer }, `確認問題の答え：${answer}`);
 					}}
 				/>
+			) : null}
+
+			{refs.length ? (
+				<div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+					<span>本文に出てきた教科書の箇所:</span>
+					{refs.map((r) => (
+						<button
+							key={r.uid}
+							type="button"
+							title="教科書のこの箇所を開く"
+							onClick={() => {
+								logTutorEvent("ref_open", { uid: r.uid, label: r.label }, turnId);
+								onOpenSource(refAsCitation(r));
+							}}
+							className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-foreground/80 hover:bg-muted"
+						>
+							<BookOpen className="h-3 w-3" />
+							{r.label}
+						</button>
+					))}
+				</div>
 			) : null}
 
 			{citations.length ? (

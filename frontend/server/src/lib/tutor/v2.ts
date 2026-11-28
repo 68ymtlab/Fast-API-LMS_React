@@ -36,6 +36,19 @@ export type V2CheckQuestion = {
 	answer_format?: V2AnswerFormat;
 };
 
+export type V2Ref = { label: string; uid: string };
+
+// 本文の参照を、出典の欄で開ける形に（出典の欄は uid で教科書の塊を開く）
+export function refAsCitation(r: V2Ref): V2Citation {
+	return { uid: r.uid, label: r.label, example: r.label };
+}
+
+// 出典にすでにある塊は、参照の行にくり返し出さない
+export function refsNotCited(refs: V2Ref[] | undefined, citations: V2Citation[]): V2Ref[] {
+	const cited = new Set(citations.map((c) => c.uid).filter(Boolean));
+	return (Array.isArray(refs) ? refs : []).filter((r) => r?.uid && r?.label && !cited.has(r.uid));
+}
+
 export type V2Citation = {
 	sec_no?: string | null;
 	sec_title?: string | null;
@@ -79,6 +92,8 @@ export type TutorV2 = {
 	check_question?: V2CheckQuestion | null;
 	chips?: V2Option[];
 	citations?: V2Citation[];
+	// 本文に出てきた「例題 2.4」などと、その教科書の塊（押すと出典の欄で開く）
+	refs?: V2Ref[];
 	figures?: V2Figure[];
 	grounding?: V2Grounding | null;
 	notice?: string | null;
