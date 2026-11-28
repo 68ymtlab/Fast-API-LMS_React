@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 from concurrent.futures import ThreadPoolExecutor
+import os
 import re
 import time
 import traceback
@@ -15,6 +16,7 @@ from contextlib import contextmanager
 
 from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_timeout
 
+from . import contrast as CTR
 from . import answerable as AJ
 from . import figplan as FP
 from . import figures as FG
@@ -538,12 +540,23 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
         cands = cands + [{"id": fplan["id"], "caption": fplan["caption"], "template": True}]
     ctx.debug["figure_plan"] = {"template": fplan["template"], "topic": fplan.get("topic"), "look": fplan["look"]} if fplan else None
     no_numbers = mode in ("none", "partial") and ex is None  # 確かめられない数値の計算は書かせない
+    # よく出る対比（重解でも対角化できる／できない など）は、計算エンジンで計算した例をコードが最後に付ける
+    ctr = None
+    if route in ("concept", "procedure", "reason") and os.environ.get("TUTOR_CONTRAST", "1") != "0":
+        try:
+            ctr = CTR.pick(question)
+        except Exception as exc:  # noqa: BLE001 - 対比が作れなくても回答は返す
+            ctx.debug.setdefault("warnings", []).append(f"contrast failed: {type(exc).__name__}: {exc}"[:200])
     base_extra = "\n\n".join(x for x in [FG.context_lines([c for c in cands if not c.get("template")]),
                                           FP.prompt_block(fplan) if fplan else "", ex["block"] if ex else "",
-                                          WE.NO_NUMBERS_INSTRUCTION if no_numbers else ""] if x)
+                                          WE.NO_NUMBERS_INSTRUCTION if no_numbers else "",
+                                          CTR.PROMPT_NOTE.format(topic=ctr["topic"]) if ctr else ""] if x)
     text, ginfo, used, finfo, qc = _generate_checked(ctx, route, question, context, sections, base_extra, mode,
                                                      aj.get("missing", ""), cands, ex, no_numbers=no_numbers,
                                                      fplan=fplan)
+    if ctr:
+        text = text.rstrip() + "\n\n" + ctr["md"]
+        ctx.debug["contrast"] = ctr["topic"]
     figs = FG.public([u for u in used if not u.get("template")], results)
     if fplan and f"[[fig:{fplan['id']}]]" in text:
         figs = figs + [FP.public(fplan)]

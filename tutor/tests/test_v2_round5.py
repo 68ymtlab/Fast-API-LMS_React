@@ -158,6 +158,30 @@ class RefTests(unittest.TestCase):
         self.assertEqual(out, [{"label": "例題2.4", "uid": "U1"}, {"label": "定理3.6", "uid": "U3"}])
 
 
+class ContrastTests(unittest.TestCase):
+    def test_topics(self):
+        from v2 import contrast as CTR
+        self.assertEqual(CTR.pick("固有値が重解のときはどうすればいい？")["topic"], "重解のときの対角化")
+        self.assertEqual(CTR.pick("行列式が負ってどういうこと？")["topic"], "行列式の符号")
+        self.assertEqual(CTR.pick("連立方程式の解が無数にあるのはどんなとき？")["topic"], "解の個数")
+        self.assertIsNone(CTR.pick("固有ベクトルって何？"))
+
+    def test_numbers_are_computed(self):
+        from v2 import contrast as CTR
+        md = CTR.pick("行列の積って順番を変えてもいいの？")["md"]
+        self.assertIn("AB = \\begin{pmatrix}2 & 1 \\\\ 4 & 3\\end{pmatrix}", md)
+        self.assertIn("BA = \\begin{pmatrix}3 & 4 \\\\ 1 & 2\\end{pmatrix}", md)
+        md = CTR.pick("重解のとき対角化できる？")["md"]
+        self.assertIn("固有空間の次元 1", md)
+        self.assertIn("固有空間の次元 2", md)
+
+    def test_skipped_when_matrix_is_an_exercise(self):
+        from unittest import mock
+        from v2 import contrast as CTR
+        with mock.patch("v2.exercise_hint.match", return_value={"id": "E1"}):
+            self.assertIsNone(CTR.pick("正則ってどういう意味？"))
+
+
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):
         # "\boldsymbol" や "\tilde" を普通の文字列に書くと、\b（後退）・\t（タブ）になってモデルに壊れた式が届く
