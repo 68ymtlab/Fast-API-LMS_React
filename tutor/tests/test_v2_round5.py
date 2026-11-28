@@ -212,6 +212,22 @@ class AuditRuleTests(unittest.TestCase):
         self.assertEqual(out, "階数は 2。$|A| = 0$、$\\left|A - \\lambda E\\right| = 0$、|B|、1次結合、ド・モアブル")
 
 
+class NamedClaimTests(unittest.TestCase):
+    def test_named_matrix_claims_are_recomputed(self):
+        from v2 import mathtext as MT
+        t = ("$A = \\begin{pmatrix}1&2 \\\\0&1\\end{pmatrix}$, $B = \\begin{pmatrix}1&0 \\\\3&1\\end{pmatrix}$ とすると "
+             "$BA = \\begin{pmatrix}1&2 \\\\3&4\\end{pmatrix}$、$AB = \\begin{pmatrix}7&2\\\\3&1\\end{pmatrix}$。|A| = 3")
+        out = MT.fix_named(t)
+        self.assertIn("BA = \\begin{pmatrix}1 & 2 \\\\ 3 & 7\\end{pmatrix}", out)
+        self.assertIn("AB = \\begin{pmatrix}7&2\\\\3&1\\end{pmatrix}", out)   # 正しい値はそのまま
+        self.assertTrue(out.endswith("|A| = 1"))
+
+    def test_ambiguous_name_is_left_alone(self):
+        from v2 import mathtext as MT
+        t = "$A = \\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}$ と $A = \\begin{pmatrix}2&0\\\\0&2\\end{pmatrix}$ では |A| = 4"
+        self.assertEqual(MT.fix_named(t), t)
+
+
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):
         # "\boldsymbol" や "\tilde" を普通の文字列に書くと、\b（後退）・\t（タブ）になってモデルに壊れた式が届く

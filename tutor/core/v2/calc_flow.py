@@ -80,6 +80,7 @@ def from_text(ctx, text: str, ops_hint: list[str] | None = None) -> dict:
     p = er.candidates[0]
     if p.operation == "unsupported" and hint_op:
         p = p.model_copy(update={"operation": hint_op})
+    p = _with_method(p, text)
     chk = validate_extraction(p, text)
     needs, hint = chk.needs_confirmation, chk.confirmation_hint
     codes = [i.code for i in chk.issues]
@@ -92,6 +93,7 @@ def from_text(ctx, text: str, ops_hint: list[str] | None = None) -> dict:
             p = best
             if p.operation == "unsupported" and hint_op:
                 p = p.model_copy(update={"operation": hint_op})
+            p = _with_method(p, text)
             chk = validate_extraction(p, text)
             codes = [i.code for i in chk.issues]
             needs = vchk.needs_confirmation or chk.needs_confirmation
@@ -103,6 +105,17 @@ def from_text(ctx, text: str, ops_hint: list[str] | None = None) -> dict:
     if needs:
         return confirm_matrix(ctx, p, text, hint)
     return from_problem(ctx, p, text)
+
+
+def _with_method(p: ExtractedProblem, text: str) -> ExtractedProblem:
+    """学生が書いた解き方（クラメル・逆行列を使って・余因子で など）を、読み取った問題に必ず入れる
+    （LLM の書き出しが方法を落とすと、「クラメルの公式で解いて」を掃き出し法で解いていた：新しい 60 問）。"""
+    from calc.parse_text import detect_method_hint
+
+    hint = detect_method_hint(text or "")
+    if hint and hint != p.method_hint and not (hint == "cofactor" and p.operation not in ("det", "inverse")):
+        return p.model_copy(update={"method_hint": hint})
+    return p
 
 
 def confirm_matrix(ctx, p: ExtractedProblem, text: str, hint: str) -> dict:

@@ -532,6 +532,75 @@ def subspace_basis(equations, n: int) -> Tool:
                 check="どの基底のベクトルも条件の式を満たす" if ok else "", ok=ok, echo=",\\ ".join(eqs))
 
 
+def unit_vector(a) -> Tool:
+    v = [_q(c) for c in a]
+    n = sp.sqrt(sum(c * c for c in v))
+    if n == 0:
+        raise ValueError("zero vector")
+    u = [sp.nsimplify(c / n) for c in v]
+    steps = [_step("大きさを求める", [" + ".join(f"{_p(c)}²" for c in v) + f" = {_t(n ** 2)}", f"|a| = {_t(n)}"]),
+             _step("各成分を大きさで割る", [f"{_vt(v)} / {_t(n)} = {_vt(u)}"])]
+    ok = sp.simplify(sum(c * c for c in u) - 1) == 0
+    return Tool(answer=f"$${_vl(u)}$$ です（$\\frac{{\\boldsymbol{{a}}}}{{|\\boldsymbol{{a}}|}}$）。",
+                method="同じ向きで大きさ 1 のベクトル（単位ベクトル）は、$\\boldsymbol{a}$ をその大きさ $|\\boldsymbol{a}|$ で割って求めます。",
+                steps=steps, why="正の数で割っても向きは変わらず、大きさだけが 1 になります。",
+                check=f"求めたベクトルの成分の 2 乗の和は 1 になる" if ok else "", ok=ok, echo=f"\\boldsymbol{{a}} = {_vl(v)}")
+
+
+def solve_param(condition: str, vectors, param: str = "k") -> Tool:
+    """文字を含むベクトルの条件：dependent（1 次従属）／ perpendicular（垂直）／ parallel（平行）になる文字の値。"""
+    sym = sp.Symbol(param)
+    V = [[sp.sympify(str(c).replace("−", "-"), locals={param: sym}) for c in v] for v in vectors]
+    steps = []
+    if condition == "perpendicular":
+        if len(V) != 2:
+            raise ValueError("need 2 vectors")
+        expr = sp.expand(sum(x * y for x, y in zip(*V)))
+        steps.append(_step("垂直 ⇔ 内積が 0（どちらも 0 ベクトルでない）", [" + ".join(f"{_p(x)}×{_p(y)}" for x, y in zip(*V)) + f" = {_t(expr)}"]))
+        what, why = "垂直", "0 でない 2 つのベクトルが垂直になるのは、内積が 0 のときです。"
+    elif condition in ("dependent", "parallel"):
+        M = sp.Matrix(V).T
+        if M.rows != M.cols:
+            raise ValueError("square only")
+        expr = sp.expand(M.det())
+        steps.append(_step("ベクトルを列に並べた行列の行列式", [f"= {_t(expr)}"], _ml(M)))
+        what = "1 次従属" if condition == "dependent" else "平行（1 次従属）"
+        why = "ベクトルを並べた正方行列の行列式が 0 になるのは、ベクトルが 1 次従属のときです（定理4.2）。"
+    else:
+        raise ValueError(condition)
+    sols = sp.solve(sp.Eq(expr, 0), sym)
+    if not sols:
+        raise ValueError("no solution")
+    steps.append(_step(f"{_t(expr)} = 0 を解く", [f"{param} = " + ", ".join(_t(x) for x in sols)]))
+    ok = all(sp.simplify(expr.subs(sym, x)) == 0 for x in sols)
+    vals = ",\\ ".join(_l(x) for x in sols)
+    return Tool(answer=f"${param} = {vals}$ のとき{what}になります。",
+                method=("内積を文字の式で計算して、0 になる値を求めます。" if condition == "perpendicular"
+                        else "ベクトルを列に並べた行列の行列式を文字の式で計算し、0 になる値を求めます。"),
+                steps=steps, why=why, check=f"{param} = " + ", ".join(_t(x) for x in sols) + " を代入すると 0 になる" if ok else "", ok=ok)
+
+
+def kernel_image(A) -> Tool:
+    """f(x) = Ax の核 ker f と像 Im f（次元と基底）。"""
+    M = sp.Matrix([[_q(c) for c in r] for r in A])
+    R, piv = M.rref()
+    r = len(piv)
+    ker = [v * sp.lcm([sp.fraction(c)[1] for c in v]) for v in M.nullspace()]
+    im = [M.col(j) for j in piv]
+    steps = [_step("掃き出して階段形にし、階数を求める", [f"階数 = {r}（0 でない行の数）"], _ml(R)),
+             _step("dim Im f = 階数、dim ker f = 列の数 − 階数", [f"dim Im f = {r}", f"dim ker f = {M.cols} − {r} = {M.cols - r}"]),
+             _step("ker f の基底：Ax = 0 の解をパラメータのベクトルで表す", [", ".join(_vt(list(v)) for v in ker) or "（0 だけ）"]),
+             _step("Im f の基底：階段形で先頭の 1 がある列を、もとの行列から取る", [", ".join(_vt(list(v)) for v in im)])]
+    ok = all((M * v).is_zero_matrix for v in ker) and r + len(ker) == M.cols
+    kb = ",\\ ".join(_vl(list(v)) for v in ker) or "\\boldsymbol{0}"
+    ib = ",\\ ".join(_vl(list(v)) for v in im)
+    return Tool(answer=f"$\\dim \\mathrm{{Ker}}\\, f = {M.cols - r}$、$\\dim \\mathrm{{Im}}\\, f = {r}$ です。基底の 1 つは、Ker f が $${kb}$$ Im f が $${ib}$$ です。",
+                method="行列を掃き出して階数を求め、核（$A\\boldsymbol{x} = \\boldsymbol{0}$ の解）と像（列ベクトルの 1 次結合）の基底を読み取ります。",
+                steps=steps, why="Im f は A の列ベクトルで張られるので、その次元は階数です。Ker f は Ax = 0 の解の全体で、自由に選べる未知数の数（列の数 − 階数）が次元になります（次元定理）。",
+                check=f"Ker f の基底を A に掛けると 0 になり、{r} + {len(ker)} = {M.cols}（列の数）が成り立つ" if ok else "", ok=ok,
+                echo=f"A = {_ml(M)}")
+
+
 # ---------------------------------------------------------------------------
 # モデルに選ばせる（どの計算か・入力の数だけ）
 # ---------------------------------------------------------------------------
@@ -549,6 +618,9 @@ TOOLS = {
     "complex_calc": (complex_calc, "複素数の計算（(1+i)^6、(2+3i)(1-i)、1/(1+i) など）。args: {\"expr\": \"(1+i)^6\"}"),
     "conic": (conic, "2 次曲線の式 a x^2 + (xy の係数) xy + c y^2 + d x + e y + f = 0 の種類と標準形。args: {\"x2\": 1, \"xy\": 0, \"y2\": 4, \"x\": -2, \"y\": 8, \"c\": 1}（右辺を 0 にした形の係数）"),
     "conic_from_foci": (conic_from_foci, "焦点から 2 次曲線の式。args: {\"kind\": \"ellipse\"|\"hyperbola\"|\"parabola\", \"c\": 3（焦点 (±c, 0)。放物線は焦点 (c, 0)、準線 x = −c）, \"value\": 10（楕円は距離の和、双曲線は距離の差。放物線は null）, \"axis\": \"x\"}"),
+    "unit_vector": (unit_vector, "同じ向きで大きさ 1 のベクトル（単位ベクトル）。args: {\"a\": [3,-4]}"),
+    "solve_param": (solve_param, "文字を含むベクトルが 1 次従属・垂直・平行になる文字の値。args: {\"condition\": \"dependent\"|\"perpendicular\"|\"parallel\", \"vectors\": [[1,2],[3,\"k\"]], \"param\": \"k\"}"),
+    "kernel_image": (kernel_image, "行列 A で表される線形写像 f(x) = Ax の核 Ker f と像 Im f の次元・基底。args: {\"A\": [[1,2,3],[2,4,6]]}"),
     "subspace_basis": (subspace_basis, "条件の式で表された部分空間の基底と次元。args: {\"equations\": [[1,-1,2]]（各式の係数。右辺は 0）, \"n\": 3}"),
 }
 
@@ -565,7 +637,7 @@ SCHEMA = {"type": "object", "properties": {"tool": {"type": "string", "enum": ["
 
 # 計算になりそうな質問（数があって、求める言い方）。理由・意味の質問はモデルに選ばせない
 _NUMS = re.compile(r"\d|[(（]\s*[-−]?\d")
-_ASK = re.compile(r"求め|計算|は？|は\?|いくつ|どこ|どんな曲線|どんな図形|基底|次元|なす角|角度|方程式|式は|交点|移る|移され|像|余因子|表現行列|を出して|教えて")
+_ASK = re.compile(r"求め|計算|は？|は\?|いくつ|出したい|求めたい|知りたい|ker|Ker|Im|核|像|なに[？?]|何[？?]|になる\s*[a-zA-Z]|ってなに|って何|どこ|どんな曲線|どんな図形|基底|次元|なす角|角度|方程式|式は|交点|移る|移され|像|余因子|表現行列|を出して|教えて")
 _CONCEPT = re.compile(r"なんで|なぜ|どうして|理由|どういう(?:こと|意味)|意味|って何|とは|どうやって|どうすれば|方法|手順|やり方|求め方")
 
 

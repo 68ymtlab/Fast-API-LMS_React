@@ -107,15 +107,17 @@ def linmap_plan(A: list[list[str]], where: str) -> dict | None:
     if r.special_case != "none":
         return None
     d = Fraction(str((r.structured or {}).get("det", "0")).replace("−", "-"))
+    # 図の行列を「A」と呼ばない。本文で別の行列を A と呼ぶと、「|A| = 3」が本文の A の値に読めた（116 問の監査：|A| = 0 の行列の話の中で）
+    M = "図の行列 (" + " / ".join(" ".join(_num(x) for x in row) for row in A) + ")"
     if d > 0:
-        look = "E から A へ変わるとき、正方形がどう変形して、面積が何倍になるか"
-        learn = f"面積の倍率が det A = {_num(d)} で、F の字の向きはそのまま"
+        look = f"E から{M}へ変わるとき、正方形がどう変形して、面積が何倍になるか"
+        learn = f"{M}の行列式は {_num(d)} で、面積は {_num(d)} 倍、F の字の向きはそのまま"
     elif d < 0:
-        look = "E から A へ変わる途中で、面積が 0 を通って F の字が裏返るところ"
-        learn = f"det A = {_num(d)} の負の符号は、図形が裏返ることを表し、面積の倍率は |det A| = {_num(abs(d))}"
+        look = f"E から{M}へ変わる途中で、面積が 0 を通って F の字が裏返るところ"
+        learn = f"{M}の行列式 {_num(d)} の負の符号は、図形が裏返ることを表し、面積の倍率は絶対値の {_num(abs(d))}"
     else:
-        look = "E から A へ変わるとき、正方形が最後に線につぶれるところ"
-        learn = "det A = 0 のとき図形は線につぶれ、面積が 0 になる（もとに戻せないので逆行列がない）"
+        look = f"E から{M}へ変わるとき、正方形が最後に線につぶれるところ"
+        learn = f"{M}の行列式は 0 で、図形は線につぶれ、面積が 0 になる（もとに戻せないので逆行列がない）"
     fig = FT.linmap(A, "minimal")
     nums = [x for row in A for x in row] + [str(d), str(abs(d))]
     cap = f"{_mtext(A)}、det A = {_num(d)}。E から A へ少しずつ変えて、正方形の形と det（面積の倍率）の変化を見る図。"

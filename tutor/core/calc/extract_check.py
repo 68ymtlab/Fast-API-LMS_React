@@ -314,6 +314,7 @@ def _split_rows(text: str) -> list[str]:
 
 def _check_digits(p: ExtractedProblem, text: str) -> str | None:
     """None：一致。文字列：確認の文。"""
+    text = re.sub(r"\d+(?:\.\d+)?\s*(?:°|度)", " ", text)  # 「90°回転の行列 […]」の 90 は成分ではない
     if p.operation == "solve" and "=" in _prep(text):
         res = _check_equations(p, text)
         if res is not None:

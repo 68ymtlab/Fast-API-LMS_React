@@ -57,6 +57,47 @@ class ValueTests(unittest.TestCase):
         self.assertIn("（検算：", t)
 
 
+class HeldOutToolTests(unittest.TestCase):
+    """新しい 60 問で答えられなかった計算。"""
+
+    def test_kernel_image(self):
+        r = run("kernel_image", A=[[1, 2, 3], [2, 4, 6]])
+        self.assertIn("\\dim \\mathrm{Ker}\\, f = 2", r.answer)
+        self.assertIn("\\dim \\mathrm{Im}\\, f = 1", r.answer)
+
+    def test_unit_vector_and_parameters(self):
+        self.assertIn("\\frac{3}{5}", run("unit_vector", a=[3, -4]).answer)
+        self.assertIn("k = 6", run("solve_param", condition="dependent", vectors=[[1, 2], [3, "k"]], param="k").answer)
+        self.assertIn("k = 3", run("solve_param", condition="dependent", vectors=[[1, 2, 1], [2, "k", 1], [0, 1, 1]], param="k").answer)
+        self.assertIn("t = \\frac{2}{3}", run("solve_param", condition="perpendicular", vectors=[[2, -1, 3], [1, 4, "t"]], param="t").answer)
+
+
+class MethodTests(unittest.TestCase):
+    def test_requested_methods(self):
+        from calc.engine import compute
+        from calc.schema import ExtractedProblem as E
+        r = compute(E(operation="solve", matrices={"A": [["2", "3"], ["1", "-1"]]}, vectors={"b": ["1", "3"]}, method_hint="cramer"))
+        self.assertEqual((r.structured["method"], r.answer), ("cramer", "x = 2, y = −1"))
+        r = compute(E(operation="solve", matrices={"A": [["3", "1"], ["5", "2"]]}, vectors={"b": ["5", "8"]}, method_hint="inverse_method"))
+        self.assertEqual((r.structured["method"], r.answer), ("inverse_method", "x = 2, y = −1"))
+        r = compute(E(operation="inverse", matrices={"A": [["1", "3", "-2"], ["2", "1", "1"], ["1", "0", "2"]]}, method_hint="cofactor"))
+        self.assertEqual(r.structured["method"], "cofactor")
+        self.assertTrue(all(c.ok for c in r.checks))
+
+    def test_method_words(self):
+        from calc.parse_text import detect_method_hint
+        self.assertEqual(detect_method_hint("クラメルの公式で解いて"), "cramer")
+        self.assertEqual(detect_method_hint("逆行列を使って解いて"), "inverse_method")
+
+
+class RouteTests(unittest.TestCase):
+    def test_routes(self):
+        from v2.router import rule_route
+        self.assertEqual(rule_route("[[1,2,3],[4,5,6]] に [[1,0],[2,1],[0,3]] を右からかけると？")["operations"], ["product"])
+        self.assertIsNone(rule_route("対角化したあと答えが合ってるか確かめたい。P⁻¹ を毎回計算しないとだめ？"))
+        self.assertEqual(rule_route("[[1,2],[3,4]] の逆行列を計算して")["operations"], ["inverse"])
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

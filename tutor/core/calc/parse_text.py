@@ -381,7 +381,7 @@ _OP_RULES: list[tuple[Operation, str, str | None]] = [
     ("cross", r"外積|cross\s+product|ベクトル積", None),
     ("norm", r"大きさ|ノルム|(?<![a-z])norm(?![a-z])|長さ", None),
     ("power", r"\d+\s*乗|[nｎ]\s*乗|累乗|べき乗|\^\s*\{?\s*(?:\d+|n)\s*\}?", r"べき"),
-    ("product", r"(?<![内外量面体ー])積(?!分)|(?<![a-z])product(?![a-z])|掛け",
+    ("product", r"(?<![内外量面体ー])積(?!分)|(?<![a-z])product(?![a-z])|掛け|(?:右|左)から\s*かけ|をかけ(?:ると|て|た)",
      r"どこに移|に移される|に移る|写される|の像"),  # 「1次変換で点 (1, −2) はどこに移る？」は行列とベクトルの積
     ("lu", r"(?<![a-z])lu\s*(?:分解|decomposition|factori[sz]ation)", None),
     ("gram_schmidt", r"グラム|シュミット|gram|schmidt|直交化", None),
@@ -445,6 +445,10 @@ def detect_method_hint(text: str) -> str | None:
     norm = normalize_text(text)
     if re.search(r"サラス|sarrus", norm, re.I):
         return "sarrus"
+    if re.search(r"クラメル|cramer", norm, re.I):             # 「クラメルの公式で解いて」
+        return "cramer"
+    if re.search(r"逆行列\s*(?:を|で)?\s*(?:使|用|利用)|逆行列\s*で\s*解", norm):  # 「逆行列を使って解いて」
+        return "inverse_method"
     if re.search(r"余因子|cofactor", norm, re.I):
         return "cofactor"
     if re.search(r"三角|triangular", norm, re.I):          # 「上三角にして」→ 上三角にして対角成分を掛ける方法

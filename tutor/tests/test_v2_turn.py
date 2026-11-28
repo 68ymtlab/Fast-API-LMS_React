@@ -545,10 +545,18 @@ class RouterAndErrorTests(unittest.TestCase):
         self.assertEqual(llm.tasks(), [])
 
     def test_off_topic_short(self):
-        llm = FakeLLM(classify=classify_json(is_linear_algebra=False, goal="other"))
-        resp, _ = handle_turn({}, {"text": "おすすめの映画は？"}, deps(llm))
+        llm = FakeLLM(classify=classify_json(is_linear_algebra=False, goal="other", search_query="おすすめの映画"))
+        # 教科書に近い塊が無い（偽の検索は何にでも高い点を返すので、この質問では空にする）
+        resp, _ = handle_turn({}, {"text": "おすすめの映画は？"}, deps(llm, FakeSearcher(empty_for=("映画",))))
         self.assertEqual(resp["kind"], "short")
         self.assertEqual(resp["debug"]["route"], "other")
+
+    def test_off_topic_rescued_when_textbook_has_it(self):
+        # 「a + b = b + a ってなんで？」を線形代数ではないと判定しても、教科書に近い塊があれば答える
+        llm = FakeLLM(classify=classify_json(is_linear_algebra=False, goal="reason"))
+        resp, _ = handle_turn({}, {"text": "a+b=b+a ってなんで成り立つの？"}, deps(llm))
+        self.assertNotEqual(resp["kind"], "short")
+        self.assertIn("offtopic_rescued", resp["debug"])
 
     def test_llm_down_is_error_and_state_unchanged(self):
         req = httpx.Request("POST", "http://x/v1/chat/completions")

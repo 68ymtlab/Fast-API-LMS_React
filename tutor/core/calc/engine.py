@@ -303,6 +303,21 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
                 before=A, after=inv, value=fmt(d))
         return inv
 
+    if p.method_hint == "cofactor" and n <= 4:
+        Mx = sp.Matrix(A)
+        cof = [[simp((-1) ** (i + j) * Mx.minor_submatrix(i, j).det()) for j in range(n)] for i in range(n)]
+        rec.add("行列式 |A| を計算する（0 でないので逆行列がある）", before=A, value=fmt(d), ops=[f"|A| = {disp(d)}"])
+        rec.add("すべての余因子 ã_ij を計算する", ops=[f"ã_{i + 1}{j + 1} = {disp(cof[i][j])}" for i in range(n) for j in range(n)])
+        adj = [[cof[j][i] for j in range(n)] for i in range(n)]
+        rec.add("余因子を転置の位置に並べる（(i, j) 成分に ã_ji）", after=adj)
+        inv = [[simp(x / d) for x in row] for row in adj]
+        rec.add("|A| で割る：A⁻¹ = (1/|A|)(ã_ji)", after=inv)
+        ok = _mat_eq(sp.Matrix(A) * sp.Matrix(inv), sp.eye(n))
+        return CalcResult(
+            operation="inverse", answer=f"{name}⁻¹ = {disp_mat(inv)}（|{name}| = {disp(d)}）",
+            answer_latex=rf"{name}^{{-1}} = {latex_mat(inv)}", steps=rec.steps,
+            checks=[Check(method="A·A^{-1}=E", ok=ok, detail="A と求めた逆行列の積が単位行列 E になる" if ok else "積が E にならない")],
+            structured={"inverse": str_mat(inv), "det": fmt(d), "method": "cofactor"})
     if n == 2 and p.method_hint == "formula":
         formula_step()
     rec.add("(A | E) をつくる", before=A, after=aug)
@@ -356,6 +371,44 @@ def _classify(A, b) -> dict:
     return {"type": "infinite", "free": m - len(piv)}
 
 
+def _solve_by_method(A, b, method: str) -> CalcResult | None:
+    """クラメルの公式／逆行列で解く（係数行列が正則なときだけ。正則でなければ None でいつもの掃き出し）。"""
+    n = len(A)
+    M = sp.Matrix(A)
+    d = simp(M.det())
+    if d == 0:
+        return None
+    names = var_names(n)
+    rec = Recorder()
+    if method == "cramer":
+        rec.add("係数行列の行列式 |A| を計算する", before=A, value=fmt(d), ops=[f"|A| = {disp(d)}"])
+        sol = []
+        for j in range(n):
+            Aj = [[b[i] if k == j else A[i][k] for k in range(n)] for i in range(n)]
+            dj = simp(sp.Matrix(Aj).det())
+            sol.append(simp(dj / d))
+            rec.add(f"{j + 1}列目を右辺に置きかえた行列式 |A_{j + 1}|", before=Aj, value=fmt(dj),
+                    ops=[f"|A_{j + 1}| = {disp(dj)}", f"{names[j]} = |A_{j + 1}| / |A| = {disp(dj)} / {paren(d)} = {disp(sol[-1])}"])
+    else:
+        inv = (M.inv()).applyfunc(simp)
+        rec.add("係数行列の逆行列 A⁻¹ を求める（|A| ≠ 0 なので逆行列がある）", before=A, after=inv.tolist(), ops=[f"|A| = {disp(d)}"])
+        x = (inv * sp.Matrix(b)).applyfunc(simp)
+        sol = list(x)
+        rec.add("x = A⁻¹b を計算する", after=[[c] for c in sol],
+                ops=[f"{names[i]} = " + " + ".join(f"{paren(inv[i, k])}×{paren(b[k])}" for k in range(n)) + f" = {disp(sol[i])}"
+                     for i in range(n)])
+    resid = (M * sp.Matrix(sol) - sp.Matrix(b)).applyfunc(simp)
+    ok = all(v == 0 for v in resid)
+    sol_txt = ", ".join(f"{v} = {disp(s_)}" for v, s_ in zip(names, sol))
+    return CalcResult(operation="solve", answer=sol_txt,
+                      answer_latex=r",\ ".join(f"{v} = {sp.latex(s_)}" for v, s_ in zip(names, sol)),
+                      steps=rec.steps,
+                      checks=[Check(method="substitute", ok=ok,
+                                    detail="解をもとの方程式に代入すると、すべての式が成り立つ" if ok else "代入すると成り立たない式がある")],
+                      structured={"variables": names, "method": method,
+                                  "solution": {"type": "unique", "particular": [fmt(v) for v in sol], "basis": []}})
+
+
 def _op_solve(p: ExtractedProblem) -> CalcResult:
     parts = system_parts(p)
     if parts is None:
@@ -367,6 +420,10 @@ def _op_solve(p: ExtractedProblem) -> CalcResult:
     if len(b) != n:
         raise _Stop("unsupported", f"係数行列は {n} 行ですが、右辺は {len(b)} 個です。大きさが合いません。",
                     {"error": "size_mismatch"})
+    if p.method_hint in ("cramer", "inverse_method") and n == m:
+        special = _solve_by_method(A, b, p.method_hint)
+        if special is not None:
+            return special
     rec = Recorder()
     R, piv, bad = _solve_core(A, b, rec)
     names = var_names(m)

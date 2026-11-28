@@ -45,6 +45,7 @@ MSG_GREETING = "こんにちは。線形代数の質問をどうぞ。行列を�
 MSG_OFFTOPIC = "ここでは線形代数の質問に答えています。行列・ベクトル・行列式・固有値などについて聞いてください。"
 MSG_EMPTY = "質問を入力してください。"
 MSG_TOO_LONG = "長いので、質問を1つに絞ってもらえますか。"
+OFFTOPIC_RESCUE_SCORE = 0.5  # 線形代数でないと判定されても、教科書の塊がこの点数以上なら答える
 MSG_CHECK_WORK = ("計算を確かめるので、元の行列（または式）と、あなたの途中式・答えを書いて送ってください。"
                   "行列だけ送ってもらえれば、計算の手順も示します。")
 # 「教科書のどこにもない」とは言わない（検索で見つからなかっただけのこともある）。探した結果として伝える
@@ -255,6 +256,7 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
         resp["text_md"] = MT.textbook_terms(resp["text_md"])  # ランク→階数、\det A → |A| など
         fixed: list = []
         resp["text_md"] = MT.fix_products(resp["text_md"], fixed)  # モデルが自分で計算した行列の積の誤りを直す
+        resp["text_md"] = MT.fix_named(resp["text_md"], fixed)  # 名前を付けた行列の BA・|A|・A⁻¹ の値も確かめる
         if fixed:
             ctx.debug["fixed_products"] = fixed
         try:
@@ -370,6 +372,11 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         if r == "short":
             return ctx.short(MSG_EMPTY if rr["reason"] == "empty" else MSG_GREETING, rr["reason"])
         if r == "calc":
+            if re.search(r"[(（,，]\s*[−-]?\s*[a-zA-Z]\s*[,，)）]", text) and CTL.looks_like(text):
+                # 「(1,2) と (3,k) が 1 次従属になる k は？」：文字を含むベクトルは行列の計算エンジンでは扱えない
+                tool = _try_tools(ctx, text)
+                if tool:
+                    return tool
             return CF.from_text(ctx, text, rr.get("operations"))
         if r == "request_input":
             return CF.request_input(ctx, rr["operations"][0])
@@ -388,9 +395,18 @@ def _route_text(ctx: Ctx, text: str) -> dict:
     if tj.get("social"):
         return ctx.short(MSG_GREETING, "social")
     if not tj.get("is_linear_algebra", True):
-        return ctx.short(MSG_OFFTOPIC, "off_topic")
+        # 「a + b = b + a ってなんで？」を線形代数ではないと断っていた（新しい 60 問）。教科書に近い塊があれば答える
+        # 質問そのままより、判定が作った検索語（「ベクトルの和 交換法則」など）のほうが教科書と結びつく
+        top = ctx.retrieve(tj.get("search_query") or text, top_k=1)["results"]
+        if not top or float(top[0].get("rerank_score") or 0) < OFFTOPIC_RESCUE_SCORE:
+            return ctx.short(MSG_OFFTOPIC, "off_topic")
+        ctx.debug["offtopic_rescued"] = round(float(top[0].get("rerank_score") or 0), 3)
+        tj["is_linear_algebra"] = True
     if tj.get("goal") == "check_work" and not tj.get("has_concrete_object"):
-        return ctx.short(MSG_CHECK_WORK, "check_work_without_object")
+        if re.search(r"答え|途中|解いた|計算した|やってみた|出た|になった|合ってる|あってる", text):
+            return ctx.short(MSG_CHECK_WORK, "check_work_without_object")
+        # 「サラスの方法って、斜めの線は全部プラスで足せばいいんだよね？」は、やり方の理解を確かめる質問（理由の回答にする）
+        tj["goal"] = "reason"
 
     ok, why = CL.gate(st, tj, text)
     if ok and tj.get("term_only"):

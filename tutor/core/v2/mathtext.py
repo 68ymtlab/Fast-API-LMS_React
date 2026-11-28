@@ -155,3 +155,107 @@ def _plain_terms(t: str) -> str:
     for a, b in _TERMS:
         t = t.replace(a, b)
     return _DET_TEXT.sub(lambda k: f"|{k.group(1)}|", t)
+
+
+# ---------------------------------------------------------------------------
+# 本文で名前を付けた数の行列について書いた値を確かめる（116 問の監査：BA の成分・|A| の値を誤った）
+# 「A = (…)」「B = (…)」と定めたあとの「BA = (…)」「|A| = k」「A^{-1} = (…)」を計算し直し、違えば正しい値に置きかえる。
+# 同じ名前を違う行列で 2 回定めていたら、その名前は確かめない（どちらの話か分からない）
+# ---------------------------------------------------------------------------
+
+_DEF = re.compile(r"(?<![A-Za-z\\])([A-Z])\s*=\s*\\begin\{([pbv]?matrix)\}(.*?)\\end\{\2\}", re.S)
+_PROD_CLAIM = re.compile(r"(?<![A-Za-z\\{])([A-Z])\s*([A-Z])\s*=\s*\\begin\{([pbv]?matrix)\}(.*?)\\end\{\3\}", re.S)
+_INV_CLAIM = re.compile(r"(?<![A-Za-z\\{])([A-Z])\^\{?\s*-\s*1\s*\}?\s*=\s*\\begin\{([pbv]?matrix)\}(.*?)\\end\{\2\}", re.S)
+_DET_CLAIM = re.compile(r"\|\s*([A-Z])\s*\|\s*=\s*(-?\s*\d+(?:/\d+)?)(?![\d/.])")
+
+
+def _mat_md(kind: str, M) -> str:
+    return f"\\begin{{{kind}}}" + " \\\\ ".join(" & ".join(_fmt(x) for x in row) for row in M) + f"\\end{{{kind}}}"
+
+
+def _mul(A, B):
+    return [[sum(A[i][k] * B[k][j] for k in range(len(B))) for j in range(len(B[0]))] for i in range(len(A))]
+
+
+def _det(M):
+    from fractions import Fraction
+    n = len(M)
+    if n == 1:
+        return M[0][0]
+    if n == 2:
+        return M[0][0] * M[1][1] - M[0][1] * M[1][0]
+    return sum((-1) ** j * M[0][j] * _det([r[:j] + r[j + 1:] for r in M[1:]]) for j in range(n)) if n <= 4 else Fraction(0)
+
+
+def _inv(M):
+    from fractions import Fraction
+    n = len(M)
+    aug = [list(map(Fraction, r)) + [Fraction(int(i == j)) for j in range(n)] for i, r in enumerate(M)]
+    for c in range(n):
+        p = next((r for r in range(c, n) if aug[r][c] != 0), None)
+        if p is None:
+            return None
+        aug[c], aug[p] = aug[p], aug[c]
+        pv = aug[c][c]
+        aug[c] = [x / pv for x in aug[c]]
+        for r in range(n):
+            if r != c and aug[r][c] != 0:
+                f = aug[r][c]
+                aug[r] = [x - f * y for x, y in zip(aug[r], aug[c])]
+    return [row[n:] for row in aug]
+
+
+def fix_named(text: str, log: list | None = None) -> str:
+    if not text or "matrix" not in text:
+        return text
+    defs: dict = {}
+    bad_names = set()
+    for m in _DEF.finditer(text):
+        M = _num_matrix(m.group(3))
+        if M is None:
+            continue
+        name = m.group(1)
+        if name in defs and defs[name] != M:
+            bad_names.add(name)
+        defs.setdefault(name, M)
+    for n in bad_names:
+        defs.pop(n, None)
+    if not defs:
+        return text
+    edits = []  # (start, end, new)
+    for m in _PROD_CLAIM.finditer(text):
+        X, Y = m.group(1), m.group(2)
+        C = _num_matrix(m.group(4))
+        if X in defs and Y in defs and C is not None and len(defs[X][0]) == len(defs[Y]):
+            P = _mul(defs[X], defs[Y])
+            if [len(P), len(P[0])] == [len(C), len(C[0])] and P != C:
+                s, e = m.span(4)
+                edits.append((m.start(3) - len("\\begin{"), m.end(), f"{_mat_md(m.group(3), P)}"))
+                if log is not None:
+                    log.append({"claim": f"{X}{Y}", "wrote": m.group(4)[:60], "fixed": str(P)})
+    for m in _INV_CLAIM.finditer(text):
+        X = m.group(1)
+        C = _num_matrix(m.group(3))
+        if X in defs and C is not None and len(defs[X]) == len(defs[X][0]):
+            P = _inv(defs[X])
+            if P is not None and [len(P), len(P[0])] == [len(C), len(C[0])] and P != C:
+                edits.append((m.start(2) - len("\\begin{"), m.end(), _mat_md(m.group(2), P)))
+                if log is not None:
+                    log.append({"claim": f"{X}^-1", "wrote": m.group(3)[:60], "fixed": str(P)})
+    for m in _DET_CLAIM.finditer(text):
+        X = m.group(1)
+        if X in defs and len(defs[X]) == len(defs[X][0]) <= 4:
+            from fractions import Fraction
+            try:
+                v = Fraction(m.group(2).replace(" ", ""))
+            except ValueError:
+                continue
+            d = _det(defs[X])
+            if d != v:
+                edits.append((m.start(2), m.end(2), _fmt(d) if "\\frac" not in _fmt(d) else str(d)))
+                if log is not None:
+                    log.append({"claim": f"|{X}|", "wrote": m.group(2), "fixed": str(d)})
+    for s, e, new in sorted(edits, reverse=True):
+        # \begin{ の位置から置きかえる（行列全体を入れ替える）
+        text = text[:s] + new + text[e:]
+    return text
