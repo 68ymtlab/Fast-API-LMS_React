@@ -7,7 +7,7 @@
 
 流れ：文に分ける → 確かめる文を選ぶ → 並列に判定 → 誤りの文だけ、理由を添えて書き直させる → 書き直した文をもう一度判定 →
 まだ誤りなら、その文を消す。コードが書いた部分（計算の手順・検算・対比の例・図の文）は確かめない。
-TUTOR_CLAIM_CHECK=0 で止められる。
+既定は止めている（TUTOR_CLAIM_CHECK=1 で動かす）。新しい 60 問では、1 回答あたり 15〜75 秒遅くなるわりに重大な誤りの数は 8 → 8 で減らなかった。
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ _SKIP_LINE = re.compile(r"^\s*(?:（検算：|\*\*ここからは|\[\[fig:|<!--|
 
 
 def enabled() -> bool:
-    return os.environ.get("TUTOR_CLAIM_CHECK", "1") != "0"
+    return os.environ.get("TUTOR_CLAIM_CHECK", "0") == "1"  # 既定は止める：遅くなる（1 回答 +15〜75 秒）わりに、新しい 60 問で重大な誤りが減らなかった
 
 
 def sentences(text: str) -> list[str]:
