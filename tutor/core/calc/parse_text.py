@@ -370,7 +370,7 @@ _OP_RULES: list[tuple[Operation, str, str | None]] = [
     ("diagonalize", r"対角化|diagonali[sz]", None),
     ("eigen", r"固有値|固有ベクトル|固有多項式|固有方程式|eigen", None),
     ("independence", r"[1一]次独立|[1一]次従属|線形独立|線形従属|linearly\s+(?:in)?dependent|independen", None),
-    ("inverse", r"逆行列|inverse|\^\s*\{?\s*-\s*1\s*\}?", None),
+    ("inverse", r"逆行列|逆変換|inverse|\^\s*\{?\s*-\s*1\s*\}?", None),
     ("det", r"行列式|determinant|(?<![a-z])det(?![a-z])", None),
     ("rank", r"階数|ランク|(?<![a-z])rank(?![a-z])", None),
     ("rref", r"簡約化|簡約形|簡約な階段|階段行列|(?<![a-z])rref(?![a-z])|reduced\s+row", r"掃き?出"),
@@ -381,7 +381,8 @@ _OP_RULES: list[tuple[Operation, str, str | None]] = [
     ("cross", r"外積|cross\s+product|ベクトル積", None),
     ("norm", r"大きさ|ノルム|(?<![a-z])norm(?![a-z])|長さ", None),
     ("power", r"\d+\s*乗|[nｎ]\s*乗|累乗|べき乗|\^\s*\{?\s*(?:\d+|n)\s*\}?", r"べき"),
-    ("product", r"(?<![内外量面体ー])積(?!分)|(?<![a-z])product(?![a-z])|掛け", None),
+    ("product", r"(?<![内外量面体ー])積(?!分)|(?<![a-z])product(?![a-z])|掛け",
+     r"どこに移|に移される|に移る|写される|の像"),  # 「1次変換で点 (1, −2) はどこに移る？」は行列とベクトルの積
     ("lu", r"(?<![a-z])lu\s*(?:分解|decomposition|factori[sz]ation)", None),
     ("gram_schmidt", r"グラム|シュミット|gram|schmidt|直交化", None),
     ("cayley_hamilton", r"ケイリー|ケーリー|ハミルトン|cayley|hamilton", None),

@@ -797,6 +797,11 @@ def _op_power(p: ExtractedProblem) -> CalcResult:
 def _op_product(p: ExtractedProblem) -> CalcResult:
     nA, A = _need_main(p)
     sm = second_matrix(p)
+    if sm is None and p.vectors:
+        # 行列とベクトルの積（1次変換で点がどこに移るか）。ベクトルは列ベクトルとして掛ける
+        vname, v = next(iter(p.vectors.items()))
+        if len(v) == _shape(A)[1]:
+            return _op_matvec(nA, A, vname, v)
     if sm is None:
         raise _Stop("unsupported", "積を求める2つ目の行列がありません。", {"error": "missing_object"})
     nB, B = sm[0], _parse_matrix(sm[1], sm[0])
@@ -814,6 +819,22 @@ def _op_product(p: ExtractedProblem) -> CalcResult:
                       answer_latex=rf"{nA}{nB} = {latex_mat(C)}", steps=rec.steps,
                       checks=[Check(method="recompute", ok=ok, detail="sympy の積と一致")],
                       structured={"product": str_mat(C), "shape": [r1, c2]})
+
+
+def _op_matvec(nA: str, A, vname: str, v) -> CalcResult:
+    x = [parse_entry(str(c)) for c in v]
+    y = [simp(sum(parse_entry(str(A[i][k])) * x[k] for k in range(len(x)))) for i in range(len(A))]
+    rec = Recorder()
+    for i in range(len(A)):
+        terms = " + ".join(f"{paren(A[i][k])}×{paren(x[k])}" for k in range(len(x)))
+        rec.add(f"{i + 1} 番目の成分 = {nA} の {i + 1} 行目と {disp_vec(x)} の成分を掛けて足す", [f"{terms} = {disp(y[i])}"],
+                value=fmt(y[i]))
+    ok = _mat_eq([[c] for c in y], sp.Matrix(A) * sp.Matrix([[c] for c in x]))
+    vec = disp_vec(x)
+    return CalcResult(operation="product", answer=f"{nA}{vec} = {disp_vec(y)}（点 {vec} は点 {disp_vec(y)} に移ります）",
+                      answer_latex=rf"{nA}{latex_mat([[c] for c in x])} = {latex_mat([[c] for c in y])}", steps=rec.steps,
+                      checks=[Check(method="recompute", ok=ok, detail="sympy の積と一致")],
+                      structured={"product": [[fmt(c)] for c in y], "shape": [len(A), 1], "vector": vname, "method": "matvec"})
 
 
 def _op_transpose(p: ExtractedProblem) -> CalcResult:

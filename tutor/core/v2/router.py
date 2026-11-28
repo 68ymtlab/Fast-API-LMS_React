@@ -16,6 +16,7 @@ GREETING_RE = re.compile(
 )
 COMPUTE_VERB_RE = re.compile(r"求め|計算し|計算を|計算して|解いて|解け|解きなさい|出して|算出|やって")
 PROCEDURE_MARK_RE = re.compile(r"どうやって|どうやる|どうすれば|どうする|どのように|どうやったら|求め方|計算方法|方法|手順|やり方|仕方|とは|って何|ってなに|意味|なぜ|どうして|理由|違い|定義|どういう|なんで")
+CONCEPT_MARK_RE = re.compile(r"なんで|なぜ|どうして|理由|どういう(?:こと|意味)|意味|って何|ってなに|とは|どっち|どちら|決まる|正解|違い")
 NO_CLARIFY_RE = re.compile(r"答えだけ|おまかせ|お任せ|早く|はやく|結論だけ")
 
 
@@ -34,6 +35,10 @@ def rule_route(text: str) -> dict | None:
     ops = detect_operations(text)
     has_matrix = bool(sc.matrices) or (bool(sc.vectors) and bool(ops))
     equations = parse_equations(text) if ("=" in t) else None
+    if (has_matrix or (ops and equations)) and CONCEPT_MARK_RE.search(t) and not COMPUTE_VERB_RE.search(t):
+        # 行列やベクトルが書いてあっても、理由・意味を聞く質問は計算ではない（「回転の行列が […] になるのはなんで？」
+        # 「(1,−2) と (2,−4) どっちが正解？」を計算に回して「何を求めますか？」と聞き返していた）
+        return None
     if has_matrix or (ops and equations):
         if ops:
             return {"route": "calc", "reason": "matrix_and_operation", "operations": ops}
