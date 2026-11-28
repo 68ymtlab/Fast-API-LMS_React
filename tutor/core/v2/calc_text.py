@@ -61,7 +61,7 @@ POLICY: dict[tuple[str, str | None], tuple[str, str, str]] = {
         "固有方程式 $|A - \\lambda E| = 0$ を解いて固有値を求め、固有値ごとに $(A - \\lambda E)\\boldsymbol{x} = \\boldsymbol{0}$ を解きます。",
         "固有ベクトルは $(A - \\lambda E)\\boldsymbol{x} = \\boldsymbol{0}$ の $\\boldsymbol{0}$ でない解です。"
         "そのような解があるのは $|A - \\lambda E| = 0$ のときだけなので、まずこの式から $\\lambda$ を決めます。"
-        "次に、変形した行列を式に直すと（画面の手順の「式にすると」）、固有ベクトルが読み取れます。",
+        "次に、変形した行列を式に直すと（上の手順の「式にすると」）、固有ベクトルが読み取れます。",
         "固有値は、固有ベクトルの方向にどれだけ伸び縮みするか（負なら逆向き）を表す倍率です。",
     ),
     ("diagonalize", None): (
@@ -134,26 +134,30 @@ def _answer_block(res) -> str:
     return ans if ans.endswith(("。", "）")) else ans + "。"
 
 
+STEPS_MARK = "<!-- steps -->"  # 画面はここに計算手順を入れる（LMS の画面もプレイグラウンドも対応）
+
+
 def compose(problem, res, ph: dict) -> str:
-    """答え → 方針となぜ → 意味 → 検算。"""
+    """答え → 方針 →（画面の計算手順）→ なぜこの手順か → 意味 → 検算。
+    比較 10 回目で「答えのあとに一般論と検算が来て、手順がいちばん最後なので読みにくい」と言われた。
+    方針の 1 文のすぐあとに手順を置き、理由と検算は手順を見たあとに読む形にする。"""
     pol = _policy(res)
     if pol and (res.operation, res.special_case) in SPECIAL_POLICY:
         pol = (SPECIAL_POLICY[(res.operation, res.special_case)], "", "")
-    parts = [_answer_block(res)]
-    body = []
+    before = [_answer_block(res)]
+    after = []
     if pol and res.special_case != "no_inverse":  # 逆行列がないときは、掃き出しの方針は要らない
-        body.append(pol[0])
+        before.append(pol[0])
         if pol[1] and res.special_case in ("none", "infinite_solutions"):
-            body.append(pol[1])
+            after.append(pol[1])
     sp = SPECIAL.get(res.special_case)
     if sp:
-        body.append(sp)
-    if body:
-        parts.append("".join(body))
+        after.append(sp)
     if pol and pol[2] and res.special_case == "none":
-        parts.append(pol[2])
+        after.append(pol[2])
     check = (ph.get("check") or ("", ""))[0]
     if check:
-        parts.append(check)
-    text = "\n\n".join(p for p in parts if p)
+        after.append(check)
+    parts = [p for p in before if p] + ([STEPS_MARK] if res.steps else []) + [p for p in after if p]
+    text = "\n\n".join(parts)
     return re.sub(r"\n{3,}", "\n\n", text).strip()

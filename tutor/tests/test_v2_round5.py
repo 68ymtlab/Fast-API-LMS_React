@@ -118,6 +118,13 @@ class ComposedCalcTextTests(unittest.TestCase):
         self.assertIn("A(1, 1) = (3, 3) = 3 × (1, 1)", text)
         self.assertNotIn("単位行列を引", text)
 
+    def test_steps_come_right_after_the_method(self):
+        text, _ = self._text(ExtractedProblem(operation="eigen", matrices={"A": [["2", "1"], ["1", "2"]]}))
+        paras = text.split("\n\n")
+        self.assertEqual(paras[2], "<!-- steps -->")          # 答え → 方針 → 手順 → なぜ …
+        self.assertTrue(paras[1].startswith("固有方程式"))
+        self.assertTrue(paras[-1].startswith("（検算："))
+
     def test_matrix_answer_is_displayed_as_matrix(self):
         text, _ = self._text(ExtractedProblem(operation="inverse", matrices={"A": [["1", "2"], ["3", "4"]]}))
         self.assertTrue(text.startswith("$$A^{-1} = \\begin{pmatrix}"))
