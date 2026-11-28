@@ -1,6 +1,7 @@
 """M6 回答の生成（設計書 7章）：計算の説明（プレースホルダ）と、概念・手順・理由の回答。"""
 from __future__ import annotations
 
+import os
 import re
 import time
 
@@ -9,6 +10,7 @@ import sympy as sp
 from calc._common import parse_entry
 from calc.schema import CalcResult, ExtractedProblem
 
+from . import calc_text as CT
 from . import prompts_v2 as P
 from .verify import (
     PLACEHOLDER_RE,
@@ -287,6 +289,11 @@ def explain_calc(llm, problem: ExtractedProblem, res: CalcResult, *, mode: str =
         text = deterministic_calc_text(problem, res)
         info.update(ok=True, reason="no_steps_template", fallback=True)
         return text, info, timings
+    # ふつうの説明は、モデルを通さずコードで組み立てる（モデルが書く「なぜその操作か」から誤りが出ていた：比較 8 回目）。
+    # TUTOR_CALC_TEXT=llm で前のやり方に戻せる。「もっと詳しく」「短く」はモデルが書き直す
+    if mode == "normal" and os.environ.get("TUTOR_CALC_TEXT", "composed") != "llm" and CT.supported(res):
+        info.update(ok=True, reason="composed", composed=True, char_count=char_count(CT.compose(problem, res, ph)))
+        return CT.compose(problem, res, ph), info, timings
 
     step_lines = _step_lines(res, ph)
     # 検算の文はモデルに書かせない（自分の文の中に組み込んで崩す：「検算として、（検算：…）を確認してください」）。

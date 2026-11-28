@@ -99,6 +99,48 @@ class ProductFixTests(unittest.TestCase):
         self.assertIn("misconception_form", rules_of("よくある誤解として、行列式が0なら正則でないという判定は一般のn次でも成り立ちます。"))
         self.assertNotIn("misconception_form", rules_of("よくある誤解は、AB = BA だと思ってしまうことです。"))
 
+    def test_self_correction(self):
+        t = "解が無数にあるのは、0 = 0 の行が出る場合です。\n\n**ここからは、教科書で見つからなかった部分の補足です。**\n厳密には、0 = 0 の行が出ただけでは解が無数とは限りません。"
+        self.assertIn("self_correction", rules_of(t))
+        self.assertNotIn("self_correction", rules_of("係数行列と拡大係数行列の階数が等しく、未知数の個数より小さいとき無数です。"))
+
+
+class ComposedCalcTextTests(unittest.TestCase):
+    def _text(self, p):
+        res = compute(p)
+        text, info, _ = G.explain_calc(None, p, res)  # モデルを呼ばない（llm=None でも動く）
+        return text, info
+
+    def test_eigen_text_is_composed_without_model(self):
+        text, info = self._text(ExtractedProblem(operation="eigen", matrices={"A": [["2", "1"], ["1", "2"]]}))
+        self.assertTrue(info.get("composed"))
+        self.assertTrue(text.startswith("固有値 λ = 1, 3。"))
+        self.assertIn("A(1, 1) = (3, 3) = 3 × (1, 1)", text)
+        self.assertNotIn("単位行列を引", text)
+
+    def test_matrix_answer_is_displayed_as_matrix(self):
+        text, _ = self._text(ExtractedProblem(operation="inverse", matrices={"A": [["1", "2"], ["3", "4"]]}))
+        self.assertTrue(text.startswith("$$A^{-1} = \\begin{pmatrix}"))
+        self.assertNotIn("[(", text)
+
+    def test_no_inverse_has_no_sweep_policy(self):
+        text, _ = self._text(ExtractedProblem(operation="inverse", matrices={"A": [["1", "2"], ["2", "4"]]}))
+        self.assertNotIn("左半分を", text)
+        self.assertIn("逆行列はありません", text)
+
+    def test_no_solution_does_not_claim_unknowns_are_determined(self):
+        text, _ = self._text(ExtractedProblem(operation="solve", matrices={"A": [["1", "2"], ["2", "4"]]}, vectors={"b": ["3", "5"]}))
+        self.assertNotIn("未知数が決まります", text)
+        self.assertIn("解はありません", text)
+
+    def test_llm_mode_still_available(self):
+        import os
+        from unittest import mock
+        p = ExtractedProblem(operation="det", matrices={"A": [["1", "2"], ["3", "4"]]})
+        with mock.patch.dict(os.environ, {"TUTOR_CALC_TEXT": "llm"}):
+            with self.assertRaises(AttributeError):  # llm=None なのでモデルを呼びに行く
+                G.explain_calc(None, p, compute(p))
+
 
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):

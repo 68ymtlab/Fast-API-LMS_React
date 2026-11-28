@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import httpx
 import openai
@@ -159,6 +161,7 @@ def check_contract(tc: unittest.TestCase, resp: dict):
     json.dumps(resp, ensure_ascii=False)   # JSON にできる
 
 
+@mock.patch.dict(os.environ, {"TUTOR_CALC_TEXT": "llm"})  # モデルが計算の説明を書く経路を確かめる
 class CalcRouteTests(unittest.TestCase):
     def test_det_end_to_end_numbers_verified(self):
         llm = FakeLLM(calc_explain=GOOD_DET_EXPLAIN)
@@ -477,6 +480,7 @@ class ClarifyTests(unittest.TestCase):
         self.assertNotEqual(resp["kind"], "clarify")
 
 
+@mock.patch.dict(os.environ, {"TUTOR_CALC_TEXT": "llm"})  # モデルが計算の説明を書く経路を確かめる
 class LengthAndChipsTests(unittest.TestCase):
     LONG = "\n\n".join(["固有値は行列の性質を表す大切な数です。" * 10 + " $A\\boldsymbol{x}=\\lambda\\boldsymbol{x}$"] * 5)
 
@@ -532,6 +536,7 @@ class LengthAndChipsTests(unittest.TestCase):
         self.assertIn("短く", resp["text_md"])
 
 
+@mock.patch.dict(os.environ, {"TUTOR_CALC_TEXT": "llm"})  # モデルが計算の説明を書く経路を確かめる
 class RouterAndErrorTests(unittest.TestCase):
     def test_greeting_short_without_llm(self):
         llm = FakeLLM()

@@ -283,7 +283,7 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
         return CalcResult(
             operation="inverse", special_case="no_inverse",
             answer=f"|{name}| = 0 なので {name} は正則ではなく、逆行列はありません"
-                   f"（正方行列 {name} が逆行列をもつ ⇔ det {name} ≠ 0）。",
+                   f"（正方行列 {name} が逆行列をもつ ⇔ |{name}| ≠ 0）。",
             answer_latex=rf"|{name}| = 0\ \text{{なので}}\ {name}^{{-1}}\ \text{{は存在しない}}",
             steps=rec.steps,
             checks=[Check(method="sympy_det", ok=True, detail="Matrix.det() = 0")],

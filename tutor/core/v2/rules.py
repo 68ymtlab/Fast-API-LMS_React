@@ -66,6 +66,12 @@ def check(text: str) -> list[dict]:
     m_foreign = re.search(r"[^\n]{0,20}[\uac00-\ud7af\u1100-\u11ff\u0400-\u04ff\u0e00-\u0e7f][^\n]{0,10}", t)
     if m_foreign:
         add("foreign_script", m_foreign.group(0), "日本語以外の文字（韓国語など）が混ざっている。日本語で書く")
+    # 冒頭の結論を、あとの補足で自分で訂正している（比較 8 回目 h04：「0 = 0 の場合です」→ 補足で「厳密には…とは限りません」）
+    m_self = re.search(r"[^。\n]{0,40}(?:厳密には|正確には)[^。\n]{0,60}(?:限りません|限らない|ではありません|足りません)[^。\n]{0,20}", t)
+    if m_self:
+        add("self_correction", m_self.group(0),
+            "冒頭の結論が、あとで自分で訂正されている。正しい条件を最初の文の結論にし、教科書の言い方（例：掃き出しで 0 = 0 の行が出る）は"
+            "その後に「教科書では〜で確かめます」と添える。訂正の文は消す")
     sents = [x for x in re.split(r"[。\n]", t) if x.strip()]
     for i, sent in enumerate(sents):
         window = "".join(sents[max(0, i - 2):i + 1])  # 入れ替えの話が直前の文（間に数式の行があってもよい）にある場合も見る
