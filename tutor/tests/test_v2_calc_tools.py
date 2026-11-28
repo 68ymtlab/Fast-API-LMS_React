@@ -1,0 +1,75 @@
+"""行列の計算エンジンが扱わない計算（calc_tools）：値・検算・振り分け。期待値は教科書全体 116 問の正解。"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+
+from v2 import calc_tools as T  # noqa: E402
+
+
+def run(tool, **args):
+    r = T.run({"tool": tool, "args": args})
+    assert r.ok, (tool, args)
+    return r
+
+
+class ValueTests(unittest.TestCase):
+    def test_vectors(self):
+        self.assertIn("\\begin{pmatrix}1 \\\\ -14 \\\\ 12\\end{pmatrix}", run("vector_expr", vectors={"a": [2, -1, 3], "b": [1, 4, -2]}, expr="2a-3b").answer)
+        self.assertIn("2 \\sqrt{3}", run("vector_expr", vectors={"a": [1, 2, 2], "b": [3, 0, 4]}, expr="b-a", norm=True).answer)
+        self.assertIn("60^\\circ", run("angle", a=[1, 0, 1], b=[0, 1, 1]).answer)
+
+    def test_planes_and_lines(self):
+        self.assertIn("2x + y - z = -3", run("plane_point_normal", point=[1, -2, 3], normal=[2, 1, -1]).answer)
+        self.assertIn("x + y + z = 1", run("plane_three_points", p1=[1, 0, 0], p2=[0, 1, 0], p3=[0, 0, 1]).answer)
+        self.assertIn("(3, -1, 5)", run("line_plane_intersection", point=[1, 0, 2], direction=[2, -1, 3], plane=[1, 1, 1, 7]).answer)
+        self.assertIn("平行", run("line_plane_intersection", point=[0, 0, 0], direction=[1, -1, 0], plane=[1, 1, 1, 7]).answer)
+
+    def test_transforms_keep_the_order(self):
+        # 90° 回転してから x 軸に関して対称移動：S R = [[0, −1], [−1, 0]]（逆順の R S = [[0, 1], [1, 0]] は誤り）
+        r = run("transform", sequence=["rot:90", "refl_x"])
+        self.assertIn("\\begin{pmatrix}0 & -1 \\\\ -1 & 0\\end{pmatrix}", r.answer)
+        self.assertIn("(1, 2, -3)", run("transform", sequence=["refl_xy"], point=[1, 2, 3]).answer)
+        self.assertIn("(0, -5)", run("transform", sequence=[], matrix=[[2, 1], [1, 3]], point=[1, -2]).answer)
+
+    def test_cofactor_complex_subspace(self):
+        self.assertIn("\\tilde{a}_{12} = 2", run("cofactor", A=[[1, 2, 3], [4, 5, 6], [7, 8, 10]], i=1, j=2).answer)
+        self.assertIn("= - 8 i", run("complex_calc", expr="(1+i)^6").answer)
+        self.assertIn("5 + i", run("complex_calc", expr="(2+3i)(1-i)").answer)
+        r = run("subspace_basis", equations=[[1, -1, 2]], n=3)
+        self.assertIn("次元は 2", r.answer)
+
+    def test_conics(self):
+        r = run("conic", x2=1, xy=0, y2=4, x=-2, y=8, c=1)
+        self.assertTrue(r.answer.startswith("楕円"))
+        self.assertIn("(y + 1)^2", r.answer)
+        self.assertTrue(run("conic", x2=1, y2=-4, c=-4).answer.startswith("双曲線"))
+        self.assertIn("X^2 + 6Y^2 = 6", run("conic", x2=5, xy=4, y2=2, c=-6).answer)
+        self.assertIn("\\frac{x^2}{25} + \\frac{y^2}{16} = 1", run("conic_from_foci", kind="ellipse", c=3, value=10).answer)
+        self.assertIn("y^2 = 8x", run("conic_from_foci", kind="parabola", c=2).answer)
+
+    def test_steps_and_check_in_text(self):
+        t = run("angle", a=[1, 0, 1], b=[0, 1, 1]).text()
+        self.assertIn("<!-- steps -->", t)
+        self.assertIn("（検算：", t)
+
+
+class PickGuardTests(unittest.TestCase):
+    def test_looks_like(self):
+        self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))
+        self.assertTrue(T.looks_like("(1+i)⁶ を計算して"))
+        self.assertFalse(T.looks_like("3点を通る平面の方程式ってどうやって求めるの？"))
+        self.assertFalse(T.looks_like("なんで (AB)⁻¹ は B⁻¹A⁻¹ なの？"))
+
+    def test_numbers_must_come_from_the_question(self):
+        q = "a=(1,2,2), b=(3,0,4) のとき |b−a| はいくつ？"
+        self.assertEqual(T.numbers_from_question({"vectors": {"a": [1, 2, 2], "b": [3, 0, 4]}, "expr": "b-a"}, q), [])
+        self.assertEqual(T.numbers_from_question({"vectors": {"a": [1, 2, 2], "b": [3, 0, 7]}, "expr": "b-a"}, q), ["7"])
+        self.assertEqual(T.numbers_from_question({"expr": "(1+i)^6"}, "(1+i)⁶ を計算して"), [])  # 上付きの数字も質問の数
+
+
+if __name__ == "__main__":
+    unittest.main()

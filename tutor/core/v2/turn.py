@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_timeout
 
+from . import calc_tools as CTL
 from . import contrast as CTR
 from . import answerable as AJ
 from . import figplan as FP
@@ -372,7 +373,13 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         if r == "request_input":
             return CF.request_input(ctx, rr["operations"][0])
         if r == "choose_operation" and rr.get("matrix"):
-            return CF.choose_operation(ctx, rr["matrix"])
+            tool = _try_tools(ctx, text)  # 行列の余因子 1 つ・行列で与えた 1 次変換の像 など
+            return tool or CF.choose_operation(ctx, rr["matrix"])
+    elif CTL.looks_like(text):
+        # 行列の計算エンジンが扱わない計算（ベクトルの式・なす角・平面・1 次変換・複素数・2 次曲線 など）はコードで解く
+        tool = _try_tools(ctx, text)
+        if tool:
+            return tool
 
     with ctx.timer("m1"):
         tj = classify(ctx.llm, text, (st.get("pending") or {}).get("type"))
@@ -407,6 +414,61 @@ def _route_text(ctx: Ctx, text: str) -> dict:
     if tj.get("term_only"):
         route = "concept"
     return _answer(ctx, route, text, tj.get("search_query") or text)
+
+
+def _try_tools(ctx: Ctx, text: str) -> dict | None:
+    """計算の道具（calc_tools）で答えられれば計算の回答、無理なら None（いつもの経路に戻る）。"""
+    with ctx.timer("extract"):
+        try:
+            choice = CTL.pick(ctx.llm, text)
+        except LLMDownAbort:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if is_llm_unavailable(exc):
+                raise
+            ctx.debug.setdefault("warnings", []).append(f"calc tool pick failed: {type(exc).__name__}"[:120])
+            return None
+    ctx.debug["calc_tool"] = {"choice": choice}
+    if not choice:
+        return None
+    bad = CTL.numbers_from_question(choice["args"], text)
+    if bad:  # 質問に無い数を入れた（自分で計算した数）：信用しない
+        ctx.debug["calc_tool"]["rejected"] = {"numbers_not_in_question": bad}
+        return None
+    if _tool_uses_exercise(choice):
+        ctx.debug["calc_tool"]["rejected"] = "exercise"
+        return None
+    with ctx.timer("sympy"):
+        try:
+            tool = CTL.run(choice)
+        except Exception as exc:  # noqa: BLE001 - 入力が足りない・形が合わない：いつもの経路へ
+            ctx.debug["calc_tool"]["error"] = f"{type(exc).__name__}: {exc}"[:200]
+            return None
+    ctx.debug["calc_tool"].update(ok=tool.ok)
+    if not tool.ok:  # 検算に通らない計算は出さない
+        return None
+    ctx.debug["route"] = "calc"
+    # 「もっと詳しく」の書き直しはモデルが数を変えうるので出さない。前の計算が「作り直し」に使われないよう消す
+    ctx.state["last_problem"] = None
+    ctx.state["last_answer"] = None
+    echo = {"latex": tool.echo, "operation_ja": ""} if tool.echo else None
+    return ctx.response("answer", tool.text(), echo=echo, steps=tool.steps)
+
+
+def _tool_uses_exercise(choice: dict) -> bool:
+    from calc.schema import ExtractedProblem
+
+    from . import exercise_hint as EH
+
+    args = choice.get("args") or {}
+    for M in [args.get("A"), args.get("matrix")]:
+        if isinstance(M, list) and M and isinstance(M[0], list):
+            try:
+                if EH.match(ExtractedProblem(operation="det", matrices={"A": [[str(c) for c in r] for r in M]})):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+    return False
 
 
 def _clarify_response(ctx: Ctx, text: str, tj: dict, amb: dict) -> dict:
