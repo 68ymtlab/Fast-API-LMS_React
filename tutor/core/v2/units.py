@@ -236,12 +236,24 @@ class UnitSearcher:
     def search(self, query: str, top_k: int = 5, generate_answer: bool = False,
                allow_fail_decompose: bool = False, **_kw) -> dict:
         d = data()
-        docs = [d["by"][u].get("text", "") for u in d["order"]]
+        docs = [_doc_text(d, u) for u in d["order"]]
         scores = self._rerank(query, docs)
         sc = {d["order"][i]: s for i, s in enumerate(scores)}
         ranking = pairup(sorted(d["order"], key=lambda u: -sc[u]))
         results = [result(u, sc[u]) for u in ranking[:top_k]]
         return {"results": results, "context": "", "knowledge_mode": "units_v2", "ranking": ranking}
+
+
+def _doc_text(d: dict, uid: str) -> str:
+    """並べ替えに渡す文。塊の本文の前に、節・小見出し・番号（定理2.4 など）を付ける。
+    本文が短く数式ばかりの塊（定理2.4 の (A|E) など）は、本文だけでは質問の言葉と結びつかなかった（116 問の監査）。
+    TUTOR_UNIT_HEADINGS=0 で本文だけに戻す。"""
+    text = d["by"][uid].get("text", "")
+    if os.environ.get("TUTOR_UNIT_HEADINGS", "1") == "0":
+        return text
+    loc = d["loc"][uid]
+    head = "／".join(x for x in [loc.get("sec_title"), loc.get("sub"), loc.get("label") or d["by"][uid].get("kind", "")] if x)
+    return f"{head}\n{text}" if head else text
 
 
 def _vllm_rerank(query: str, docs: list[str]) -> list[float]:

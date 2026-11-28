@@ -120,3 +120,38 @@ def fix_products(text: str, log: list | None = None) -> str:
     if not text or "matrix" not in text:
         return text
     return _MATH.sub(lambda m: seg_fix(m.group(0)), text)
+
+
+
+# ---------------------------------------------------------------------------
+# 教科書の用語・記号にそろえる（意味は変わらない置きかえだけ）
+# ---------------------------------------------------------------------------
+
+_TERMS = [("ランク", "階数"), ("線形結合", "1次結合"), ("デ・モアブル", "ド・モアブル"), ("ド・モアーブル", "ド・モアブル"), ("手性", "向き")]
+_DET_LEFT = re.compile(r"\\(?:det|operatorname\{det\})\s*\\left\(\s*(.*?)\s*\\right\)")
+_DET_PAREN = re.compile(r"\\(?:det|operatorname\{det\})\s*\(([^()$]*)\)")
+_DET_NAME = re.compile(r"\\(?:det|operatorname\{det\})\s*([A-Z](?:\^\{?-?1\}?|')?)(?![A-Za-z])")
+_DET_TEXT = re.compile(r"(?<![A-Za-z\\])det\s*([A-Z])(?![A-Za-z])")
+
+
+def textbook_terms(text: str) -> str:
+    if not text:
+        return text
+    out = []
+    pos = 0
+    for m in _MATH.finditer(text):
+        out.append(_plain_terms(text[pos:m.start()]))
+        seg = m.group(0)
+        seg = _DET_LEFT.sub(lambda k: f"\\left|{k.group(1)}\\right|", seg)
+        seg = _DET_PAREN.sub(lambda k: f"|{k.group(1)}|", seg)
+        seg = _DET_NAME.sub(lambda k: f"|{k.group(1)}|", seg)
+        out.append(seg)
+        pos = m.end()
+    out.append(_plain_terms(text[pos:]))
+    return "".join(out)
+
+
+def _plain_terms(t: str) -> str:
+    for a, b in _TERMS:
+        t = t.replace(a, b)
+    return _DET_TEXT.sub(lambda k: f"|{k.group(1)}|", t)

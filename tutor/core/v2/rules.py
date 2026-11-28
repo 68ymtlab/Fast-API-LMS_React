@@ -108,6 +108,18 @@ def check(text: str) -> list[dict]:
             add("misconception_form", sent, "誤解の中身を「〜と思いがちですが、実際は〜」の形で書く（正しい事実を誤解として書かない）")
         if re.search(r"符号[^。]{0,20}唯一|唯一[^。]{0,20}符号", sent):
             add("sign_only_swap", sent, "行列式の符号が変わるのは入れ替え（Ⅲ）だけではない（Ⅱ で負の数を掛けても変わる）")
+        if re.search(r"AB[^。]{0,25}先に\s*\$?\s*A\b[^。]{0,20}(?:次に|あとに|後に|それから)\s*\$?\s*B", sent):
+            add("product_order", sent, "AB x = A(Bx) なので、先に B、次に A が作用する（後に作用する行列が左）")
+        if re.search(r"(?:=|イコール)\s*\$?\s*で\s*(?:つな|結)[^。]{0,15}(?:よい|いい|構いません|一般的|問題ありません)", sent):
+            add("equal_in_sweep", sent, "掃き出し（行基本変形）の途中の行列は = で結ばず → で結ぶ（変形の前後の行列は等しくない）")
+        if re.search(r"(?:単独|1\s*つ|一つ)の\s*ベクトル[^。]{0,25}1\s*次従属[^。]{0,12}(?:言いません|言わない|呼ばない)", sent):
+            add("single_vector", sent, "1 つのベクトルは、0 のとき 1 次従属、0 でないとき 1 次独立（教科書は r = 1 も定義している）")
+        if re.search(r"固有値が\s*1\s*つ(?:しか|だけ)[^。]{0,40}対角化(?:できません|できない)", sent) and not re.search(r"とは限ら", sent):
+            add("one_eigenvalue_diag", sent, "固有値が 1 つだけでも対角化できる行列がある（例：2E）。決めるのは 1 次独立な固有ベクトルが n 個あるか")
+        if re.search(r"漸近線[^。]{0,25}(?:を超え|と交わ(?!らな)|を越え)", sent):
+            add("asymptote", sent, "双曲線は漸近線と交わらず、近づいていくだけ")
+        if re.search(r"すべての\s*\$?\s*c_?\{?i\}?\s*\$?\s*が\s*\$?\s*0\s*\$?\s*で(?:は)?ない", sent):
+            add("all_nonzero", sent, "1 次従属は「c_i の少なくとも 1 つが 0 でない」こと（「すべての c_i が 0 でない」ではない）")
         if re.search(r"特異行列", sent):
             add("singular_term", sent, "教科書では「正則でない行列」と言う（「特異行列」とは書かない）")
         if re.search(r"ピボット[^。]{0,20}左下がり", sent):

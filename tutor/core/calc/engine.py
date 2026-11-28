@@ -727,6 +727,11 @@ def _op_diagonalize(p: ExtractedProblem) -> CalcResult:
 # 累乗・積・転置
 # ---------------------------------------------------------------------------
 
+def latex_free_mat(M) -> str:
+    """行列を「行ごと」と分かる形で文に書く（[(1, 1), (−1, 0)] は列が固有ベクトルだと誤解された）。"""
+    return "（" + " ／ ".join(" ".join(disp(x) for x in row) for row in M) + "）（行ごと）"
+
+
 def _op_power(p: ExtractedProblem) -> CalcResult:
     name, A = _need_main(p)
     n, m = _shape(A)
@@ -752,14 +757,14 @@ def _op_power(p: ExtractedProblem) -> CalcResult:
         D = sp.diag(*[D[i, i] for i in order])
         Dn = sp.diag(*[D[i, i] ** k for i in range(n)])
         res = (P * Dn * P.inv()).applyfunc(lambda x: sp.factor(sp.expand(x)))
-        rec.add("対角化する：P⁻¹AP = D", after=D.tolist(), ops=[f"P = {disp_mat(P.tolist())}"])
+        rec.add("対角化する：P⁻¹AP = D（P は固有ベクトルを列に並べた行列）", after=D.tolist(), ops=[f"P = {latex_free_mat(P.tolist())}"])
         rec.add(f"Dⁿ は対角成分を {disp(k)} 乗する", after=Dn.tolist())
         rec.add(f"{name}ⁿ = P Dⁿ P⁻¹ を計算する", after=res.tolist(), ops=[f"P⁻¹ = {disp_mat(P.inv().tolist())}"])
         ok = all(_mat_eq(res.subs(nsym, j), MA ** j) for j in (1, 2, 3))
         return CalcResult(operation="power", answer=f"{name}^{disp(k)} = {disp_mat(res.tolist())}",
                           answer_latex=rf"{name}^{{{sp.latex(k)}}} = {latex_mat(res.tolist())}",
                           steps=rec.steps, checks=[Check(method="direct_small_n", ok=ok, detail="n = 1, 2, 3 で直接計算と一致")],
-                          structured={"power": str_mat(res.tolist()), "n": fmt(k)})
+                          structured={"power": str_mat(res.tolist()), "n": fmt(k), "method": "diagonalize"})
     if not k.is_Integer:
         raise _Stop("unsupported", f"n = {raw} は整数ではないので、{name}ⁿ は求めません。", {"error": "schema"})
     k = int(k)
@@ -882,7 +887,7 @@ def _op_independence(p: ExtractedProblem) -> CalcResult:
             for i, ci in enumerate(c) if ci != 0
         ).strip()
         combo_ok = all(simp(sum(c[j] * V[j][i] for j in range(k))) == 0 for i in range(dim))
-        rec.add("0でない組合せを1つ求める（自由な係数を1とおく）", value=f"{combo} = 0",
+        rec.add("0でない組合せを1つ求める（自由な係数を文字でおき、簡単な整数の組を1つ選ぶ）", value=f"{combo} = 0",
                 ops=[f"係数 ({', '.join(disp(x) for x in c)})"])
         structured["combination"] = [fmt(x) for x in c]
         checks.append(Check(method="nontrivial_combination", ok=combo_ok, detail=f"{combo} = 0 が成り立つ"))

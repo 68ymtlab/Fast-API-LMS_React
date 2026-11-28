@@ -189,6 +189,29 @@ class ContrastTests(unittest.TestCase):
             self.assertIsNone(CTR.pick("正則ってどういう意味？"))
 
 
+class AuditRuleTests(unittest.TestCase):
+    """教科書全体 116 問の監査で見つかった、教科書と逆のことを言う文。"""
+
+    def test_contradictions(self):
+        cases = {
+            "product_order": "AB で「先に A、次に B」と作用したなら、戻すときは逆になります。",
+            "equal_in_sweep": "はい、= でつないで書いてよいです。",
+            "single_vector": "単独のベクトルが1次従属であるとは言いません。",
+            "one_eigenvalue_diag": "固有値が 1 つしかない行列は、対角化できません。",
+            "asymptote": "双曲線は漸近線を超えて外側へ伸びていきます。",
+            "all_nonzero": "すべての $c_i$ が 0 ではない解をもつとき 1 次従属です。",
+        }
+        for rule, text in cases.items():
+            self.assertIn(rule, rules_of(text), text)
+        self.assertEqual(rules_of("掃き出しの途中の行列は = でつながず、→ で結びます。"), set())
+        self.assertEqual(rules_of("固有値が 1 つしかなくても、対角化できるとは限りません。"), set())
+
+    def test_textbook_terms(self):
+        from v2 import mathtext as MT
+        out = MT.textbook_terms("ランクは 2。$\\det A = 0$、$\\det\\left(A - \\lambda E\\right) = 0$、det B、線形結合、デ・モアブル")
+        self.assertEqual(out, "階数は 2。$|A| = 0$、$\\left|A - \\lambda E\\right| = 0$、|B|、1次結合、ド・モアブル")
+
+
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):
         # "\boldsymbol" や "\tilde" を普通の文字列に書くと、\b（後退）・\t（タブ）になってモデルに壊れた式が届く

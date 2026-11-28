@@ -147,6 +147,8 @@ def _human_checks(res) -> list[str]:
     for c in res.checks:
         if not (c.ok and c.detail) or str(c.method).startswith("sympy") or "Matrix." in c.detail:
             continue
+        if c.method == "running_factor":  # 余因子展開の検算と並べると、同じ展開のように読めた（監査）。学生には要らない
+            continue
         out.append(c.detail.rstrip("。"))
     return out
 

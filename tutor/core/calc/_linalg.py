@@ -481,7 +481,8 @@ def det_textbook(M, rec: Recorder | None):
         F = simp(F * a11)
         lead = ("(1,1) 成分が1なので、1行目と1列目を除いた行列式になる" if a11 == 1
                 else f"(1,1) 成分 {disp(a11)} を前に出し、1行目と1列目を除いた行列式にする")
-        add("a₁₁ã₁₁ で次数を下げる（定理3.4）", [lead, f"|A| = {paren(F)} × |ã|（ã は1行目と1列目を除いた行列）"],
+        # ã₁₁ は教科書では (1,1) 余因子（数）。1 行目と 1 列目を除いた行列を ã と書かない（監査で表記の食い違いと指摘）
+        add("a₁₁ã₁₁ で次数を下げる（定理3.4）", [lead, f"|A| = {paren(F)} ×（1行目と1列目を除いた行列式）"],
             before=cur, after=sub, value=fmt(F))
         lowered.append((F, copy_m(sub)))
         cur = sub
