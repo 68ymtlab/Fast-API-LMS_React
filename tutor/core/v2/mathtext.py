@@ -26,7 +26,7 @@ def _fix(seg: str) -> str:
 
 
 # ベクトルを \mathbb{a}（黒板太字の小文字）で書いてしまうことがある。教科書の書き方（太字）に直す。\mathbb{R} などの大文字はそのまま
-_BB_LOWER = re.compile(r"\\mathbb\s*\{\s*([a-z])\s*\}")
+_BB_LOWER = re.compile(r"\\mathbb\s*\{\s*([a-z0-9])\s*\}")  # \mathbb{0}（零ベクトル）も太字に
 
 
 # \begin{array}{c|c} … 1 & 2 & 1 & 0 \\ … のように、列の指定より実際の列が多いと、数式の表示がエラーになる。
