@@ -386,10 +386,18 @@ def _route_text(ctx: Ctx, text: str) -> dict:
                     return tool
             return CF.from_text(ctx, text, rr.get("operations"))
         if r == "request_input":
-            return CF.request_input(ctx, rr["operations"][0])
-        if r == "choose_operation" and rr.get("matrix"):
+            if not _wants_input(text):
+                # 「余因子で逆行列を出したあと、どう確かめる？」のような質問に「行列を教えてください」と返していた
+                rr = None
+            else:
+                return CF.request_input(ctx, rr["operations"][0])
+        if rr is not None and r == "choose_operation" and rr.get("matrix"):
             tool = _try_tools(ctx, text)  # 行列の余因子 1 つ・行列で与えた 1 次変換の像 など
-            return tool or CF.choose_operation(ctx, rr["matrix"])
+            if tool:
+                return tool
+            if _wants_input(text):
+                return CF.choose_operation(ctx, rr["matrix"])
+            # 行列が書いてあっても、何をするか文から読める（「2A − 3B」「向きが変わらないベクトル」）なら、聞き返さずに説明する
     elif CTL.looks_like(text):
         # 行列の計算エンジンが扱わない計算（ベクトルの式・なす角・平面・1 次変換・複素数・2 次曲線 など）はコードで解く
         tool = _try_tools(ctx, text)
@@ -438,6 +446,12 @@ def _route_text(ctx: Ctx, text: str) -> dict:
     if tj.get("term_only"):
         route = "concept"
     return _answer(ctx, route, text, tj.get("search_query") or text)
+
+
+def _wants_input(text: str) -> bool:
+    """聞き返してよい短い依頼か（「行列式を求めて」「この行列」だけ など）。文が長く、ほかの問いがあるなら聞き返さない。"""
+    t = re.sub(r"\[\[.*?\]\]|\(.*?\)", "", text or "")
+    return len(t.strip()) <= 18 and not re.search(r"なんで|なぜ|どう|ってなに|って何|とは|確かめ|関係|違い|意味", t)
 
 
 def _try_tools(ctx: Ctx, text: str) -> dict | None:

@@ -157,6 +157,23 @@ class HeldOut2bTests(unittest.TestCase):
         self.assertIn("次元は 2", run("span_basis", vectors=[[1, 2, 1], [2, 4, 2], [0, 1, 1]]).answer)
 
 
+class HeldOut3Tests(unittest.TestCase):
+    """3 つ目の 60 問で答えなかった・取り違えた計算。"""
+
+    def test_tools(self):
+        self.assertIn("(3, -2)", run("transform", sequence=[], matrix=[[2, 1], [1, 1]], preimage=[4, 1]).answer)
+        self.assertIn("\\begin{pmatrix}2 & -3 & 1 \\\\ -8 & 6 & 5\\end{pmatrix}",
+                      run("matrix_expr", matrices={"A": [[1, 0, 2], [-1, 3, 1]], "B": [[0, 1, 1], [2, 0, -1]]}, expr="2A-3B").answer)
+        self.assertIn("\\begin{pmatrix}2 & -1 \\\\ 1 & 3\\end{pmatrix}", run("matrix_from_images", images=[[2, 1], [-1, 3]]).answer)
+        self.assertIn("= 5", run("triple_product", a=[1, 0, 1], b=[2, 1, 0], c=[0, 1, 3]).answer)
+
+    def test_extra_numbers_in_question_do_not_force_confirmation(self):
+        from calc.extract_check import validate_extraction
+        from calc.schema import ExtractedProblem as E
+        p = E(operation="inner", vectors={"a": ["1", "2"], "b": ["-3", "1"]})
+        self.assertFalse(validate_extraction(p, "a=(1,2), b=(−3,1) で内積を出したら −1 になった。負ってどういうこと？").needs_confirmation)
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

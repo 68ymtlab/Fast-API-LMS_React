@@ -273,8 +273,11 @@ TRANSFORMS = {  # 名前 → (日本語, 行列を作る関数（引数：数）
 }
 
 
-def transform(sequence: list[str], point=None, matrix=None) -> Tool:
-    """sequence は行う順（先にする変換が先頭）。matrix を渡すとその行列の 1 次変換（点の像だけ）。"""
+def transform(sequence: list[str], point=None, matrix=None, preimage=None) -> Tool:
+    """sequence は行う順（先にする変換が先頭）。matrix を渡すとその行列の 1 次変換。
+    preimage を渡すと、像が preimage になる元の点（A⁻¹ を掛ける）を求める（像を求めて答えていた：3 つ目の 60 問）。"""
+    if preimage is not None:
+        return _preimage(sequence, matrix, preimage)
     mats, names = [], []
     for item in sequence or []:
         key, _, arg = str(item).partition(":")
@@ -323,6 +326,86 @@ def transform(sequence: list[str], point=None, matrix=None) -> Tool:
     why = ("$\\boldsymbol{x}$ に先に $A_1$、次に $A_2$ を行うと $A_2(A_1\\boldsymbol{x}) = (A_2A_1)\\boldsymbol{x}$ になるので、"
            "表現行列は $A_2A_1$（後の変換が左）です。" if len(mats) > 1 else "")
     return Tool(answer="".join(ans_parts), method=method, steps=steps, why=why, check=check, ok=ok)
+
+
+def _preimage(sequence, matrix, target) -> Tool:
+    mats = [sp.Matrix(TRANSFORMS[str(x).partition(":")[0]][1](str(x).partition(":")[2] or "0")) for x in (sequence or [])]
+    if matrix is not None:
+        mats.append(sp.Matrix([[_q(c) for c in r] for r in matrix]))
+    A = sp.eye(mats[0].rows)
+    for M in mats:
+        A = M * A
+    q = sp.Matrix([_q(c) for c in target])
+    d = A.det()
+    if d == 0:
+        return Tool(answer=f"表現行列の行列式が 0 なので逆変換がなく、像が $({', '.join(_l(c) for c in q)})$ になる点は 1 つに決まりません（無いか、無数にあります）。",
+                    method="像から元の点を求めるには、表現行列の逆行列を掛けます。", steps=[_step("表現行列の行列式", [f"|A| = 0"], _ml(A))])
+    Ainv = A.inv()
+    P = Ainv * q
+    ok = list(A * P) == list(q)
+    steps = [_step("表現行列 A の逆行列を求める", [f"|A| = {_t(d)}"], _ml(Ainv)),
+             _step("像の点に A⁻¹ を掛ける", [], f"{_ml(Ainv)}{_vl(list(q))} = {_vl(list(P))}")]
+    return Tool(answer=f"元の点は $({', '.join(_l(c) for c in P)})$ です。",
+                method="$A\\boldsymbol{p} = \\boldsymbol{q}$ の両辺に左から $A^{-1}$ を掛けて、$\\boldsymbol{p} = A^{-1}\\boldsymbol{q}$ で求めます。",
+                steps=steps, why="1 次変換で点 p が q に移るとは Ap = q のことなので、A が正則なら p = A⁻¹q とただ 1 つに決まります。",
+                check=f"求めた点に A を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"A = {_ml(A)}")
+
+
+def matrix_expr(matrices: dict, expr: str) -> Tool:
+    """行列の和・スカラー倍（2A − 3B など）。成分ごとに計算する。"""
+    M = {k: sp.Matrix([[_q(c) for c in r] for r in v]) for k, v in matrices.items()}
+    shapes = {m.shape for m in M.values()}
+    if len(shapes) != 1:
+        raise ValueError("matrices of different sizes")
+    e = expr.replace(" ", "").replace("−", "-")
+    terms, pos = [], 0
+    for m in re.finditer(r"([+-]?)(\(?-?\d+(?:/\d+)?\)?)?\*?([A-Z])", e):
+        if m.start() != pos:
+            raise ValueError("cannot parse")
+        pos = m.end()
+        if m.group(3) not in M:
+            raise ValueError("unknown matrix")
+        k = _q((m.group(2) or "1").strip("()")) * (-1 if m.group(1) == "-" else 1)
+        terms.append((k, m.group(3)))
+    if pos != len(e) or not terms:
+        raise ValueError("cannot parse")
+    R = sum((k * M[n] for k, n in terms), sp.zeros(*shapes.pop()))
+    steps = [_step("それぞれをスカラー倍する", [f"{_t(k)}{n}" for k, n in terms], " + ".join(f"{_l(k)}{_ml(M[n])}" for k, n in terms).replace("+ -", "- ")),
+             _step("成分ごとに足す", [], _ml(R))]
+    check_ij = (0, 0)
+    v = sum(k * M[n][check_ij] for k, n in terms)
+    return Tool(answer=f"$${expr.replace('-', ' - ').replace('+', ' + ')} = {_ml(R)}$$",
+                method="行列の和とスカラー倍は、同じ位置の成分どうしで計算します（大きさが同じ行列どうしだけ足せます）。", steps=steps,
+                check=f"(1,1) 成分は " + " + ".join(f"{_p(k)}×{_p(M[n][check_ij])}" for k, n in terms) + f" = {_t(v)} で一致する", ok=v == R[check_ij],
+                echo=",\\ ".join(f"{k} = {_ml(m)}" for k, m in M.items()))
+
+
+def matrix_from_images(images) -> Tool:
+    """基本ベクトル e1, e2, … の像から表現行列（像を列に並べる）。"""
+    cols = [[_q(c) for c in v] for v in images]
+    A = sp.Matrix(cols).T
+    steps = [_step(f"e{j + 1} の像を {j + 1} 列目に置く", [_vt(c)]) for j, c in enumerate(cols)] + [_step("表現行列", [], _ml(A))]
+    E = sp.eye(A.cols)
+    ok = all(list(A * E.col(j)) == cols[j] for j in range(A.cols))
+    return Tool(answer=f"表現行列は $${_ml(A)}$$ です。",
+                method="基本ベクトル $\\boldsymbol{e}_1, \\boldsymbol{e}_2, \\dots$ の像を、順に列として並べます。", steps=steps,
+                why="A に e_j を掛けると A の j 列目が取り出されるので、e_j の像がそのまま j 列目になります。",
+                check="A に e1, e2, … を掛けると、与えられた像になる" if ok else "", ok=ok)
+
+
+def triple_product(a, b, c) -> Tool:
+    """スカラー三重積 (a × b)·c と、a, b, c を並べた行列式（平行六面体の体積）。"""
+    a, b, c = ([_q(x) for x in v] for v in (a, b, c))
+    ab = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    t = sum(x * y for x, y in zip(ab, c))
+    d = sp.Matrix([a, b, c]).det()
+    steps = [_step("a × b を計算する", [f"a × b = {_vt(ab)}"]), _step("c との内積", [f"(a × b)·c = {_t(t)}"]),
+             _step("a, b, c を行に並べた行列式", [f"= {_t(d)}"], _ml(sp.Matrix([a, b, c])))]
+    ok = sp.simplify(t - d) == 0
+    return Tool(answer=f"$(\\boldsymbol{{a}} \\times \\boldsymbol{{b}})\\cdot\\boldsymbol{{c}} = {_l(t)}$ で、a, b, c を並べた行列式と等しくなります（体積は ${_l(abs(t))}$）。",
+                method="外積 $\\boldsymbol{a} \\times \\boldsymbol{b}$ を求めて $\\boldsymbol{c}$ との内積をとります。", steps=steps,
+                why="(a × b)·c は a, b, c を並べた 3 次の行列式に等しく、その絶対値は a, b, c が作る平行六面体の体積です。",
+                check=f"行列式 {_t(d)} と一致する" if ok else "", ok=ok)
 
 
 def cofactor(A, i: int, j: int) -> Tool:
@@ -728,9 +811,12 @@ TOOLS = {
     "plane_point_normal": (plane_point_normal, "点と法線ベクトルから平面の方程式。args: {\"point\": [1,-2,3], \"normal\": [2,1,-1]}"),
     "plane_three_points": (plane_three_points, "3 点を通る平面の方程式。args: {\"p1\": [..], \"p2\": [..], \"p3\": [..]}"),
     "line_plane_intersection": (line_plane_intersection, "直線（点と方向ベクトル）と平面 ax+by+cz=d の交点。args: {\"point\": [1,0,2], \"direction\": [2,-1,3], \"plane\": [a,b,c,d]}"),
-    "transform": (transform, "1 次変換の表現行列・合成・点の像。args: {\"sequence\": [\"rot:90\", \"refl_x\"]（行う順。先にする変換が先頭）, \"point\": [1,2] または null, \"matrix\": [[2,1],[1,3]] または null（行列で与えられた変換）}。"
+    "transform": (transform, "1 次変換の表現行列・合成・点の像。args: {\"sequence\": [\"rot:90\", \"refl_x\"]（行う順。先にする変換が先頭）, \"point\": [1,2] または null, \"matrix\": [[2,1],[1,3]] または null（行列で与えられた変換）, \"preimage\": null（「像が (4,1) になる元の点」を聞かれたら [4,1]。このとき point は null）}。"
                   "使える変換：rot:角度（原点のまわりの回転、度）、refl_x（x 軸に関して対称）、refl_y、refl_origin、refl_yx（直線 y=x）、refl_y-x、scale:k、"
                   "空間：refl_xy（xy 平面に関して対称）、refl_yz、refl_zx、refl_origin3、rot_x:角度、rot_y:角度、rot_z:角度"),
+    "matrix_expr": (matrix_expr, "行列の和・スカラー倍（2A−3B など）。args: {\"matrices\": {\"A\": [[1,0,2],[-1,3,1]], \"B\": [[0,1,1],[2,0,-1]]}, \"expr\": \"2A-3B\"}"),
+    "matrix_from_images": (matrix_from_images, "基本ベクトルの像から表現行列（(1,0)→(2,1)、(0,1)→(−1,3) など）。args: {\"images\": [[2,1],[-1,3]]}（e1 の像、e2 の像の順）"),
+    "triple_product": (triple_product, "スカラー三重積 (a×b)·c と行列式・体積。args: {\"a\": [..], \"b\": [..], \"c\": [..]}"),
     "cofactor": (cofactor, "行列の (i, j) 余因子 1 つ。args: {\"A\": [[1,2,3],[4,5,6],[7,8,10]], \"i\": 1, \"j\": 2}"),
     "complex_calc": (complex_calc, "複素数の計算（(1+i)^6、(2+3i)(1-i)、1/(1+i) など）。args: {\"expr\": \"(1+i)^6\", \"polar\": false}（極形式で答えるよう聞かれたら polar: true。z, w が与えられたら式に代入して書く）"),
     "conic": (conic, "2 次曲線の式 a x^2 + (xy の係数) xy + c y^2 + d x + e y + f = 0 の種類と標準形。args: {\"x2\": 1, \"xy\": 0, \"y2\": 4, \"x\": -2, \"y\": 8, \"c\": 1}（右辺を 0 にした形の係数）"),

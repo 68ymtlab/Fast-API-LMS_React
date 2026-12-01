@@ -350,6 +350,10 @@ def _check_digits(p: ExtractedProblem, text: str) -> str | None:
             "読み取った連立方程式で合っていますか？"
     if +got == +want:
         return None
+    # 読み取った成分の数はすべて文にあり、文に余る数が 2 個以下（「内積を出したら −1」「大きさ1」など）なら確認しない。
+    # 確認で止めると質問に答えないまま終わっていた（3 つ目の 60 問）。読み取った行列は回答の上に表示される
+    if not +(want - got) and sum((+(got - want)).values()) <= 2:
+        return None
     # 「1 1/4 1」の "/" は分数か行の区切りか決まらない：区切りとして読んで一致すれば良しとする
     alt, _ = text_numbers(re.sub(r"(?<=\d)/(?=\d)", " / ", _prep(text)))
     for v in p.params.values():
