@@ -602,6 +602,83 @@ def solve_param(condition: str, vectors, param: str = "k") -> Tool:
                 steps=steps, why=why, check=f"{param} = " + ", ".join(_t(x) for x in sols) + " を代入すると 0 になる" if ok else "", ok=ok)
 
 
+def norm_from_angle(norm_a, norm_b, angle_deg, expr: str = "a+b") -> Tool:
+    """|a|, |b|, なす角から |αa + βb|（|αa+βb|² = α²|a|² + 2αβ a·b + β²|b|²）。"""
+    na, nb, th = _q(norm_a), _q(norm_b), sp.pi * _q(angle_deg) / 180
+    m = re.fullmatch(r"\s*([+-]?\s*\d*)\s*a\s*([+-])\s*(\d*)\s*b\s*", expr.replace("−", "-").replace(" ", ""))
+    if not m:
+        raise ValueError(f"cannot parse {expr}")
+    al = _q((m.group(1) or "1").replace("+", "") if m.group(1) not in ("-", "+-") else "-1")
+    be = _q(m.group(3) or "1") * (-1 if m.group(2) == "-" else 1)
+    dot = sp.simplify(na * nb * sp.cos(th))
+    sq = sp.simplify(al ** 2 * na ** 2 + 2 * al * be * dot + be ** 2 * nb ** 2)
+    val = sp.sqrt(sq)
+    steps = [_step("内積を求める：a·b = |a||b|cos θ", [f"a·b = {_t(na)} × {_t(nb)} × cos {_t(_q(angle_deg))}° = {_t(dot)}"]),
+             _step("大きさの 2 乗を展開する", [f"|{expr}|² = {_t(al ** 2)}|a|² + {_t(2 * al * be)}(a·b) + {_t(be ** 2)}|b|²".replace("+ −", "− "),
+                                              f"= {_t(al ** 2 * na ** 2)} + {_t(2 * al * be * dot)} + {_t(be ** 2 * nb ** 2)} = {_t(sq)}".replace("+ −", "− ")]),
+             _step("平方根をとる", [f"|{expr}| = √{_t(sq)} = {_t(val)}"])]
+    # 検算：具体的なベクトルで確かめる（a = (|a|, 0)、b = |b|(cos θ, sin θ)）
+    a = sp.Matrix([na, 0]); b = sp.Matrix([nb * sp.cos(th), nb * sp.sin(th)])
+    v = al * a + be * b
+    ok = sp.simplify(sp.sqrt(v.dot(v)) - val) == 0
+    shown = re.sub(r"(?<![a-zA-Z\\])([ab])(?![a-zA-Z])", r"\\boldsymbol{\1}", expr.replace(" ", ""))
+    return Tool(answer=f"$$|{shown}| = {_l(val)}$$",
+                method="大きさの 2 乗を内積で展開し、$\\boldsymbol{a}\\cdot\\boldsymbol{b} = |\\boldsymbol{a}||\\boldsymbol{b}|\\cos\\theta$ を代入します。",
+                steps=steps, why="$|\\boldsymbol{v}|^2 = \\boldsymbol{v}\\cdot\\boldsymbol{v}$ なので、成分が分からなくても、大きさとなす角から計算できます。",
+                check="a = (|a|, 0)、b = |b|(cos θ, sin θ) と成分を決めて計算しても同じ値になる" if ok else "", ok=ok)
+
+
+def line_symmetric(point, direction) -> Tool:
+    """点と方向ベクトル（x = p + t d）から (x − p₁)/d₁ = (y − p₂)/d₂ = (z − p₃)/d₃。"""
+    p, d = [_q(c) for c in point], [_q(c) for c in direction]
+    if len(p) != 3 or len(d) != 3 or any(c == 0 for c in d):
+        raise ValueError("need 3D with nonzero direction components")
+    def part(name, p0, d0):
+        num = name if p0 == 0 else (f"{name} - {_l(p0)}" if p0 > 0 else f"{name} + {_l(-p0)}")
+        return f"\\frac{{{num}}}{{{_l(d0)}}}"
+    eq = " = ".join(part(n, p0, d0) for n, p0, d0 in zip(_XYZ, p, d))
+    steps = [_step("それぞれの式を t について解く", [f"t = ({n} − {_p(p0)}) / {_p(d0)}" for n, p0, d0 in zip(_XYZ, p, d)]),
+             _step("3 つとも同じ t なので等号でつなぐ", [])]
+    ok = True
+    return Tool(answer=f"$${eq}$$", method="パラメータ表示 $x = p_1 + td_1,\\ y = p_2 + td_2,\\ z = p_3 + td_3$ の各式を $t$ について解き、等号でつなぎます。",
+                steps=steps, why="どの式から求めた t も同じ値なので、3 つの式は等しくなります（方向ベクトルの成分が 0 のときは、その座標は一定になるので別に書きます）。",
+                check=f"t = 0 の点 {_vt(p)} を代入すると、どの分数も 0 になる", ok=ok)
+
+
+def system_matrix_form(coefficients, rhs) -> Tool:
+    """連立 1 次方程式を Ax = b の形にし、係数行列と拡大係数行列を示す。"""
+    A = sp.Matrix([[_q(c) for c in row] for row in coefficients])
+    b = sp.Matrix([_q(c) for c in rhs])
+    if A.rows != b.rows:
+        raise ValueError("size")
+    names = _XYZ[:A.cols] if A.cols <= 3 else [f"x_{i + 1}" for i in range(A.cols)]
+    x = "\\begin{pmatrix}" + " \\\\ ".join(names) + "\\end{pmatrix}"
+    Ab = A.row_join(b)
+    eqs = [f"{_lin(list(A.row(i)), names)} = {_l(b[i])}" for i in range(A.rows)]
+    steps = [_step("係数を行列に、未知数を列ベクトルに、右辺を列ベクトルにする", eqs),
+             _step("係数行列 A（左辺の係数だけ）", [], _ml(A)), _step("拡大係数行列 (A | b)（右に右辺の列を付ける）", [], _ml(Ab))]
+    return Tool(answer=f"$${_ml(A)}{x} = {_vl(list(b))}$$ と書けます。係数行列は $A = {_ml(A)}$、拡大係数行列は $(A \\mid \\boldsymbol{{b}}) = {_ml(Ab)}$ です。",
+                method="連立 1 次方程式は $A\\boldsymbol{x} = \\boldsymbol{b}$（$A$ は係数行列）と書けます。",
+                steps=steps, why="行列とベクトルの積の各成分が、それぞれの式の左辺になります。掃き出し法では拡大係数行列を変形します。",
+                check="行列とベクトルの積を計算すると、もとの各式の左辺に戻る", ok=True)
+
+
+def cross_independence(a, b) -> Tool:
+    """a, b と a × b の 3 本が 1 次独立か（行列式 = |a × b|² なので、a, b が平行でなければ独立）。"""
+    a, b = [_q(c) for c in a], [_q(c) for c in b]
+    c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    M = sp.Matrix([a, b, c]).T
+    d = sp.simplify(M.det())
+    steps = [_step("外積 a × b を計算する", [f"a × b = {_vt(c)}"]),
+             _step("3 本を列に並べた行列の行列式を計算する", [f"= {_t(d)}"], _ml(M))]
+    ok = sp.simplify(d - sum(x * x for x in c)) == 0
+    res = "1 次独立" if d != 0 else "1 次従属"
+    return Tool(answer=f"$\\boldsymbol{{a}} \\times \\boldsymbol{{b}} = {_vl(c)}$ で、3 本を並べた行列の行列式は ${_l(d)}$ なので、{res}です。",
+                method="外積を求め、3 本を列に並べた行列の行列式が 0 かどうかで判定します（定理4.2）。", steps=steps,
+                why="行列式は |a × b|² と等しく、a, b が平行でなければ 0 になりません。外積は a, b の両方に垂直なので、a, b の平面から飛び出す向きになります。",
+                check=f"行列式 {_t(d)} は |a × b|² = {_t(sum(x * x for x in c))} と一致する" if ok else "", ok=ok)
+
+
 def kernel_image(A) -> Tool:
     """f(x) = Ax の核 ker f と像 Im f（次元と基底）。"""
     M = sp.Matrix([[_q(c) for c in r] for r in A])
@@ -642,6 +719,10 @@ TOOLS = {
     "conic_from_foci": (conic_from_foci, "焦点から 2 次曲線の式。args: {\"kind\": \"ellipse\"|\"hyperbola\"|\"parabola\", \"c\": 3（焦点 (±c, 0)。放物線は焦点 (c, 0)、準線 x = −c）, \"value\": 10（楕円は距離の和、双曲線は距離の差。放物線は null）, \"axis\": \"x\"}"),
     "unit_vector": (unit_vector, "同じ向きで大きさ 1 のベクトル（単位ベクトル）。args: {\"a\": [3,-4]}"),
     "solve_param": (solve_param, "文字を含むベクトルが 1 次従属・垂直・平行になる文字の値。args: {\"condition\": \"dependent\"|\"perpendicular\"|\"parallel\", \"vectors\": [[1,2],[3,\"k\"]], \"param\": \"k\"}"),
+    "norm_from_angle": (norm_from_angle, "大きさとなす角が分かっている 2 つのベクトルの式の大きさ（|a+2b| など）。args: {\"norm_a\": 1, \"norm_b\": 2, \"angle_deg\": 60, \"expr\": \"a+2b\"}"),
+    "line_symmetric": (line_symmetric, "空間の直線のパラメータ表示（点と方向ベクトル）から (x−p)/a = (y−q)/b = (z−r)/c の形。args: {\"point\": [1,0,3], \"direction\": [2,-1,1]}（x=1+2t, y=−t, z=3+t なら point は t=0 の点、direction は t の係数）"),
+    "system_matrix_form": (system_matrix_form, "連立 1 次方程式を行列で書く（Ax=b、係数行列、拡大係数行列）。args: {\"coefficients\": [[1,2],[3,-1]], \"rhs\": [5,1]}"),
+    "cross_independence": (cross_independence, "a, b と a×b の 3 本が 1 次独立か。args: {\"a\": [1,2,0], \"b\": [0,1,1]}"),
     "kernel_image": (kernel_image, "行列 A で表される線形写像 f(x) = Ax の核 Ker f と像 Im f の次元・基底。args: {\"A\": [[1,2,3],[2,4,6]]}"),
     "subspace_basis": (subspace_basis, "条件の式で表された部分空間の基底と次元。args: {\"equations\": [[1,-1,2]]（各式の係数。右辺は 0）, \"n\": 3}"),
 }
@@ -659,7 +740,7 @@ SCHEMA = {"type": "object", "properties": {"tool": {"type": "string", "enum": ["
 
 # 計算になりそうな質問（数があって、求める言い方）。理由・意味の質問はモデルに選ばせない
 _NUMS = re.compile(r"\d|[(（]\s*[-−]?\d")
-_ASK = re.compile(r"求め|計算|は？|は\?|いくつ|出したい|求めたい|知りたい|どうなる|かけると|掛けると|ker|Ker|Im|核|像|なに[？?]|何[？?]|になる\s*[a-zA-Z]|ってなに|って何|どこ|どんな曲線|どんな図形|基底|次元|なす角|角度|方程式|式は|交点|移る|移され|像|余因子|表現行列|を出して|教えて")
+_ASK = re.compile(r"求め|計算|は？|は\?|いくつ|出したい|求めたい|知りたい|どうなる|かけると|掛けると|行列で書|行列で表|1次独立[？?]|独立[？?]|の形に|ker|Ker|Im|核|像|なに[？?]|何[？?]|になる\s*[a-zA-Z]|ってなに|って何|どこ|どんな曲線|どんな図形|基底|次元|なす角|角度|方程式|式は|交点|移る|移され|像|余因子|表現行列|を出して|教えて")
 _CONCEPT = re.compile(r"なんで|なぜ|どうして|理由|どういう(?:こと|意味)|意味|って何|とは|どうやって|どうすれば|方法|手順|やり方|求め方")
 
 

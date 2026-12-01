@@ -139,6 +139,14 @@ class HeldOut2Tests(unittest.TestCase):
         self.assertIsNone(rule_route("a=(2,−2,1) と同じ向きで大きさ1のベクトルってどうなる？"))
 
 
+class HeldOut2ToolTests(unittest.TestCase):
+    def test_new_tools(self):
+        self.assertIn("|\\boldsymbol{a}+2\\boldsymbol{b}| = \\sqrt{21}", run("norm_from_angle", norm_a=1, norm_b=2, angle_deg=60, expr="a+2b").answer)
+        self.assertIn("\\frac{x - 1}{2} = \\frac{y}{-1} = \\frac{z - 3}{1}", run("line_symmetric", point=[1, 0, 3], direction=[2, -1, 1]).answer)
+        self.assertIn("拡大係数行列", run("system_matrix_form", coefficients=[[1, 2], [3, -1]], rhs=[5, 1]).answer)
+        self.assertIn("1 次独立", run("cross_independence", a=[1, 2, 0], b=[0, 1, 1]).answer)
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

@@ -58,37 +58,30 @@ class WorkedExampleTests(unittest.TestCase):
         ok = ExtractedProblem(operation="jordan", matrices={"A": [["3", "1"], ["-1", "1"]]})
         self.assertIsNone(WE.trivial_reason(ok))
 
-    def test_example_rendered_and_verified(self):
-        resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure=GOOD)
-        self.assertEqual(resp["grounding"], "none")
+    # 本文には数を書かせず、計算エンジンの例はコードが最後に「計算の例」として付ける（新しい 60 問 2 回目：
+    # モデルに例を本文へ織り込ませると、図の行列の計算に別の例の答えを書くなど、2 つの例を混ぜた）
+    def test_example_appended_by_code(self):
+        resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure="階数は階段形の0でない行の数です。")
+        self.assertIn("**計算の例**（数はシステムが計算）", resp["text_md"])
+        self.assertIn("\\operatorname{rank} A = 2", resp["text_md"])
         self.assertNotIn("{{", resp["text_md"])
-        self.assertIn("rank", resp["text_md"])  # 答え（rank A = 2）が埋まっている
-        q = resp["debug"]["verify"]["quality"]
-        self.assertTrue(q["attempts"][0]["numbers"]["ok"])
-        self.assertNotIn("regenerated", q)
         user = [c for c in llm.calls if c["task"] == "answer_procedure"][0]["kwargs"]["messages"][-1]["content"]
-        self.assertIn("計算済みの例", user)
-        self.assertIn("{{S1.after}}", user)
+        self.assertIn("下の計算の例", user)
+        self.assertIn("数値の例は書かない", user)
 
-    def test_wrong_number_regenerates_then_fallback(self):
-        resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure=[BAD_NUM, BAD_NUM, "説明だけです。"])
+    def test_placeholders_written_by_the_model_never_leak(self):
+        resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure=[GOOD, GOOD])
+        self.assertTrue(resp["debug"]["verify"]["quality"].get("regenerated"))
+        self.assertNotIn("{{", resp["text_md"])
+
+    def test_numbers_written_by_the_model_are_rejected(self):
+        resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure=[BAD_NUM, "説明だけです。"])
         q = resp["debug"]["verify"]["quality"]
         self.assertTrue(q.get("regenerated"))
-        self.assertEqual(q["attempts"][0]["numbers"]["not_allowed"], ["7"])
-        self.assertTrue(q.get("fallback_example"))
-        self.assertIn("**計算の例**", resp["text_md"])
         self.assertNotIn(" 7 ", resp["text_md"])
-        fix_user = [c for c in llm.calls if c["task"] == "answer_procedure"][1]["kwargs"]["messages"][-1]["content"]
-        self.assertIn("7", fix_user)
-
-    def test_made_up_matrix_is_caught(self):
-        # 数はすべて「使ってよい数」なのに、行列としては計算結果に無い（実際に起きた作り話）
-        made_up = "例として次の行列を考えます。$$\\begin{pmatrix} 1 & 2 & 1 \\\\ 2 & 3 & 0 \\\\ 1 & 1 & 1 \\end{pmatrix}$$ 答えは {{answer}} です。"
-        resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure=[made_up, GOOD])
-        q = resp["debug"]["verify"]["quality"]
-        self.assertTrue(q["attempts"][0]["numbers"]["structures_bad"])
-        self.assertTrue(q["attempts"][1]["numbers"]["ok"])
-        self.assertNotIn("2 & 3 & 0", resp["text_md"])
+        made_up = "例として次の行列を考えます。$$\\begin{pmatrix} 1 & 2 & 1 \\\\ 2 & 3 & 0 \\\\ 1 & 1 & 1 \\end{pmatrix}$$"
+        resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure=[made_up, made_up])
+        self.assertNotIn("2 & 3 & 0", resp["text_md"])  # 書き直しても残った数の行列は消す
 
     def test_correct_written_matrix_and_vector_pass(self):
         from calc.engine import compute_direct

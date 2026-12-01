@@ -394,7 +394,8 @@ def numeric_claims(text: str) -> list[str]:
     out = []
     for seg in re.split(r"(?<=[。\n])", text or ""):
         s = _SUBSCRIPT.sub(" ", _SIZE.sub(" ", seg))
-        if _ARITH.search(s) or _ARITH_EQ.search(s):
+        # {{A}} などのプレースホルダも、本文に数を書こうとしたもの（本文の例はもう埋めない）
+        if _ARITH.search(s) or _ARITH_EQ.search(s) or re.search(r"\{\{\s*[A-Za-z_][\w.]*\s*\}\}", seg):
             out.append(seg.strip()[:80])
     return out
 
@@ -432,5 +433,9 @@ def numeric_structures(text: str) -> list[str]:
 
 
 def fallback_block(ex: dict) -> str:
-    """検算に2回失敗したときに、説明の最後に付ける定型の例（計算エンジンの手順をそのまま並べる）。"""
-    return "**計算の例**\n\n" + G.deterministic_calc_text(ex["problem"], ex["result"])
+    """説明の最後に付ける計算の例（計算エンジンの問題・手順・答え・検算をそのまま並べる。数はすべてコード）。"""
+    return "**計算の例**（数はシステムが計算）\n\n" + G.deterministic_calc_text(ex["problem"], ex["result"])
+
+
+EXAMPLE_NOTE = ("回答の最後に、システムが計算した例（{op}）を手順つきで付ける。本文では数の例や数どうしの計算を書かず、"
+                "必要なら「下の計算の例」と触れる（例の数を本文に書き写さない）。")

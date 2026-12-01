@@ -377,7 +377,8 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         if r == "calc":
             letters = re.search(r"[(（,，]\s*[−-]?\s*[a-zA-Z]\s*[,，)）]", text)
             matvec = rr.get("operations") == ["product"] and re.search(r"[(（]\s*[−-]?\d+\s*[,，]", text)
-            if (letters or matvec) and CTL.looks_like(text):
+            form = re.search(r"行列で(?:書|表)|係数行列[^。]{0,10}(?:どれ|何|って)|(?:x|y|z)\s*=\s*[-−]?\d*\s*[+\-−]?\s*\d*\s*t", text)
+            if (letters or matvec or form) and CTL.looks_like(text):
                 # 「(1,2) と (3,k) が 1 次従属になる k は？」：文字を含むベクトルは行列の計算エンジンでは扱えない
                 tool = _try_tools(ctx, text)
                 if tool:
@@ -620,7 +621,9 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     if fplan:
         cands = cands + [{"id": fplan["id"], "caption": fplan["caption"], "template": True}]
     ctx.debug["figure_plan"] = {"template": fplan["template"], "topic": fplan.get("topic"), "look": fplan["look"]} if fplan else None
-    no_numbers = ex is None  # 確かめられない数値の計算は書かせない（教科書にある回答でも）
+    # 本文には数を書かせない。数の例は、計算エンジンの例・対比の例・図として、すべてコードが本文の外に付ける
+    # （モデルに例を本文へ織り込ませると、図の行列の計算に別の例の答えを書くなど、2 つの例を混ぜた：新しい 60 問 2 回目）
+    no_numbers = True
     # よく出る対比（重解でも対角化できる／できない など）は、計算エンジンで計算した例をコードが最後に付ける
     ctr = None
     if route in ("concept", "procedure", "reason") and os.environ.get("TUTOR_CONTRAST", "1") != "0":
@@ -628,13 +631,18 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
             ctr = CTR.pick(question)
         except Exception as exc:  # noqa: BLE001 - 対比が作れなくても回答は返す
             ctx.debug.setdefault("warnings", []).append(f"contrast failed: {type(exc).__name__}: {exc}"[:200])
+    show_ex = ex if (ex and not ctr) else None  # 対比の例があれば、計算の例は付けない（長くなりすぎる）
     base_extra = "\n\n".join(x for x in [FG.context_lines([c for c in cands if not c.get("template")]),
-                                          FP.prompt_block(fplan) if fplan else "", ex["block"] if ex else "",
-                                          WE.NO_NUMBERS_INSTRUCTION if no_numbers else "",
+                                          FP.prompt_block(fplan) if fplan else "",
+                                          WE.NO_NUMBERS_INSTRUCTION,
+                                          WE.EXAMPLE_NOTE.format(op=G.OP_JA.get(show_ex["problem"].operation, "計算")) if show_ex else "",
                                           CTR.PROMPT_NOTE.format(topic=ctr["topic"]) if ctr else ""] if x)
     text, ginfo, used, finfo, qc = _generate_checked(ctx, route, question, context, sections, base_extra, mode,
-                                                     aj.get("missing", ""), cands, ex, no_numbers=no_numbers,
+                                                     aj.get("missing", ""), cands, None, no_numbers=no_numbers,
                                                      fplan=fplan)
+    if show_ex:
+        text = text.rstrip() + "\n\n" + WE.fallback_block(show_ex)
+        ctx.debug.setdefault("worked_example", {})["appended"] = True
     # 説明の文を 1 文ずつ確かめ、誤りの文だけ直す（直せなければ消す）。コードが足す対比の例はこのあと
     claim_notice = None
     if CC.enabled():
