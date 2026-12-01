@@ -37,7 +37,7 @@ THINK_WAIT_S = float(os.environ.get("TUTOR_CLAIM_THINK_WAIT", "25"))  # 考え�
 _POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="claim")
 
 # 確かめない部分：コードが書いた行・ブロック
-_SKIP_BLOCK = re.compile(r"\*\*比べてみる\*\*.*?(?=\n\n\*\*|\Z)", re.S)
+_SKIP_BLOCK = re.compile(r"\*\*(?:比べてみる|この問題の計算|計算の例)\*\*.*?(?=\n\n\*\*|\Z)", re.S)
 _SKIP_LINE = re.compile(r"^\s*(?:（検算：|\*\*ここからは|\[\[fig:|<!--|\*\*計算の例\*\*|\$\$)")
 
 

@@ -205,7 +205,7 @@ def _inv(M):
     return [row[n:] for row in aug]
 
 
-_CODE_BLOCK = re.compile(r"\n\n\*\*(?:計算の例|比べてみる)\*\*")
+_CODE_BLOCK = re.compile(r"\n\n\*\*(?:計算の例|比べてみる|この問題の計算)\*\*")
 _CONDITIONAL = re.compile(r"なら|のとき|とき|場合|もし|ならば|≠|\\neq|でない|ではない|かどうか")
 
 

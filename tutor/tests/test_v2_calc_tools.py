@@ -174,6 +174,30 @@ class HeldOut3Tests(unittest.TestCase):
         self.assertFalse(validate_extraction(p, "a=(1,2), b=(−3,1) で内積を出したら −1 になった。負ってどういうこと？").needs_confirmation)
 
 
+class HeldOut4Tests(unittest.TestCase):
+    """4 つ目の 60 問：質問の数に当てはめない・文字の条件・行列の積の式。"""
+
+    def test_matrix_products_and_powers(self):
+        self.assertIn("\\begin{pmatrix}4 & -2 \\\\ -4 & -4\\end{pmatrix}",
+                      run("matrix_expr", matrices={"A": [[1, 2], [0, -1]], "B": [[3, 1], [2, 1]]}, expr="AB-BA").answer)
+        self.assertIn("\\begin{pmatrix}7 & 2 \\\\ 3 & 6\\end{pmatrix}", run("matrix_expr", matrices={"A": [[1, 2], [3, 0]]}, expr="A^2").answer)
+        both = run("matrix_expr", matrices={"R": [[1, 2, 3]], "C": [[4], [5], [6]]}, expr="RC, CR").answer
+        self.assertIn("\\begin{pmatrix}32\\end{pmatrix}", both)
+        self.assertIn("4 & 8 & 12", both)
+
+    def test_parameter_conditions(self):
+        self.assertIn("k = -2", run("solve_param", condition="dependent", vectors=[[1, 2, -1], [2, 4, "k"]], param="k").answer)
+        self.assertIn("a = -3,\\ 2", run("solve_param", condition="dependent", vectors=[["a+1", 2], [3, "a"]], param="a").answer)
+
+    def test_problem_calc_block(self):
+        b = T.block(run("unit_vector", a=[3, -4]))
+        self.assertTrue(b.startswith("**この問題の計算**（数はシステムが計算）"))
+        self.assertIn("（検算：", b)
+        self.assertTrue(T.has_data("a=(4,−1) だと −a はどうなる？"))
+        self.assertTrue(T.has_data("z=1+2i のとき z²−2z+5 は？"))
+        self.assertFalse(T.has_data("逆ベクトルってなに？"))
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

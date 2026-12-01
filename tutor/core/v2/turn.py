@@ -46,6 +46,8 @@ MSG_GREETING = "こんにちは。線形代数の質問をどうぞ。行列を�
 MSG_OFFTOPIC = "ここでは線形代数の質問に答えています。行列・ベクトル・行列式・固有値などについて聞いてください。"
 MSG_EMPTY = "質問を入力してください。"
 MSG_TOO_LONG = "長いので、質問を1つに絞ってもらえますか。"
+PROBLEM_CALC_NOTE = ("回答の最後に、システムが質問の数そのもので計算した結果（答え・手順・検算）を「この問題の計算」として付ける。"
+                     "本文では考え方を説明し、数は書かずに「下の計算」と触れる。質問の問い（はい・いいえ、どちらか など）には本文で答える。")
 OFFTOPIC_RESCUE_SCORE = 0.5  # 線形代数でないと判定されても、教科書の塊がこの点数以上なら答える
 MSG_CHECK_WORK = ("計算を確かめるので、元の行列（または式）と、あなたの途中式・答えを書いて送ってください。"
                   "行列だけ送ってもらえれば、計算の手順も示します。")
@@ -599,8 +601,39 @@ def _take_example(ctx: Ctx, job: dict):
     return ex
 
 
+def _start_tool(ctx: Ctx, question: str):
+    """質問に具体的なデータがあれば、その問題そのものを calc_tools で解く（教科書の検索・判定と同時に）。"""
+    if not CTL.has_data(question):
+        return None
+    side = _ExampleCtx(ctx)
+
+    def run():
+        try:
+            choice = CTL.pick(side.llm, question)
+            if not choice or CTL.numbers_from_question(choice["args"], question) or _tool_uses_exercise(choice):
+                return choice, None
+            tool = CTL.run(choice)
+            return choice, (tool if tool.ok else None)
+        except Exception:  # noqa: BLE001 - 解けなければ付けない
+            return None, None
+
+    return _EXAMPLE_POOL.submit(run)
+
+
+def _take_tool(ctx: Ctx, fut):
+    if fut is None:
+        return None
+    try:
+        choice, tool = fut.result(timeout=60)
+    except Exception:  # noqa: BLE001
+        return None
+    ctx.debug["problem_calc"] = {"choice": choice, "used": tool is not None}
+    return tool
+
+
 def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     example_job = _start_example(ctx, question)  # 判定を待たずに始める（教科書に答えがあれば捨てる）
+    tool_job = _start_tool(ctx, question)  # 質問の数そのものの計算（あれば、説明用の例の代わりに付ける）
     # 検索語と質問そのものの両方で探す（片方だけだと、別々の質問で外れた）
     hit = ctx.retrieve(search_query, top_k=5, decompose=True,
                        extra_queries=[question] if question.strip() != search_query.strip() else None)
@@ -656,17 +689,21 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
             ctr = CTR.pick(question)
         except Exception as exc:  # noqa: BLE001 - 対比が作れなくても回答は返す
             ctx.debug.setdefault("warnings", []).append(f"contrast failed: {type(exc).__name__}: {exc}"[:200])
-    show_ex = ex if (ex and not ctr) else None  # 対比の例があれば、計算の例は付けない（長くなりすぎる）
+    ptool = _take_tool(ctx, tool_job)
+    show_ex = ex if (ex and not ctr and not ptool) else None  # 対比の例・この問題の計算があれば、説明用の例は付けない
     base_extra = "\n\n".join(x for x in [FG.context_lines([c for c in cands if not c.get("template")]),
                                           FP.prompt_block(fplan) if fplan else "",
                                           WE.NO_NUMBERS_INSTRUCTION,
                                           WE.EXAMPLE_NOTE.format(op=G.OP_JA.get(show_ex["problem"].operation, "計算")) if show_ex else "",
+                                          PROBLEM_CALC_NOTE if ptool else "",
                                           CTR.PROMPT_NOTE.format(topic=ctr["topic"]) if ctr else ""] if x)
     ctx.thinking = G._think_for(mode)
     ctx.debug["thinking"] = ctx.thinking
     text, ginfo, used, finfo, qc = _generate_checked(ctx, route, question, context, sections, base_extra, mode,
                                                      aj.get("missing", ""), cands, None, no_numbers=no_numbers,
                                                      fplan=fplan)
+    if ptool:
+        text = text.rstrip() + "\n\n" + CTL.block(ptool)
     if show_ex:
         text = text.rstrip() + "\n\n" + WE.fallback_block(show_ex)
         ctx.debug.setdefault("worked_example", {})["appended"] = True

@@ -351,32 +351,49 @@ def _preimage(sequence, matrix, target) -> Tool:
                 check=f"求めた点に A を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"A = {_ml(A)}")
 
 
+_MEXPR_OK = re.compile(r"^[A-Z0-9+\-*/^()., ]+$")
+
+
+def _meval(expr: str, M: dict):
+    """行列の式を計算する（使える記号：大文字 1 文字の行列名、数、+ − ×、^ 整数、括弧。AB は積）。"""
+    e = expr.replace(" ", "").replace("−", "-").replace("×", "*").replace("²", "^2").replace("³", "^3")
+    if not _MEXPR_OK.match(e):
+        raise ValueError(f"cannot parse {expr!r}")
+    e = re.sub(r"(?<=[A-Z0-9)])(?=[A-Z(])", "*", e)   # 2A, AB, A(…) は積
+    e = re.sub(r"\^(\d+)", r"**\1", e)
+    names = set(re.findall(r"[A-Z]", e))
+    if not names <= set(M):
+        raise ValueError("unknown matrix")
+    env = {n: M[n] for n in names}
+    return eval(e, {"__builtins__": {}}, env)  # noqa: S307 - 記号を上で限っている
+
+
 def matrix_expr(matrices: dict, expr: str) -> Tool:
-    """行列の和・スカラー倍（2A − 3B など）。成分ごとに計算する。"""
+    """行列の式（2A − 3B、AB − BA、A²、(A+B)² など）。「AB, BA」のようにカンマで区切ると両方を計算する。"""
     M = {k: sp.Matrix([[_q(c) for c in r] for r in v]) for k, v in matrices.items()}
-    shapes = {m.shape for m in M.values()}
-    if len(shapes) != 1:
-        raise ValueError("matrices of different sizes")
-    e = expr.replace(" ", "").replace("−", "-")
-    terms, pos = [], 0
-    for m in re.finditer(r"([+-]?)(\(?-?\d+(?:/\d+)?\)?)?\*?([A-Z])", e):
-        if m.start() != pos:
-            raise ValueError("cannot parse")
-        pos = m.end()
-        if m.group(3) not in M:
-            raise ValueError("unknown matrix")
-        k = _q((m.group(2) or "1").strip("()")) * (-1 if m.group(1) == "-" else 1)
-        terms.append((k, m.group(3)))
-    if pos != len(e) or not terms:
-        raise ValueError("cannot parse")
-    R = sum((k * M[n] for k, n in terms), sp.zeros(*shapes.pop()))
-    steps = [_step("それぞれをスカラー倍する", [f"{_t(k)}{n}" for k, n in terms], " + ".join(f"{_l(k)}{_ml(M[n])}" for k, n in terms).replace("+ -", "- ")),
-             _step("成分ごとに足す", [], _ml(R))]
-    check_ij = (0, 0)
-    v = sum(k * M[n][check_ij] for k, n in terms)
-    return Tool(answer=f"$${expr.replace('-', ' - ').replace('+', ' + ')} = {_ml(R)}$$",
-                method="行列の和とスカラー倍は、同じ位置の成分どうしで計算します（大きさが同じ行列どうしだけ足せます）。", steps=steps,
-                check=f"(1,1) 成分は " + " + ".join(f"{_p(k)}×{_p(M[n][check_ij])}" for k, n in terms) + f" = {_t(v)} で一致する", ok=v == R[check_ij],
+    exprs = [x.strip() for x in re.split(r"[,、，]", expr) if x.strip()]
+    steps, answers, ok = [], [], True
+    for ex in exprs:
+        try:
+            R = _meval(ex, M)
+        except (sp.ShapeError, TypeError) as exc:
+            answers.append(f"${ex}$ は、行列の大きさが合わないので計算できません。")
+            steps.append(_step(f"{ex}：大きさが合わない", [str(exc)[:60]]))
+            continue
+        R = sp.Matrix(R) if not isinstance(R, sp.Matrix) else R
+        # 積の項は先に計算して見せる（AB、BA など）
+        for term in sorted(set(re.findall(r"(?<![A-Z])[A-Z]{2,}(?![A-Z])", ex.replace(" ", "")))):
+            try:
+                steps.append(_step(f"{term} を計算する（i 行目 × j 列目）", [], _ml(_meval(term, M))))
+            except Exception:  # noqa: BLE001
+                pass
+        steps.append(_step(f"{ex} を計算する", [], _ml(R)))
+        answers.append(f"$${ex.replace('-', ' - ').replace('+', ' + ')} = {_ml(R)}$$")
+        # 検算：(1,1) 成分を別の順で計算（積は sympy の行列の積と一致を確かめる）
+        ok = ok and sp.simplify(R - sp.Matrix(_meval(ex, M))).is_zero_matrix
+    return Tool(answer="\n\n".join(answers),
+                method="和・スカラー倍は同じ位置の成分どうしで、積は「左の行列の i 行目 × 右の行列の j 列目」で計算します（積は順番を入れ替えられません）。",
+                steps=steps, check="同じ式をもう一度計算し直して一致する" if ok else "", ok=ok,
                 echo=",\\ ".join(f"{k} = {_ml(m)}" for k, m in M.items()))
 
 
@@ -663,6 +680,26 @@ def solve_param(condition: str, vectors, param: str = "k") -> Tool:
         expr = sp.expand(sum(x * y for x, y in zip(*V)))
         steps.append(_step("垂直 ⇔ 内積が 0（どちらも 0 ベクトルでない）", [" + ".join(f"{_p(x)}×{_p(y)}" for x, y in zip(*V)) + f" = {_t(expr)}"]))
         what, why = "垂直", "0 でない 2 つのベクトルが垂直になるのは、内積が 0 のときです。"
+    elif condition in ("dependent", "parallel") and len(V) < len(V[0]):
+        # ベクトルの本数が次元より少ない（空間の 2 本など）：1 次従属 ⇔ 並べた行列の、本数 × 本数 の小行列式がすべて 0
+        M = sp.Matrix(V).T
+        k = M.cols
+        from itertools import combinations
+        minors = [sp.expand(M.extract(list(rows), list(range(k))).det()) for rows in combinations(range(M.rows), k)]
+        eqs = [m for m in minors if m != 0]
+        sols = sp.solve(eqs, sym, dict=True) if eqs else []
+        vals = sorted({sp.nsimplify(d[sym]) for d in sols if sym in d}, key=lambda x: float(x))
+        steps.append(_step(f"ベクトルを列に並べ、{k} 次の小行列式を全部 0 にする", [f"{_t(m)} = 0" for m in minors], _ml(M)))
+        if not vals:
+            return Tool(answer=f"どんな ${param}$ でも 1 次独立です（小行列式がすべて 0 になる ${param}$ はありません）。",
+                        method="ベクトルを列に並べた行列の小行列式がすべて 0 になるかを、文字の式で調べます。", steps=steps,
+                        why="本数が次元より少ないときは行列式が使えないので、階数が本数より小さくなる条件（小行列式がすべて 0）で判定します。", ok=True)
+        ok = all(all(sp.simplify(m.subs(sym, x)) == 0 for m in minors) for x in vals)
+        vt = ",\\ ".join(_l(x) for x in vals)
+        return Tool(answer=f"${param} = {vt}$ のとき 1 次従属、それ以外のとき 1 次独立です。",
+                    method="ベクトルを列に並べた行列の小行列式がすべて 0 になる文字の値を求めます（その値のときだけ 1 次従属）。", steps=steps,
+                    why="2 本のベクトルなら、1 次従属は「一方が他方のスカラー倍（平行）」と同じで、成分の比がそろう条件になります。",
+                    check=f"{param} = " + ", ".join(_t(x) for x in vals) + " を代入すると、小行列式がすべて 0 になる" if ok else "", ok=ok)
     elif condition in ("dependent", "parallel"):
         M = sp.Matrix(V).T
         if M.rows != M.cols:
@@ -679,7 +716,7 @@ def solve_param(condition: str, vectors, param: str = "k") -> Tool:
     steps.append(_step(f"{_t(expr)} = 0 を解く", [f"{param} = " + ", ".join(_t(x) for x in sols)]))
     ok = all(sp.simplify(expr.subs(sym, x)) == 0 for x in sols)
     vals = ",\\ ".join(_l(x) for x in sols)
-    return Tool(answer=f"${param} = {vals}$ のとき{what}になります。",
+    return Tool(answer=f"${param} = {vals}$ のとき{what}になります" + ("（並べた行列の行列式が 0）。" if condition != "perpendicular" else "。"),
                 method=("内積を文字の式で計算して、0 になる値を求めます。" if condition == "perpendicular"
                         else "ベクトルを列に並べた行列の行列式を文字の式で計算し、0 になる値を求めます。"),
                 steps=steps, why=why, check=f"{param} = " + ", ".join(_t(x) for x in sols) + " を代入すると 0 になる" if ok else "", ok=ok)
@@ -814,7 +851,7 @@ TOOLS = {
     "transform": (transform, "1 次変換の表現行列・合成・点の像。args: {\"sequence\": [\"rot:90\", \"refl_x\"]（行う順。先にする変換が先頭）, \"point\": [1,2] または null, \"matrix\": [[2,1],[1,3]] または null（行列で与えられた変換）, \"preimage\": null（「像が (4,1) になる元の点」を聞かれたら [4,1]。このとき point は null）}。"
                   "使える変換：rot:角度（原点のまわりの回転、度）、refl_x（x 軸に関して対称）、refl_y、refl_origin、refl_yx（直線 y=x）、refl_y-x、scale:k、"
                   "空間：refl_xy（xy 平面に関して対称）、refl_yz、refl_zx、refl_origin3、rot_x:角度、rot_y:角度、rot_z:角度"),
-    "matrix_expr": (matrix_expr, "行列の和・スカラー倍（2A−3B など）。args: {\"matrices\": {\"A\": [[1,0,2],[-1,3,1]], \"B\": [[0,1,1],[2,0,-1]]}, \"expr\": \"2A-3B\"}"),
+    "matrix_expr": (matrix_expr, "行列の式（2A−3B、AB−BA、A^2、(A+B)^2、行ベクトル×列ベクトル など）。args: {\"matrices\": {\"A\": [[1,0,2],[-1,3,1]], \"B\": [[0,1,1],[2,0,-1]]}, \"expr\": \"2A-3B\"}（複数なら \"AB, BA\"。1 行の行列も 1 列の行列も [[…]] で書く）"),
     "matrix_from_images": (matrix_from_images, "基本ベクトルの像から表現行列（(1,0)→(2,1)、(0,1)→(−1,3) など）。args: {\"images\": [[2,1],[-1,3]]}（e1 の像、e2 の像の順）"),
     "triple_product": (triple_product, "スカラー三重積 (a×b)·c と行列式・体積。args: {\"a\": [..], \"b\": [..], \"c\": [..]}"),
     "cofactor": (cofactor, "行列の (i, j) 余因子 1 つ。args: {\"A\": [[1,2,3],[4,5,6],[7,8,10]], \"i\": 1, \"j\": 2}"),
@@ -822,7 +859,7 @@ TOOLS = {
     "conic": (conic, "2 次曲線の式 a x^2 + (xy の係数) xy + c y^2 + d x + e y + f = 0 の種類と標準形。args: {\"x2\": 1, \"xy\": 0, \"y2\": 4, \"x\": -2, \"y\": 8, \"c\": 1}（右辺を 0 にした形の係数）"),
     "conic_from_foci": (conic_from_foci, "焦点から 2 次曲線の式。args: {\"kind\": \"ellipse\"|\"hyperbola\"|\"parabola\", \"c\": 3（焦点 (±c, 0)。放物線は焦点 (c, 0)、準線 x = −c）, \"value\": 10（楕円は距離の和、双曲線は距離の差。放物線は null）, \"axis\": \"x\"}"),
     "unit_vector": (unit_vector, "同じ向きで大きさ 1 のベクトル（単位ベクトル）。args: {\"a\": [3,-4]}"),
-    "solve_param": (solve_param, "文字を含むベクトルが 1 次従属・垂直・平行になる文字の値。args: {\"condition\": \"dependent\"|\"perpendicular\"|\"parallel\", \"vectors\": [[1,2],[3,\"k\"]], \"param\": \"k\"}"),
+    "solve_param": (solve_param, "文字を含むベクトルが 1 次従属・垂直・平行になる文字の値。文字を含む行列の行列式が 0 になる値も、行をベクトルとして dependent で渡す。args: {\"condition\": \"dependent\"|\"perpendicular\"|\"parallel\", \"vectors\": [[1,2],[3,\"k\"]], \"param\": \"k\"}"),
     "norm_from_angle": (norm_from_angle, "大きさとなす角が分かっている 2 つのベクトルの式の大きさ（|a+2b| など）。args: {\"norm_a\": 1, \"norm_b\": 2, \"angle_deg\": 60, \"expr\": \"a+2b\"}"),
     "line_symmetric": (line_symmetric, "空間の直線のパラメータ表示（点と方向ベクトル）から (x−p)/a = (y−q)/b = (z−r)/c の形。args: {\"point\": [1,0,3], \"direction\": [2,-1,1]}（x=1+2t, y=−t, z=3+t なら point は t=0 の点、direction は t の係数）"),
     "system_matrix_form": (system_matrix_form, "連立 1 次方程式を行列で書く（Ax=b、係数行列、拡大係数行列）。args: {\"coefficients\": [[1,2],[3,-1]], \"rhs\": [5,1]}"),
@@ -903,3 +940,33 @@ def pick(llm, text: str) -> dict | None:
 def run(choice: dict) -> Tool:
     fn = TOOLS[choice["tool"]][0]
     return fn(**choice["args"])
+
+
+
+# ---------------------------------------------------------------------------
+# 説明の回答に付ける「この問題の計算」
+# 説明文には数を書かせないので、質問に具体的な数があると、一般の式で止まって質問の数に当てはめていなかった
+# （4 つ目の 60 問：「a=(4,−1) だと −a は？」「z=1+2i のとき z²−2z+5 は？」に一般形だけ）。
+# 質問のデータで計算できるものは、この道具で解いてコードが付ける
+# ---------------------------------------------------------------------------
+
+def has_data(text: str) -> bool:
+    t = unicodedata.normalize("NFKC", text or "")
+    return bool(_CONCRETE.search(t) or "[[" in t or re.search(r"\d\s*[+\-−]\s*\d*\s*i(?![a-zA-Z])", t))
+
+
+def block(tool: Tool) -> str:
+    """道具の結果を本文の下に付ける形（答え・方針・手順・理由・検算）。"""
+    marks = "①②③④⑤⑥⑦⑧⑨⑩"
+    lines = ["**この問題の計算**（数はシステムが計算）", "", tool.answer, "", tool.method]
+    for i, st in enumerate(tool.steps):
+        label = re.sub(r"^[①-⑩]\s*", "", st["label"])
+        lines.append("")
+        lines.append(f"{marks[i] if i < len(marks) else str(i + 1) + '.'} {label}" + (f"：{'、'.join(st['ops'])}" if st["ops"] else ""))
+        if st.get("after_latex"):
+            lines += ["", f"$${st['after_latex']}$$"]
+    if tool.why:
+        lines += ["", tool.why]
+    if tool.check:
+        lines += ["", f"（検算：{tool.check}）"]
+    return "\n".join(lines).strip()
