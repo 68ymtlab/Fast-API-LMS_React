@@ -111,43 +111,50 @@ def _step(label, ops=(), after=None) -> dict:
 _TERM = re.compile(r"([+-]?)\s*(\(?\s*-?\d+(?:/\d+)?\s*\)?)?\s*\*?\s*([a-zA-Z])(?:_?(\d))?")
 
 
+_VEXPR_OK = re.compile(r"^[A-Za-z0-9+\-*/^()., ]+$")
+
+
+def _veval(expr: str, V: dict):
+    """ベクトルの式（2a − 3b、(3b − a)/2、A + (C − B) など）を成分の列で計算する。名前は 1 文字（数字の添字可）。"""
+    e = expr.replace(" ", "").replace("−", "-").replace("×", "*")
+    if not _VEXPR_OK.match(e):
+        raise ValueError(f"cannot parse {expr!r}")
+    names = sorted(V, key=len, reverse=True)
+    env = {}
+    for k, n in enumerate(names):
+        tok = f"_v{k}"
+        e = re.sub(rf"(?<![A-Za-z_]){re.escape(n)}(?![A-Za-z0-9_])", tok, e)
+        env[tok] = sp.Matrix(V[n])
+    e = re.sub(r"(?<=[0-9)])(?=_v|\()", "*", e)  # 2a、2(…) は掛け算
+    if re.search(r"[A-Za-z](?<!_v)", re.sub(r"_v\d+", "", e)):
+        raise ValueError("unknown name")
+    return eval(e, {"__builtins__": {}}, env)  # noqa: S307 - 記号を上で限っている
+
+
 def vector_expr(vectors: dict, expr: str, norm: bool = False) -> Tool:
     V = {k: [_q(c) for c in v] for k, v in vectors.items()}
-    dims = {len(v) for v in V.values()}
-    if len(dims) != 1:
+    if len({len(v) for v in V.values()}) != 1:
         raise ValueError("vectors of different sizes")
-    n = dims.pop()
-    e = expr.replace(" ", "").replace("−", "-").replace("|", "")
-    terms, pos = [], 0
-    for m in _TERM.finditer(e):
-        if m.start() != pos:
-            raise ValueError(f"cannot parse {expr!r}")
-        pos = m.end()
-        name = m.group(3) + (m.group(4) or "")
-        if name not in V:
-            raise ValueError(f"unknown vector {name}")
-        k = _q((m.group(2) or "1").strip("()"))
-        if m.group(1) == "-":
-            k = -k
-        terms.append((k, name))
-    if pos != len(e) or not terms:
-        raise ValueError(f"cannot parse {expr!r}")
-    res = [sum(k * V[name][i] for k, name in terms) for i in range(n)]
-    shown = " + ".join(name if k == 1 else (f"−{name}" if k == -1 else f"{_t(k)}{name}") for k, name in terms).replace("+ −", "− ")
-    steps = [_step(f"成分ごとに計算する（{shown}）",
-                   [f"{i + 1} 番目の成分：" + " + ".join(f"{_p(k)}×{_p(V[name][i])}" for k, name in terms) + f" = {_t(res[i])}"
-                    for i in range(n)], _vl(res))]
-    lhs = re.sub(r"\b1(?=[a-z])", "", e)
+    res = list(_veval(expr, V))
+    shown = expr.replace(" ", "")
+    # 成分ごとの計算を見せる（同じ式に各成分を入れたもの）
+    n = len(res)
+    ops = []
+    for i in range(n):
+        comp = {k: [v[i]] for k, v in V.items()}
+        ops.append(f"{i + 1} 番目の成分：{_t(list(_veval(expr, comp))[0])}")
+    steps = [_step(f"成分ごとに計算する（{shown}）", ops, _vl(res))]
+    echo = ", ".join(f"{k} = {_vl(v)}" for k, v in V.items())
+    lhs = re.sub(r"(?<![A-Za-z])([a-z])(?![A-Za-z])", r"\\boldsymbol{\1}", shown)
     if not norm:
-        return Tool(answer=f"$${lhs} = {_vl(res)}$$", method="ベクトルの和・スカラー倍は、成分ごとに計算します。", steps=steps,
-                    echo=", ".join(f"{k} = {_vl(v)}" for k, v in V.items()))
+        return Tool(answer=f"$${lhs} = {_vl(res)}$$", method="ベクトルの和・差・スカラー倍は、成分ごとに計算します。", steps=steps,
+                    check="もう一度成分ごとに計算し直しても同じ", echo=echo)
     sq = sum(c * c for c in res)
     val = sp.sqrt(sq)
-    steps.append(_step("大きさ（長さ）は成分の 2 乗の和の平方根", [" + ".join(f"{_p(c)}²" for c in res) + f" = {_t(sq)}",
-                                                     f"√{_t(sq)} = {_t(val)}"]))
-    return Tool(answer=f"$$|{lhs}| = {_l(val)}$$", method=f"まず {lhs} を成分で求め、その大きさ（成分の 2 乗の和の平方根）を計算します。",
+    steps.append(_step("大きさ（長さ）は成分の 2 乗の和の平方根", [" + ".join(f"{_p(c)}²" for c in res) + f" = {_t(sq)}", f"√{_t(sq)} = {_t(val)}"]))
+    return Tool(answer=f"$$|{lhs}| = {_l(val)}$$", method=f"まず {shown} を成分で求め、その大きさ（成分の 2 乗の和の平方根）を計算します。",
                 steps=steps, why="ベクトルの大きさは、成分を $(x_1, x_2, \\dots)$ とすると $\\sqrt{x_1^2 + x_2^2 + \\cdots}$ です（三平方の定理）。",
-                check=f"{_vt(res)} の成分の 2 乗の和は {_t(sq)} になる", echo=", ".join(f"{k} = {_vl(v)}" for k, v in V.items()))
+                check=f"{_vt(res)} の成分の 2 乗の和は {_t(sq)} になる", echo=echo)
 
 
 def angle(a, b) -> Tool:
@@ -450,11 +457,14 @@ def cofactor(A, i: int, j: int) -> Tool:
 
 def _cparse(expr: str, evaluate: bool = True) -> sp.Expr:
     s = expr.replace("−", "-").replace("^", "**").replace("×", "*").replace("÷", "/")
+    s = re.sub(r"(cos|sin)\s*\(\s*(-?\d+(?:\.\d+)?)\s*°\s*\)", r"\1(\2*pi/180)", s)  # cos(70°) → cos(70π/180)
+    s = re.sub(r"(cos|sin)\s*(-?\d+(?:\.\d+)?)\s*°", r"\1(\2*pi/180)", s)  # cos70° → cos(70π/180)
     s = re.sub(r"√\s*\(", "sqrt(", s)
     s = re.sub(r"√\s*(\d+)", r"sqrt(\1)", s)
     s = re.sub(r"(?<=[\d)])\s*(?=[(i]|sqrt)", "*", s)   # 2(…)、2i、2sqrt(3) は掛け算
     s = re.sub(r"(?<![a-z])i(?![a-z])", "I", s)
-    return sp.sympify(s, locals={"I": sp.I, "sqrt": sp.sqrt}, evaluate=evaluate)
+    s = re.sub(r"(?<=[\d)I])\s*(?=cos|sin)", "*", s)  # 4cos…、i sin… は掛け算
+    return sp.sympify(s, locals={"I": sp.I, "sqrt": sp.sqrt, "cos": sp.cos, "sin": sp.sin, "pi": sp.pi}, evaluate=evaluate)
 
 
 def _polar_txt(z) -> str:
@@ -928,9 +938,16 @@ def numbers_from_question(args: dict, text: str) -> list[str]:
     return bad
 
 
-def pick(llm, text: str) -> dict | None:
-    """{tool, args} か None。"""
-    data = llm.json("calc_tool", SYSTEM, f"質問: {text}", schema_name="calc_tool", schema=SCHEMA, max_tokens=400)
+SYSTEM_PART = SYSTEM.replace(
+    "次の計算のどれかにぴったり当てはまるときだけ、その名前と入力（args）を書きます。当てはまらない、理由や意味を聞く質問、\n"
+    "行列式・逆行列・固有値・連立方程式・階数・行列の積などの行列の計算（別の係が扱う）は \"none\" にします。",
+    "質問の中に、質問に書かれた具体的な数で計算できる部分があれば、意味や理由を聞く質問でも、その計算部分を次の中から 1 つ選んで入力（args）を書きます\n"
+    "（例：「逆ベクトルってなに？ a=(4,−1) だと −a は？」→ vector_expr で −a）。数が書かれていない・どれにも当てはまらないときは \"none\"。")
+
+
+def pick(llm, text: str, part: bool = False) -> dict | None:
+    """{tool, args} か None。part=True なら、意味・理由の質問の中の計算部分も選ぶ（説明に付ける「この問題の計算」用）。"""
+    data = llm.json("calc_tool", SYSTEM_PART if part else SYSTEM, f"質問: {text}", schema_name="calc_tool", schema=SCHEMA, max_tokens=400)
     tool = (data or {}).get("tool")
     if tool not in TOOLS:
         return None

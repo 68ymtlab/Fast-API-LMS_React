@@ -198,6 +198,19 @@ class HeldOut4Tests(unittest.TestCase):
         self.assertFalse(T.has_data("逆ベクトルってなに？"))
 
 
+class GeneralExprTests(unittest.TestCase):
+    def test_vector_expressions(self):
+        self.assertIn("\\frac{5}{2} \\\\ \\frac{1}{2} \\\\ - \\frac{5}{2}", run("vector_expr", vectors={"a": [1, -1, 2], "b": [2, 0, -1]}, expr="(3b-a)/2").answer)
+        self.assertIn("\\begin{pmatrix}2 \\\\ 5\\end{pmatrix}", run("vector_expr", vectors={"A": [1, 2], "B": [4, 3], "C": [5, 6]}, expr="A + (C - B)").answer)
+
+    def test_polar_with_degrees(self):
+        self.assertIn("\\sqrt{3} + i", run("complex_calc", expr="4(cos70°+i sin70°)/(2(cos40°+i sin40°))").answer)
+
+    def test_mixed_question_picker_prompt(self):
+        self.assertIn("意味や理由を聞く質問でも", T.SYSTEM_PART)
+        self.assertNotIn("意味や理由を聞く質問でも", T.SYSTEM)
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

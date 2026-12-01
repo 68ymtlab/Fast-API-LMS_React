@@ -609,7 +609,7 @@ def _start_tool(ctx: Ctx, question: str):
 
     def run():
         try:
-            choice = CTL.pick(side.llm, question)
+            choice = CTL.pick(side.llm, question, part=True)
             if not choice or CTL.numbers_from_question(choice["args"], question) or _tool_uses_exercise(choice):
                 return choice, None
             tool = CTL.run(choice)
