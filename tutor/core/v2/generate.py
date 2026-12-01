@@ -387,6 +387,9 @@ def enforce_length(llm, text: str, *, context: str = "", limit: int = CHAR_LIMIT
     return cut, info
 
 
+THINK_DEADLINE_S = float(os.environ.get("TUTOR_THINK_DEADLINE", "90"))  # 考えさせて書くときの待ちの上限（秒）
+
+
 def _think_for(mode: str) -> bool:
     """説明を書くときに考えさせるか。TUTOR_THINK_ANSWER：0（既定・考えさせない）／ none（教科書に答えが無いときだけ）／
     nonfull（教科書に一部だけ・無いとき）／ all（いつも）。教科書という手すりが無いときほど誤りが多かった（3 つ目の 60 問）。"""
@@ -402,14 +405,18 @@ def answer_text(llm, route: str, question: str, context: str, sections: list[str
     from .cite import split_refs
 
     think = _think_for(mode)
-    raw = llm.text(f"answer_{route}", P.answer_system(route, mode, missing),
-                   P.answer_user(question, context, sections, extra, mode=mode),
-                   max_tokens=8000 if think else 1600, temperature=0.0, on_delta=on_delta, thinking=think)
+    system, user = P.answer_system(route, mode, missing), P.answer_user(question, context, sections, extra, mode=mode)
+    raw = llm.text(f"answer_{route}", system, user, max_tokens=8000 if think else 1600, temperature=0.0, on_delta=on_delta,
+                   thinking=think, think_deadline_s=THINK_DEADLINE_S if think else None)
+    think_timeout = think and not raw.strip()
+    if think_timeout:
+        # 考えるのに時間がかかりすぎた（4 つ目の 60 問で最長 404 秒）：考えさせずに書き直す
+        raw = llm.text(f"answer_{route}", system, user, max_tokens=1600, temperature=0.0, on_delta=on_delta)
     raw, refs = split_refs(raw)
     cleaned, forbidden = remove_forbidden(raw)
     text, length = enforce_length(llm, cleaned, context=context)
     text, _ = split_refs(text)
-    return text, {"forbidden_removed": forbidden, "length": length, "refs": refs,
+    return text, {"forbidden_removed": forbidden, "length": length, "refs": refs, "thinking": think, "think_timeout": think_timeout,
                   "numbers_logged": numbers_in_text(text)[:40], "char_count": char_count(text)}
 
 

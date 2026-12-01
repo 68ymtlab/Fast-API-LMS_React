@@ -70,8 +70,9 @@ class LLM:
 
     def text(self, task: str, system: str, user: str, *, max_tokens: int = 1200,
              temperature: float = 0.2, response_format: dict | None = None, on_delta=None,
-             thinking: bool = False) -> str:
-        """on_delta: 書いている途中の本文（思考の部分を除いた、その時点までの全文）を受け取る関数。0.25 秒ごとに呼ぶ。"""
+             thinking: bool = False, think_deadline_s: float | None = None) -> str:
+        """on_delta: 書いている途中の本文（思考の部分を除いた、その時点までの全文）を受け取る関数。0.25 秒ごとに呼ぶ。
+        think_deadline_s: 考えさせるとき、この秒数を過ぎても本文が始まらなければ打ち切って "" を返す（呼ぶ側が考えさせずに書き直す）。"""
         t0 = time.monotonic()
         stream = self.client.chat.completions.create(
             model=self.model,
@@ -85,6 +86,13 @@ class LLM:
         parts: list[str] = []
         last_emit = 0.0
         for chunk in stream:
+            if think_deadline_s and time.monotonic() - t0 > think_deadline_s and not _answer_started("".join(parts), thinking):
+                try:
+                    stream.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self.calls.append({"task": task, "ms": int((time.monotonic() - t0) * 1000), "chars": 0, "think_timeout": True})
+                return ""
             if not getattr(chunk, "choices", None):
                 continue
             delta = chunk.choices[0].delta
@@ -105,6 +113,18 @@ class LLM:
         if data is None:
             return {"_parse_error": "no_json", "_raw": raw[:300]}
         return data
+
+
+def _answer_started(text: str, thinking: bool = False) -> bool:
+    """本文が始まったか。考えさせるとき、思考は開きタグ無しで本文の欄に流れてくる（開きタグはテンプレートの中）ので、
+    閉じタグ </think> のあとに文字があれば始まり。"""
+    if not text:
+        return False
+    if thinking:
+        return bool(re.search(r"</(think|thinking|redacted_thinking|reasoning)>\s*\S", text, re.I))
+    if re.search(r"<(think|thinking|redacted_thinking|reasoning)>", text, re.I):
+        return bool(re.search(r"</(think|thinking|redacted_thinking|reasoning)>\s*\S", text, re.I))
+    return bool(text.strip())
 
 
 def _emit_draft(on_delta, text: str) -> None:
