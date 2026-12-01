@@ -375,7 +375,9 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         if r == "short":
             return ctx.short(MSG_EMPTY if rr["reason"] == "empty" else MSG_GREETING, rr["reason"])
         if r == "calc":
-            if re.search(r"[(（,，]\s*[−-]?\s*[a-zA-Z]\s*[,，)）]", text) and CTL.looks_like(text):
+            letters = re.search(r"[(（,，]\s*[−-]?\s*[a-zA-Z]\s*[,，)）]", text)
+            matvec = rr.get("operations") == ["product"] and re.search(r"[(（]\s*[−-]?\d+\s*[,，]", text)
+            if (letters or matvec) and CTL.looks_like(text):
                 # 「(1,2) と (3,k) が 1 次従属になる k は？」：文字を含むベクトルは行列の計算エンジンでは扱えない
                 tool = _try_tools(ctx, text)
                 if tool:

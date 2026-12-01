@@ -115,6 +115,30 @@ class ComplexAndCofactorTests(unittest.TestCase):
         self.assertEqual(r.answer, "|A| = 0")
 
 
+class HeldOut2Tests(unittest.TestCase):
+    """新しい 60 問（2 回目）で答えなかった問題。"""
+
+    def test_digits_that_are_not_entries(self):
+        from calc.extract_check import validate_extraction
+        from calc.schema import ExtractedProblem as E
+        A = [["2", "0", "0", "0"], ["1", "3", "0", "0"], ["4", "5", "1", "0"], ["7", "8", "9", "2"]]
+        q = "定理3.1 みたいに右上が全部0のブロックの行列式ってどう計算するの？[[2,0,0,0],[1,3,0,0],[4,5,1,0],[7,8,9,2]] とか"
+        self.assertFalse(validate_extraction(E(operation="det", matrices={"A": A}), q).needs_confirmation)
+        B = [["3", "0", "2"], ["1", "0", "4"], ["5", "6", "7"]]
+        q2 = "[[3,0,2],[1,0,4],[5,6,7]] の行列式、0が多い列で余因子展開して"
+        self.assertFalse(validate_extraction(E(operation="det", matrices={"A": B}), q2).needs_confirmation)
+
+    def test_matrix_times_vector_is_valid(self):
+        from calc.extract_check import validate_extraction
+        from calc.schema import ExtractedProblem as E
+        p = E(operation="product", matrices={"A": [["1", "2", "0"], ["0", "1", "3"]]}, vectors={"b": ["2", "-1", "1"]})
+        self.assertTrue(validate_extraction(p, "[[1,2,0],[0,1,3]] に列ベクトル (2,−1,1) をかけると？").ok)
+
+    def test_unit_vector_is_not_just_a_norm(self):
+        from v2.router import rule_route
+        self.assertIsNone(rule_route("a=(2,−2,1) と同じ向きで大きさ1のベクトルってどうなる？"))
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

@@ -35,6 +35,8 @@ def rule_route(text: str) -> dict | None:
         return {"route": "short", "reason": "empty"}
     if len(t) <= 24 and GREETING_RE.match(t):
         return {"route": "short", "reason": "greeting"}
+    if re.search(r"単位ベクトル|同じ向きで(?:長さ|大きさ)\s*(?:が|の)?\s*1", t) and not scan(text).matrices:
+        return None  # 単位ベクトルは calc_tools（大きさだけの計算にしない）
     if COMPLEX_RE.search(t) and not scan(text).matrices:
         # 複素数の「積」「累乗」は行列の計算ではない（「行列を教えてください」と聞き返していた：修正に使っていない 60 問）
         return None

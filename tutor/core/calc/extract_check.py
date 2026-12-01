@@ -180,7 +180,13 @@ def _requirements(p: ExtractedProblem, issues: list[ExtractionIssue], max_size: 
                     issues.append(ExtractionIssue(code="schema", detail=f"n = {n!r} を読めません"))
     elif op == "product":
         a, b = main_matrix(p), second_matrix(p)
-        if a is None or b is None:
+        vec = next(iter(p.vectors.values()), None) if p.vectors else None
+        if a is not None and b is None and vec is not None:
+            # 行列と列ベクトルの積（1 次変換の像）：ベクトルの成分の数が行列の列数と合えばよい
+            if _dims(a[1])[1] != len(vec):
+                issues.append(ExtractionIssue(code="size_mismatch",
+                                              detail=f"{a[0]} の列数 {_dims(a[1])[1]} とベクトルの成分の数 {len(vec)} が違います"))
+        elif a is None or b is None:
             miss("積を求める2つの行列（A と B）がありません")
         elif _dims(a[1])[1] != _dims(b[1])[0]:
             issues.append(ExtractionIssue(code="size_mismatch",
@@ -315,6 +321,10 @@ def _split_rows(text: str) -> list[str]:
 def _check_digits(p: ExtractedProblem, text: str) -> str | None:
     """None：一致。文字列：確認の文。"""
     text = re.sub(r"\d+(?:\.\d+)?\s*(?:°|度)", " ", text)  # 「90°回転の行列 […]」の 90 は成分ではない
+    # 「定理3.1 みたいに」「0 が多い列」「2 行目」の数も成分ではない（読み取りの確認を求めていた）
+    text = re.sub(r"(?:定理|例題|例|問|系|定義|付録)\s*[A-Z]?\s*\d+(?:\.\d+)*", " ", text)
+    text = re.sub(r"\d+\s*(?:が多い|が少ない|個|行目|列目|次元|次の|乗)", " ", text)
+    text = re.sub(r"(?:全部|すべて|全て|みんな)\s*(?:が\s*)?\d+", " ", text)  # 「右上が全部0のブロック」
     if p.operation == "solve" and "=" in _prep(text):
         res = _check_equations(p, text)
         if res is not None:
