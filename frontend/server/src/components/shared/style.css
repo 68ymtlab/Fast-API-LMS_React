@@ -37,9 +37,15 @@
 	max-width: min(100%, 40em);
 }
 
-/* 教材の「文章＋図」の横並び表（<table width="1000">）は、外枠いっぱいに広げる。
-   文章の列を 40 字にするので、表の中の文章も他の段落と同じ幅・同じ右端で揃う（下の PC 用の規則） */
-.textbook table[width] {
+/* 本文の入れ物。表と図の並べ方は、画面幅ではなくこの入れ物の幅で切り替える
+   （AI チューターのパネルを開いて本文が狭くなったときも崩れないように） */
+.textbook-body {
+	container: textbook / inline-size;
+}
+
+/* 教材の「文章＋図」の横並び表（画像 1 枚だけのセルを持つ <table width="1000">）は、外枠いっぱいに広げる。
+   文章の列を 40 字にするので、表の中の文章も他の段落と同じ幅・同じ右端で揃う（下の規則） */
+.textbook table:has(td > img:only-child) {
 	display: table;
 	width: 100%;
 	max-width: 100%;
@@ -47,8 +53,37 @@
 }
 
 /* 図は、それを説明する文章の書き出しと同じ高さに置く（既定の縦中央だと下にずれる） */
-.textbook table[width] td {
+.textbook table:has(td > img:only-child) td {
 	vertical-align: top;
+}
+
+/* データの表（SI 単位の一覧など）は、width="1000" の指定を無視して中身の幅にし、
+   本文と同じ 40 字の列を超えない（右端が段落より外へ出ない）。収まらないときは表だけを横スクロールする */
+.textbook table[data-textbook-table="data"] {
+	display: block;
+	width: fit-content;
+	max-width: min(100%, 40em);
+	overflow-x: auto;
+	line-height: 1.6;
+}
+/* 教材の border="1" は Tailwind のリセットで消えるので、薄い罫線で行と列を見分けられるようにする */
+.textbook table[data-textbook-table="data"] :is(td, th) {
+	border: 1px solid #d6e0e6;
+	padding: 0.375em 0.75em;
+}
+.textbook table[data-textbook-table="data"] th {
+	background: #f5f7f8;
+	font-weight: 700;
+}
+/* 短い値だけの列（量・名称・記号など。目印は useTextbookTableHints が付ける）は、
+   狭い画面でも語の途中では折り返さない（「キロ/グラム」のように割れない。空白では折り返せる）。
+   見出しのセルは長いことがあるので、狭い画面では普通に折り返す */
+.textbook table[data-textbook-table="data"] td[data-nowrap] {
+	word-break: keep-all;
+}
+/* 長い説明文の列は、狭い画面で 2〜3 字ずつの細切れにならないよう最小幅を持たせる */
+.textbook table[data-textbook-table="data"] :is(td, th):not([data-nowrap]) {
+	min-width: 8em;
 }
 
 /* 本文中のリンクはリンクと分かる見た目にする */
@@ -291,7 +326,7 @@
 	background: transparent;
 }
 
-/* スマホなど狭い画面では横並びをやめ、文章の下に図を置く */
+/* スマホ: 左右の余白と見出しを小さくする */
 @media (max-width: 767px) {
 	.textbook {
 		padding-inline: 16px;
@@ -305,14 +340,19 @@
 	.textbook h3 {
 		font-size: 1.15rem;
 	}
-	.textbook table[width],
-	.textbook table[width] > tbody,
-	.textbook table[width] > tbody > tr,
-	.textbook table[width] > tbody > tr > td {
+}
+
+/* 本文の入れ物が狭いとき（スマホ・AI チューターを開いた PC）は横並びをやめ、文章の下に図を置く。
+   40em（本文）+ 240px（図の列。間の 20px を含む）が入らない幅 */
+@container textbook (width < calc(40em + 240px)) {
+	.textbook table:has(td > img:only-child),
+	.textbook table:has(td > img:only-child) > tbody,
+	.textbook table:has(td > img:only-child) > tbody > tr,
+	.textbook table:has(td > img:only-child) > tbody > tr > td {
 		display: block;
 		width: 100%;
 	}
-	.textbook table[width] td img {
+	.textbook table:has(td > img:only-child) td > img {
 		display: block;
 		width: auto;
 		max-width: 100%;
@@ -321,16 +361,36 @@
 	}
 }
 
-/* PC: 図（画像 1 枚だけのセル）を本文のすぐ横に、固定幅・薄い枠で置き、図だと分かるようにする */
-@media (min-width: 768px) {
-	.textbook table[width] tr:has(> td > img:only-child) > td:first-child {
+/* スマホなど本文の列（40 字）が取れない幅では、表の文字と余白を少し小さくして、横スクロールなしで収める */
+@container textbook (width < 40em) {
+	.textbook table[data-textbook-table="data"] {
+		font-size: 0.875em;
+	}
+	.textbook table[data-textbook-table="data"] :is(td, th) {
+		padding: 0.375em 0.5em;
+	}
+}
+
+/* 本文の列（40 字）が取れる幅では、短い値の列は 1 行に保ち、長い説明文の列だけを折り返す */
+@container textbook (width >= 40em) {
+	.textbook table[data-textbook-table="data"] :is(td, th)[data-nowrap] {
+		white-space: nowrap;
+	}
+}
+
+/* 広いとき: 図（画像 1 枚だけのセル）を本文のすぐ横に、固定幅・薄い枠で置き、図だと分かるようにする */
+@container textbook (width >= calc(40em + 240px)) {
+	.textbook
+		table:has(td > img:only-child)
+		tr:has(> td > img:only-child)
+		> td:first-child {
 		width: 40em;
 	}
-	.textbook table[width] td:has(> img:only-child) {
+	.textbook table:has(td > img:only-child) td:has(> img:only-child) {
 		width: 240px;
 		padding-left: 20px;
 	}
-	.textbook table[width] td:has(> img:only-child) > img {
+	.textbook table:has(td > img:only-child) td:has(> img:only-child) > img {
 		box-sizing: border-box;
 		width: 100%;
 		max-width: 100%;

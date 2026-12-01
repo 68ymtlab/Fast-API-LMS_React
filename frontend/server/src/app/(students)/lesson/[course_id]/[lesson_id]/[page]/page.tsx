@@ -6,20 +6,15 @@ import {
 	type MouseEvent as ReactMouseEvent,
 	useCallback,
 	useEffect,
+	useId,
 	useRef,
 	useState,
 } from "react";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
+import { useTextbookTableHints } from "@/components/shared/useTextbookTableHints";
 import { TutorChat } from "@/components/students/tutor/TutorChat";
 import TcAccessTime from "@/components/tc_access_time";
 import { Button } from "@/components/ui/button";
-import {
-	Sheet,
-	SheetContent,
-	SheetDescription,
-	SheetHeader,
-	SheetTitle,
-} from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import axios from "@/lib/axios";
 
@@ -658,6 +653,9 @@ type MarkerContextMenuState = {
 	left: number;
 };
 
+/** AI チューターのパネルを開いていたか（ページをまたいで保つ） */
+const TUTOR_OPEN_STORAGE_KEY = "lms-tutor-open";
+
 const MARKER_COLOR_OPTIONS = [
 	{ value: "yellow", label: "黄", hex: "#fff59d" },
 	{ value: "pink", label: "桃", hex: "#ffd6eb" },
@@ -744,8 +742,16 @@ const LessonPage = () => {
 	const [error, setError] = useState<string | null>(null);
 	const [markers, setMarkers] = useState<TextbookMarkerType[]>([]);
 	const [markerMode, setMarkerMode] = useState(false);
-	// AI チューター（教科書を見ながら質問）サイドパネル
+	// AI チューター（教科書を見ながら質問）サイドパネル。
+	// 本文を隠さない非モーダルのパネルなので、開いたまま教科書をスクロールして読める
 	const [tutorOpen, setTutorOpen] = useState(false);
+	// 一度開いたら閉じても会話を残す（パネルを隠すだけで、TutorChat は破棄しない）
+	const [tutorMounted, setTutorMounted] = useState(false);
+	const tutorPanelRef = useRef<HTMLElement | null>(null);
+	const tutorPanelId = useId();
+	const tutorButtonRef = useRef<HTMLButtonElement | null>(null);
+	// ボタンで開いたときだけパネルへフォーカスを移す（ページを開いたときの自動復元では移さない）
+	const tutorFocusOnOpenRef = useRef(false);
 	const [showMarkerHint, setShowMarkerHint] = useState(true);
 	const [popup, setPopup] = useState<PopupState | null>(null);
 	const [contextMenu, setContextMenu] = useState<MarkerContextMenuState | null>(
@@ -771,6 +777,52 @@ const LessonPage = () => {
 	const deleteInFlightRef = useRef<Set<number>>(new Set());
 	const applyRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const applyRetryRafRef = useRef<number | null>(null);
+
+	// 表の列の性質（短い列は折り返さない）を本文に書き込む
+	useTextbookTableHints(containerRef, content);
+
+	const openTutor = useCallback((open: boolean) => {
+		setTutorOpen(open);
+		if (open) {
+			setTutorMounted(true);
+			tutorFocusOnOpenRef.current = true;
+		}
+		try {
+			window.sessionStorage.setItem(TUTOR_OPEN_STORAGE_KEY, open ? "1" : "0");
+		} catch {
+			/* sessionStorage が使えない環境では、ページをまたいで開いた状態を保たないだけ */
+		}
+		if (!open) tutorButtonRef.current?.focus();
+	}, []);
+
+	// PC では、前のページでパネルを開いていたら次のページでも開いたままにする
+	// （スマホは本文の下半分を覆うので、ページを開くたびに閉じた状態から始める）
+	useEffect(() => {
+		try {
+			if (
+				window.sessionStorage.getItem(TUTOR_OPEN_STORAGE_KEY) === "1" &&
+				window.matchMedia("(min-width: 768px)").matches
+			) {
+				setTutorOpen(true);
+				setTutorMounted(true);
+			}
+		} catch {
+			/* 既定（閉じた状態）のまま */
+		}
+	}, []);
+
+	// ボタンで開いたときはパネルへフォーカスを移す。PC は入力欄へ（すぐ質問できるように）、
+	// スマホはパネル自体へ（いきなりキーボードが出て本文が隠れないように）
+	useEffect(() => {
+		if (!tutorOpen || !tutorFocusOnOpenRef.current) return;
+		tutorFocusOnOpenRef.current = false;
+		const panel = tutorPanelRef.current;
+		if (!panel || panel.contains(document.activeElement)) return;
+		const input = window.matchMedia("(min-width: 768px)").matches
+			? panel.querySelector<HTMLElement>("textarea, input")
+			: null;
+		(input ?? panel).focus({ preventScroll: true });
+	}, [tutorOpen]);
 
 	useEffect(() => {
 		if (typeof window === "undefined") return;
@@ -1447,7 +1499,9 @@ const LessonPage = () => {
 	}
 
 	return (
-		<div className="min-h-screen bg-white">
+		<div
+			className={`min-h-screen bg-white ${tutorOpen ? "md:pr-[412px] lg:pr-[452px]" : ""}`}
+		>
 			<TcAccessTime
 				page="student_lesson_page"
 				details={JSON.stringify({
@@ -1457,20 +1511,35 @@ const LessonPage = () => {
 					total_pages: totalPages,
 				})}
 			/>
-			{/* AI チューター: このページを見ながら質問できるサイドパネル */}
-			<Sheet open={tutorOpen} onOpenChange={setTutorOpen}>
-				<SheetContent
-					side="right"
-					className="flex w-full flex-col gap-0 p-0 sm:max-w-xl"
+			{/* AI チューター: 教科書を読みながら質問できるパネル。
+			    モーダルにせず、PC は右側に置いて本文を左に寄せ、スマホは画面の下半分に出す */}
+			{tutorMounted && (
+				<aside
+					ref={tutorPanelRef}
+					id={tutorPanelId}
+					aria-label="AIチューター"
+					tabIndex={-1}
+					onKeyDown={(e) => {
+						if (e.key === "Escape" && !e.defaultPrevented) openTutor(false);
+					}}
+					className={`fixed z-40 flex-col bg-white outline-none ${tutorOpen ? "flex" : "hidden"} max-md:inset-x-0 max-md:bottom-0 max-md:h-[55dvh] max-md:rounded-t-xl max-md:border-t max-md:border-grid max-md:pb-[env(safe-area-inset-bottom)] max-md:shadow-[0_-4px_16px_rgba(27,42,65,0.12)] md:top-12 md:right-0 md:bottom-0 md:w-[360px] md:border-l md:border-grid lg:w-[400px]`}
 				>
-					<SheetHeader className="border-b px-4 py-3 text-left">
-						<SheetTitle className="text-base">AIチューター</SheetTitle>
-						<SheetDescription className="text-xs">
-							いま開いている「
-							{currentPage?.title || lessonItem?.title || "このページ"}
-							」の内容を踏まえて答えます。「この式は？」だけでも大丈夫です。
-						</SheetDescription>
-					</SheetHeader>
+					<div className="flex items-start gap-2 border-b border-grid px-4 py-2.5">
+						<div className="min-w-0 flex-1">
+							<h2 className="text-base font-semibold">AIチューター</h2>
+							<p className="truncate text-xs text-muted-foreground max-md:hidden">
+								「{currentPage?.title || lessonItem?.title || "このページ"}
+								」の内容を踏まえて答えます
+							</p>
+						</div>
+						<Button
+							variant="ghost"
+							className="h-9 shrink-0 px-2 text-sm max-md:h-11"
+							onClick={() => openTutor(false)}
+						>
+							閉じる
+						</Button>
+					</div>
 					<MathJaxSetup>
 						<TutorChat
 							compact
@@ -1481,24 +1550,34 @@ const LessonPage = () => {
 							}}
 						/>
 					</MathJaxSetup>
-				</SheetContent>
-			</Sheet>
+				</aside>
+			)}
 
 			{/* マーカーモードトグル（画面右上に固定）＋簡単なガイド */}
 			{/* PC: 右上に固定。スマホでは下部の操作バーに同じボタンを置く */}
-			<div className="fixed right-4 top-20 z-40 flex flex-col items-end gap-2 max-md:hidden">
+			{/* AI チューターを開いている間は、本文とパネルの間に空けた細い列にアイコンだけで置き、本文に重ねない */}
+			<div
+				className={`fixed top-20 z-40 flex flex-col items-end gap-2 max-md:hidden ${tutorOpen ? "md:right-[368px] lg:right-[408px]" : "right-4"}`}
+			>
 				{/* 機能が分かるよう文字ラベルを付ける（スマホでは本文を隠さないようアイコンのみ） */}
 				<Button
+					ref={tutorButtonRef}
 					variant={tutorOpen ? "default" : "outline"}
-					onClick={() => setTutorOpen(true)}
-					aria-label="AIチューターに質問する"
-					title="AIチューターに質問する"
+					onClick={() => openTutor(!tutorOpen)}
+					aria-expanded={tutorOpen}
+					aria-controls={tutorPanelId}
+					aria-label={
+						tutorOpen ? "AIチューターを閉じる" : "AIチューターに質問する"
+					}
+					title={tutorOpen ? "AIチューターを閉じる" : "AIチューターに質問する"}
 					className="h-9 gap-1.5 bg-white px-2 md:px-3"
 				>
 					<span className="text-lg" aria-hidden="true">
 						🤖
 					</span>
-					<span className="hidden text-sm md:inline">AIに質問</span>
+					<span className={`hidden text-sm ${tutorOpen ? "" : "md:inline"}`}>
+						AIに質問
+					</span>
 				</Button>
 				<Button
 					variant={markerMode ? "default" : "outline"}
@@ -1511,7 +1590,7 @@ const LessonPage = () => {
 					<span className="text-lg" aria-hidden="true">
 						🖊
 					</span>
-					<span className="hidden text-sm md:inline">
+					<span className={`hidden text-sm ${tutorOpen ? "" : "md:inline"}`}>
 						マーカー{markerMode ? "：ON" : ""}
 					</span>
 				</Button>
@@ -1557,7 +1636,9 @@ const LessonPage = () => {
 					</Tabs>
 				)}
 			</div>
-			<div className="container textbook max-md:px-4 max-md:pb-24">
+			<div
+				className={`container textbook max-md:px-4 ${tutorOpen ? "max-md:pb-[calc(55dvh+1.5rem)]" : "max-md:pb-24"}`}
+			>
 				<h1>{lessonItem?.title || currentPage?.title || ""}</h1>
 
 				{markerMessage && (
@@ -1645,6 +1726,7 @@ const LessonPage = () => {
 				{/* biome-ignore lint/a11y/noStaticElementInteractions: 本文の文字選択（マウス）でマーカーを付けるための容器。キーボードでの代替は今後の課題 */}
 				<div
 					ref={containerRef}
+					className="textbook-body"
 					onMouseUp={handleMouseUp}
 					onContextMenu={handleContainerContextMenu}
 					suppressHydrationWarning
@@ -1747,11 +1829,16 @@ const LessonPage = () => {
 			</div>
 
 			{/* スマホ: AIに質問・マーカー・ページ送りを画面下にまとめる（PC と同じボタン） */}
-			<div className="fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-grid bg-white px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden">
+			{/* AI チューターを開いている間は、パネルが画面下を使うので隠す（パネルの「閉じる」で戻る） */}
+			<div
+				className={`fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-grid bg-white px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden ${tutorOpen ? "hidden" : ""}`}
+			>
 				<Button
-					variant={tutorOpen ? "default" : "outline"}
+					variant="outline"
 					className="h-11 gap-1.5 px-3"
-					onClick={() => setTutorOpen(true)}
+					onClick={() => openTutor(true)}
+					aria-expanded={tutorOpen}
+					aria-controls={tutorPanelId}
 					aria-label="AIチューターに質問する"
 				>
 					<span aria-hidden="true">🤖</span>

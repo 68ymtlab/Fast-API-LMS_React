@@ -1,12 +1,10 @@
 "use client";
 
-import {
-	ChevronLeft,
-	ChevronRight,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
+import { useTextbookTableHints } from "@/components/shared/useTextbookTableHints";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -44,11 +42,15 @@ function WeekPreviewPage() {
 	const [lessonItem, setLessonItem] = useState<LessonItemInfo | null>(null);
 	const [pages, setPages] = useState<LessonPageType[]>([]);
 	const [processedContent, setProcessedContent] = useState("");
+	const textbookBodyRef = useRef<HTMLDivElement | null>(null);
+	// 表の列の性質（短い列は折り返さない）を本文に書き込む
+	useTextbookTableHints(textbookBodyRef, processedContent);
 
-	const currentPage = Number.parseInt(params.page as string) || 1;
+	const currentPage = Number.parseInt(params.page as string, 10) || 1;
 	const lessonItemId = params.week_id as string; // URL上は week_id だが実際は lesson_item_id
 
 	// --- データ取得 ---
+	// biome-ignore lint/correctness/useExhaustiveDependencies: URL（コース・回・ページ）が変わったときだけ取り直す。fetchLessonData は毎回作り直される関数なので含めない
 	useEffect(() => {
 		if (params.course_id && params.week_id && params.page) {
 			fetchLessonData();
@@ -110,9 +112,9 @@ function WeekPreviewPage() {
 					{totalPages > 0 && (
 						<Tabs value={String(currentPage)} className="smart-tabs-bar">
 							<TabsList className="flex underline-tabs-bar">
-								{pages.map((_, i) => (
+								{pages.map((p, i) => (
 									<TabsTrigger
-										key={i + 1}
+										key={p.id}
 										value={(i + 1).toString()}
 										className="smart-tab-btn"
 										onClick={() => goToPage(i + 1)}
@@ -140,11 +142,13 @@ function WeekPreviewPage() {
 						</div>
 					) : (
 						<>
-							<div>
+							<div ref={textbookBodyRef} className="textbook-body">
 								{processedContent ? (
 									<MathJax text={processedContent} />
 								) : (
-									<div className="text-gray-500 italic">コンテンツがありません</div>
+									<div className="text-gray-500 italic">
+										コンテンツがありません
+									</div>
 								)}
 							</div>
 
