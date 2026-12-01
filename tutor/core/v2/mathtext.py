@@ -205,7 +205,22 @@ def _inv(M):
     return [row[n:] for row in aug]
 
 
+_CODE_BLOCK = re.compile(r"\n\n\*\*(?:計算の例|比べてみる)\*\*")
+_CONDITIONAL = re.compile(r"なら|のとき|とき|場合|もし|ならば|≠|\\neq|でない|ではない|かどうか")
+
+
 def fix_named(text: str, log: list | None = None) -> str:
+    """モデルが書いた部分だけを見る。コードが付けた「計算の例」「比べてみる」の行列は名前の定義に使わない
+    （「|A| = 0 なら…」の 0 を、計算の例の A の行列式で上書きしていた：新しい 60 問 2 回目の答え直し）。"""
+    if not text or "matrix" not in text:
+        return text
+    m = _CODE_BLOCK.search(text)
+    if m:
+        return _fix_named_part(text[:m.start()], log) + text[m.start():]
+    return _fix_named_part(text, log)
+
+
+def _fix_named_part(text: str, log: list | None = None) -> str:
     if not text or "matrix" not in text:
         return text
     defs: dict = {}
@@ -244,6 +259,10 @@ def fix_named(text: str, log: list | None = None) -> str:
                     log.append({"claim": f"{X}^-1", "wrote": m.group(3)[:60], "fixed": str(P)})
     for m in _DET_CLAIM.finditer(text):
         X = m.group(1)
+        start = max(text.rfind("。", 0, m.start()), text.rfind("\n", 0, m.start())) + 1
+        end_ = min([i for i in (text.find("。", m.end()), text.find("\n", m.end())) if i >= 0] or [len(text)])
+        if _CONDITIONAL.search(text[start:end_]):
+            continue  # 「|A| = 0 なら」「|A| ≠ 0 のとき」のような条件の文は、特定の行列の値の主張ではない
         if X in defs and len(defs[X]) == len(defs[X][0]) <= 4:
             from fractions import Fraction
             try:

@@ -25,7 +25,9 @@ def normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text or "").strip()
 
 
-COMPLEX_RE = re.compile(r"複素数|極形式|偏角|ド・?モアブル|\d\s*[+\-−]\s*\d*\s*i(?![a-zA-Z])|(?<![a-zA-Z])z\s*=|(?<![a-zA-Z])w\s*=")
+# 「z = 1 + i」のように複素数を与えたときだけ（連立方程式の「+ z = 6」を複素数と取り違えない）
+COMPLEX_RE = re.compile(r"複素数|極形式|偏角|ド・?モアブル|\d\s*[+\-−]\s*\d*\s*√?\d*\s*i(?![a-zA-Z])|"
+                        r"(?<![a-zA-Z+\-−])[zw]\s*=\s*[-−]?\s*\d*\s*[+\-−]?\s*√?\d*\s*i(?![a-zA-Z])")
 
 
 def rule_route(text: str) -> dict | None:
@@ -49,6 +51,10 @@ def rule_route(text: str) -> dict | None:
         # 行列やベクトルが書いてあっても、理由・意味を聞く質問は計算ではない（「回転の行列が […] になるのはなんで？」
         # 「(1,−2) と (2,−4) どっちが正解？」を計算に回して「何を求めますか？」と聞き返していた）
         return None
+    if equations and not ops and not has_matrix and \
+            (COMPUTE_VERB_RE.search(t) or re.search(r"クラメル|逆行列を(?:使|用)", t)):
+        # 「x+y+z=6, … で、クラメルの公式で z だけ出して」：操作の言葉が無くても、式と解き方があれば連立方程式を解く
+        return {"route": "calc", "reason": "equations_with_method", "operations": ["solve"]}
     if has_matrix or (ops and equations):
         if ops:
             return {"route": "calc", "reason": "matrix_and_operation", "operations": ops}

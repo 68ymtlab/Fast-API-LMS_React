@@ -147,6 +147,16 @@ class HeldOut2ToolTests(unittest.TestCase):
         self.assertIn("1 次独立", run("cross_independence", a=[1, 2, 0], b=[0, 1, 1]).answer)
 
 
+class HeldOut2bTests(unittest.TestCase):
+    def test_routes_and_span(self):
+        from v2.router import rule_route
+        self.assertEqual(rule_route("x+y+z=6, 2x−y+z=3, x+2y−z=2 で、クラメルの公式で z だけ出して")["operations"], ["solve"])
+        self.assertIsNone(rule_route("z=1+i, w=√3+i の積 zw を極形式で求めて"))
+        self.assertTrue(T.looks_like("⟨(1,2,1), (2,4,2), (0,1,1)⟩ の基底と次元ってどうやって出すの？"))
+        self.assertFalse(T.looks_like("3点を通る平面の方程式ってどうやって求めるの？"))
+        self.assertIn("次元は 2", run("span_basis", vectors=[[1, 2, 1], [2, 4, 2], [0, 1, 1]]).answer)
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

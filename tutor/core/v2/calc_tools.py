@@ -679,6 +679,24 @@ def cross_independence(a, b) -> Tool:
                 check=f"行列式 {_t(d)} は |a × b|² = {_t(sum(x * x for x in c))} と一致する" if ok else "", ok=ok)
 
 
+def span_basis(vectors) -> Tool:
+    """⟨a1, …, ar⟩ の基底と次元：列に並べて掃き出し、先頭の 1 がある列のもとのベクトルを選ぶ。"""
+    V = [[_q(c) for c in v] for v in vectors]
+    M = sp.Matrix(V).T
+    R, piv = M.rref()
+    basis = [V[j] for j in piv]
+    steps = [_step("ベクトルを列に並べて掃き出す", [], _ml(R)),
+             _step("先頭の 1 がある列を選ぶ", [f"{', '.join(f'{j + 1} 番目' for j in piv)}（階数 {len(piv)}）"]),
+             _step("その列のもとのベクトルが基底", [", ".join(_vt(v) for v in basis)])]
+    rest = [j for j in range(len(V)) if j not in piv]
+    ok = sp.Matrix(basis).T.rank() == len(piv) == M.rank()
+    return Tool(answer=f"基底の 1 つは $${',\\ '.join(_vl(v) for v in basis)}$$ で、次元は {len(piv)} です。",
+                method="ベクトルを列に並べた行列を掃き出し、先頭の 1 がある列に対応するもとのベクトルを選びます（階数が次元）。",
+                steps=steps, why=("先頭の 1 がない列のベクトルは、選んだベクトルの 1 次結合で表せるので、張る空間を変えずに取り除けます。"
+                                  + (f"ここでは {', '.join(f'{j + 1} 番目' for j in rest)} のベクトルが取り除けます。" if rest else "")),
+                check=f"選んだ {len(piv)} 本を並べた行列の階数も {len(piv)}（1 次独立）" if ok else "", ok=ok)
+
+
 def kernel_image(A) -> Tool:
     """f(x) = Ax の核 ker f と像 Im f（次元と基底）。"""
     M = sp.Matrix([[_q(c) for c in r] for r in A])
@@ -723,6 +741,7 @@ TOOLS = {
     "line_symmetric": (line_symmetric, "空間の直線のパラメータ表示（点と方向ベクトル）から (x−p)/a = (y−q)/b = (z−r)/c の形。args: {\"point\": [1,0,3], \"direction\": [2,-1,1]}（x=1+2t, y=−t, z=3+t なら point は t=0 の点、direction は t の係数）"),
     "system_matrix_form": (system_matrix_form, "連立 1 次方程式を行列で書く（Ax=b、係数行列、拡大係数行列）。args: {\"coefficients\": [[1,2],[3,-1]], \"rhs\": [5,1]}"),
     "cross_independence": (cross_independence, "a, b と a×b の 3 本が 1 次独立か。args: {\"a\": [1,2,0], \"b\": [0,1,1]}"),
+    "span_basis": (span_basis, "ベクトルで張られる部分空間 ⟨a1, …, ar⟩ の基底と次元。args: {\"vectors\": [[1,2,1],[2,4,2],[0,1,1]]}"),
     "kernel_image": (kernel_image, "行列 A で表される線形写像 f(x) = Ax の核 Ker f と像 Im f の次元・基底。args: {\"A\": [[1,2,3],[2,4,6]]}"),
     "subspace_basis": (subspace_basis, "条件の式で表された部分空間の基底と次元。args: {\"equations\": [[1,-1,2]]（各式の係数。右辺は 0）, \"n\": 3}"),
 }
@@ -744,9 +763,19 @@ _ASK = re.compile(r"求め|計算|は？|は\?|いくつ|出したい|求めた�
 _CONCEPT = re.compile(r"なんで|なぜ|どうして|理由|どういう(?:こと|意味)|意味|って何|とは|どうやって|どうすれば|方法|手順|やり方|求め方")
 
 
+_HOW = re.compile(r"どうやって|どうすれば|どうする|方法|手順|やり方|求め方|出し方")
+# 具体的なデータ（ベクトル・行列・数の入った式・パラメータ表示）がある
+_CONCRETE = re.compile(r"[(（\[⟨]\s*[-−]?\d+\s*[,，]|[=＝]\s*[-−]?\d|\d\s*[a-z]\s*[+\-−=]|[a-z]\s*=\s*[-−]?\d")
+
+
 def looks_like(text: str) -> bool:
     t = unicodedata.normalize("NFKC", text or "")
-    return bool(_NUMS.search(t) and _ASK.search(t) and not _CONCEPT.search(t))
+    if not _NUMS.search(t) or re.search(r"なんで|なぜ|どうして|理由|どういう(?:こと|意味)|意味|って何|とは", t):
+        return False
+    if _HOW.search(t):
+        # 「どうやって出すの？」でも、具体的な数のデータがあれば、その問題を手順つきで解いて見せる
+        return bool(_CONCRETE.search(t))
+    return bool(_ASK.search(t))
 
 
 def _numbers(obj) -> list[str]:

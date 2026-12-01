@@ -378,7 +378,8 @@ def _route_text(ctx: Ctx, text: str) -> dict:
             letters = re.search(r"[(（,，]\s*[−-]?\s*[a-zA-Z]\s*[,，)）]", text)
             matvec = rr.get("operations") == ["product"] and re.search(r"[(（]\s*[−-]?\d+\s*[,，]", text)
             form = re.search(r"行列で(?:書|表)|係数行列[^。]{0,10}(?:どれ|何|って)|(?:x|y|z)\s*=\s*[-−]?\d*\s*[+\-−]?\s*\d*\s*t", text)
-            if (letters or matvec or form) and CTL.looks_like(text):
+            cross = "×" in text and rr.get("operations") == ["independence"]  # 「a, b と a×b の3つって1次独立？」
+            if (letters or matvec or form or cross) and CTL.looks_like(text):
                 # 「(1,2) と (3,k) が 1 次従属になる k は？」：文字を含むベクトルは行列の計算エンジンでは扱えない
                 tool = _try_tools(ctx, text)
                 if tool:

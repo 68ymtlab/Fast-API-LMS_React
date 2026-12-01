@@ -222,6 +222,14 @@ class NamedClaimTests(unittest.TestCase):
         self.assertIn("AB = \\begin{pmatrix}7&2\\\\3&1\\end{pmatrix}", out)   # 正しい値はそのまま
         self.assertTrue(out.endswith("|A| = 1"))
 
+    def test_conditionals_and_code_blocks_are_left_alone(self):
+        from v2 import mathtext as MT
+        t = ("一般に |A| = 0 ならクラメルの公式は使えません。\n\n**計算の例**（数はシステムが計算）\n\n"
+             "$$A = \\begin{pmatrix}1 & 1 & 1 \\\\ 2 & -1 & 1 \\\\ 1 & 2 & -1\\end{pmatrix}$$\n\n|A| = 7")
+        self.assertEqual(MT.fix_named(t), t)
+        t2 = "$A = \\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}$ のとき |A| = 0 なら正則でない。"
+        self.assertEqual(MT.fix_named(t2), t2)
+
     def test_ambiguous_name_is_left_alone(self):
         from v2 import mathtext as MT
         t = "$A = \\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}$ と $A = \\begin{pmatrix}2&0\\\\0&2\\end{pmatrix}$ では |A| = 4"
