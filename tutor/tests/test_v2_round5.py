@@ -248,6 +248,21 @@ class NumericClaimTests(unittest.TestCase):
         self.assertEqual(len(removed), 1)
 
 
+class ThinkSwitchTests(unittest.TestCase):
+    def test_think_only_when_textbook_lacks_the_answer(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"TUTOR_THINK_ANSWER": "nonfull"}):
+            self.assertEqual([G._think_for(m) for m in ("full", "partial", "none")], [False, True, True])
+        with mock.patch.dict(os.environ, {"TUTOR_THINK_ANSWER": "none"}):
+            self.assertEqual([G._think_for(m) for m in ("full", "partial", "none")], [False, False, True])
+        with mock.patch.dict(os.environ, {"TUTOR_THINK_ANSWER": "0"}):
+            self.assertFalse(any(G._think_for(m) for m in ("full", "partial", "none")))
+        env = {k: v for k, v in os.environ.items() if k != "TUTOR_THINK_ANSWER"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertTrue(G._think_for("none"))  # 既定は nonfull
+
+
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):
         # "\boldsymbol" や "\tilde" を普通の文字列に書くと、\b（後退）・\t（タブ）になってモデルに壊れた式が届く

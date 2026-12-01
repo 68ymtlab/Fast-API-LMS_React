@@ -387,14 +387,24 @@ def enforce_length(llm, text: str, *, context: str = "", limit: int = CHAR_LIMIT
     return cut, info
 
 
+def _think_for(mode: str) -> bool:
+    """説明を書くときに考えさせるか。TUTOR_THINK_ANSWER：0（既定・考えさせない）／ none（教科書に答えが無いときだけ）／
+    nonfull（教科書に一部だけ・無いとき）／ all（いつも）。教科書という手すりが無いときほど誤りが多かった（3 つ目の 60 問）。"""
+    # 既定は nonfull（2026-12-01 決定）：3 つ目の 60 問の説明 36 問で、考えさせると誤りなし 11 → 21。教科書が見つからなかった 8 問では
+    # 重大な誤り 3 → 1。ただし 1 回答 26 秒 → 136 秒になるので、教科書に答えがあるときは考えさせない
+    opt = os.environ.get("TUTOR_THINK_ANSWER", "nonfull")
+    return opt == "all" or (opt == "nonfull" and mode in ("none", "partial")) or (opt == "none" and mode == "none")
+
+
 def answer_text(llm, route: str, question: str, context: str, sections: list[str], *,
                 extra: str = "", mode: str = "full", missing: str = "", on_delta=None) -> tuple[str, dict]:
     """mode は教科書に答えがあるかの判定（full / partial / none）。温度は 0（同じ抜粋で回ごとに方法が変わるのを防ぐ）。"""
     from .cite import split_refs
 
+    think = _think_for(mode)
     raw = llm.text(f"answer_{route}", P.answer_system(route, mode, missing),
                    P.answer_user(question, context, sections, extra, mode=mode),
-                   max_tokens=1600, temperature=0.0, on_delta=on_delta)
+                   max_tokens=8000 if think else 1600, temperature=0.0, on_delta=on_delta, thinking=think)
     raw, refs = split_refs(raw)
     cleaned, forbidden = remove_forbidden(raw)
     text, length = enforce_length(llm, cleaned, context=context)

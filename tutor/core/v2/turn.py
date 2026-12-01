@@ -112,6 +112,7 @@ STAGES = {
     "sympy": ("計算しています", "計算した"),
     "check_question": ("確認問題を用意しています", "確認問題を用意した"),
     "generate": ("回答を書いています", "回答を書いた"),
+    "generate_think": ("教科書に答えが無かったので、時間をかけて考えています（1〜3 分かかります）", "考えて書いた"),
     "regenerate": ("確かめで直す所が見つかったので、書き直しています", "書き直した"),
     "retrieval_again": ("教科書に足りない所を探し直しています", "足りない所を探し直した"),
     "judge_again": ("探し直した結果を確かめています", "探し直した結果を確かめた"),
@@ -132,6 +133,7 @@ class Ctx:
         self.t0 = time.monotonic()
         self.prefs: dict = {}
         self.on_progress = None  # 進み具合を受け取る関数（画面に段階を出す）。無ければ何もしない
+        self.thinking = False  # 説明を考えさせて書くか（教科書に答えが無い・一部だけのとき。進み具合の表示を変える）
         self._n_generate = 0
         self._n_stage: dict[str, int] = {}
 
@@ -147,6 +149,8 @@ class Ctx:
 
     def progress(self, key: str) -> None:
         """段階が始まったことを知らせる。知らせる先の失敗で回答を止めない。"""
+        if key == "generate" and self.thinking:
+            key = "generate_think"
         if key == "generate":
             self._n_generate += 1
             if self._n_generate >= 2:  # 2回目からは書き直し（確かめで直す所が見つかった）
@@ -652,6 +656,8 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
                                           WE.NO_NUMBERS_INSTRUCTION,
                                           WE.EXAMPLE_NOTE.format(op=G.OP_JA.get(show_ex["problem"].operation, "計算")) if show_ex else "",
                                           CTR.PROMPT_NOTE.format(topic=ctr["topic"]) if ctr else ""] if x)
+    ctx.thinking = G._think_for(mode)
+    ctx.debug["thinking"] = ctx.thinking
     text, ginfo, used, finfo, qc = _generate_checked(ctx, route, question, context, sections, base_extra, mode,
                                                      aj.get("missing", ""), cands, None, no_numbers=no_numbers,
                                                      fplan=fplan)
