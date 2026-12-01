@@ -234,14 +234,69 @@ class UnitSearcher:
         data()
 
     def search(self, query: str, top_k: int = 5, generate_answer: bool = False,
-               allow_fail_decompose: bool = False, **_kw) -> dict:
+               allow_fail_decompose: bool = False, extra_queries: list[str] | None = None, **_kw) -> dict:
+        """extra_queries があれば、それぞれで並べ替えて塊ごとに高いほうの点を使う（質問そのままと、モデルが作った検索語は
+        別の質問で外れるので、両方を使うと当たりが増えた：修正に使っていない 60 問で 46 → 54）。"""
         d = data()
         docs = [_doc_text(d, u) for u in d["order"]]
-        scores = self._rerank(query, docs)
-        sc = {d["order"][i]: s for i, s in enumerate(scores)}
-        ranking = pairup(sorted(d["order"], key=lambda u: -sc[u]))
-        results = [result(u, sc[u]) for u in ranking[:top_k]]
-        return {"results": results, "context": "", "knowledge_mode": "units_v2", "ranking": ranking}
+        queries = [q for q in dict.fromkeys([strip_numbers(query), *(strip_numbers(q) for q in (extra_queries or []))]) if q]
+        if len(queries) <= 1:
+            score_lists = [self._rerank(queries[0] if queries else query, docs)]
+        else:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(len(queries)) as ex:
+                score_lists = list(ex.map(lambda q: self._rerank(q, docs), queries))
+        sc = {u: max(sl[i] for sl in score_lists) for i, u in enumerate(d["order"])}
+        if len(score_lists) == 1:
+            ranking = pairup(sorted(d["order"], key=lambda u: -sc[u]))
+        else:
+            # それぞれの検索の順位を交互に取る（点の最大で 1 つに並べると、片方の検索のいちばん良い塊が上位から押し出された）
+            pos = {u: i for i, u in enumerate(d["order"])}
+            per = [sorted(d["order"], key=lambda u, sl=sl: -sl[pos[u]]) for sl in score_lists]
+            merged, seen = [], set()
+            for i in range(len(d["order"])):
+                for r in per:
+                    if r[i] not in seen:
+                        seen.add(r[i])
+                        merged.append(r[i])
+            ranking = pairup(merged)
+        picked = _with_definitions(ranking[:top_k], sc)
+        results = [result(u, sc[u]) for u in picked]
+        return {"results": results, "context": "", "knowledge_mode": "units_v2", "ranking": ranking, "queries": queries}
+
+
+_MAT_RE = re.compile(r"\[\s*\[.*?\]\s*\]|\\begin\{[pbv]?matrix\}.*?\\end\{[pbv]?matrix\}", re.S)
+_TUPLE_RE = re.compile(r"[(（]\s*[-−]?[\d./√]+(?:\s*[,，]\s*[-−]?[\w./√]+)+\s*[)）]")
+
+
+def strip_numbers(q: str) -> str:
+    """検索語から具体的な行列・ベクトル・数を外す（数の多い例題に引き寄せられた：「2A − 3B は？」で余因子の例題）。"""
+    t = _MAT_RE.sub(" ", q or "")
+    t = _TUPLE_RE.sub(" ", t)
+    t = re.sub(r"(?<![A-Za-z])[-−]?\d+(?:[./]\d+)?(?![\dA-Za-z次行列個])", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t or (q or "")
+
+
+def _with_definitions(picked: list[str], sc: dict, extra: int = 2) -> list[str]:
+    """例題・解答・例が当たったら、同じ小見出しの定義・定理・説明のうち点の高いものを、すぐ後ろに足す（最大 extra 個）。
+    同じ節に着いても例題だけを拾い、定義・定理が入らなかった（「真ん中の項がマイナスなのはなぜ？」で例題3.1 だけ）。"""
+    d = data()
+    out, added = [], 0
+    have = set(picked)
+    for u in picked:
+        out.append(u)
+        if added >= extra or d["by"][u].get("kind") not in ("例題", "解答", "例"):
+            continue
+        sub, sec = d["by"][u].get("subsection", ""), d["by"][u].get("section", "")
+        cands = [v for v in d["order"] if v not in have and d["by"][v].get("subsection", "") == sub
+                 and d["by"][v].get("section", "") == sec and d["by"][v].get("kind") in ("定義", "定理", "説明")]
+        if cands:
+            best = max(cands, key=lambda v: sc.get(v, 0))
+            out.append(best)
+            have.add(best)
+            added += 1
+    return out
 
 
 def _doc_text(d: dict, uid: str) -> str:

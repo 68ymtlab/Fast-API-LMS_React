@@ -34,9 +34,10 @@ def section_name(section: str) -> str:
     return s
 
 
-def search(searcher, query: str, *, top_k: int = 5, decompose: bool = False) -> dict:
-    res = searcher.search(query, top_k=top_k, generate_answer=False, allow_fail_decompose=decompose)
-    results = list(res.get("results") or [])[:top_k]
+def search(searcher, query: str, *, top_k: int = 5, decompose: bool = False, extra_queries: list[str] | None = None) -> dict:
+    kw = {"extra_queries": extra_queries} if extra_queries else {}
+    res = searcher.search(query, top_k=top_k, generate_answer=False, allow_fail_decompose=decompose, **kw)
+    results = list(res.get("results") or [])[:top_k + 2]  # 例題に添えた定義・定理の分だけ多くてよい
     return {"query": query, "results": results, "context": res.get("context") or "",
             "knowledge_mode": res.get("knowledge_mode")}
 

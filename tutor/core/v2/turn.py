@@ -189,9 +189,9 @@ class Ctx:
         finally:
             self.add_time(key, (time.monotonic() - t0) * 1000)
 
-    def retrieve(self, query: str, *, top_k: int = 5, decompose: bool = False) -> dict:
+    def retrieve(self, query: str, *, top_k: int = 5, decompose: bool = False, extra_queries: list[str] | None = None) -> dict:
         with self.timer("retrieval"):
-            hit = search(self.deps.searcher, query, top_k=top_k, decompose=decompose)
+            hit = search(self.deps.searcher, query, top_k=top_k, decompose=decompose, extra_queries=extra_queries)
         self.debug["retrieval"].append({"query": query, "top_k": top_k,
                                         "sections": [r.get("section", "") for r in hit["results"]],
                                         "scores": [round(float(r.get("rerank_score") or 0), 3) for r in hit["results"]]})
@@ -601,7 +601,9 @@ def _take_example(ctx: Ctx, job: dict):
 
 def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     example_job = _start_example(ctx, question)  # 判定を待たずに始める（教科書に答えがあれば捨てる）
-    hit = ctx.retrieve(search_query, top_k=5, decompose=True)
+    # 検索語と質問そのものの両方で探す（片方だけだと、別々の質問で外れた）
+    hit = ctx.retrieve(search_query, top_k=5, decompose=True,
+                       extra_queries=[question] if question.strip() != search_query.strip() else None)
     results = hit["results"]
     # 教科書に答えがあるか（full / partial / none）。答えがあれば根拠の塊を先頭に並べ、教科書の内容を解説させる
     with ctx.timer("judge"):
@@ -610,6 +612,10 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
         # 「一部ある」なら、書かれていない部分で検索し直して、もう一度判定する（上位5件に入らなかっただけのことがある：
         # 対角化の手順で、4.2 の固有値の求め方が入らず「教科書に無い」と誤って知らせた）
         results, aj = _research_missing(ctx, question, results, aj)
+    if aj["verdict"] == "none":
+        # 「教科書にない」と決める前に、判定の言う足りない内容（無ければ質問）で探し直す。言い換えれば見つかる質問を
+        # 「教科書にない」として一般知識で答え、誤りが多かった（3 つ目の 60 問：上三角行列の行列式）
+        results, aj = _research_missing(ctx, question, results, {**aj, "missing": aj.get("missing") or question})
     mode = aj["verdict"]
     ctx.debug["answerable"] = {**aj, "support_uids": [results[i].get("uid") or results[i].get("entity_id")
                                                        for i in aj["support"] if i < len(results)]}
