@@ -108,81 +108,84 @@ function WeekPreviewPage() {
 	return (
 		<MathJaxSetup>
 			<div className="min-h-screen bg-gray-100">
-				<div className="w-full flex justify-center mb-6 pt-4">
-					{totalPages > 0 && (
-						<Tabs value={String(currentPage)} className="smart-tabs-bar">
-							<TabsList className="flex underline-tabs-bar">
-								{pages.map((p, i) => (
-									<TabsTrigger
-										key={p.id}
-										value={(i + 1).toString()}
-										className="smart-tab-btn"
-										onClick={() => goToPage(i + 1)}
-									>
-										{i + 1}
-									</TabsTrigger>
-								))}
-							</TabsList>
-						</Tabs>
-					)}
-				</div>
+				{/* 学習者の画面と同じく、サイドバーから一定の距離で書き始めて左に揃える */}
+				<div className="md:pr-4 md:pl-[clamp(2rem,4vw,4rem)]">
+					<div className="flex mb-6 pt-4 px-[10px]">
+						{totalPages > 0 && (
+							<Tabs value={String(currentPage)} className="smart-tabs-bar">
+								<TabsList className="flex underline-tabs-bar">
+									{pages.map((p, i) => (
+										<TabsTrigger
+											key={p.id}
+											value={(i + 1).toString()}
+											className="smart-tab-btn"
+											onClick={() => goToPage(i + 1)}
+										>
+											{i + 1}
+										</TabsTrigger>
+									))}
+								</TabsList>
+							</Tabs>
+						)}
+					</div>
 
-				<div className="container textbook max-md:px-4">
-					<h1>{lessonItem?.title || `第${currentPage}ページ`}</h1>
+					<div className="container textbook max-md:px-4">
+						<h1>{lessonItem?.title || `第${currentPage}ページ`}</h1>
 
-					{errorMessage && (
-						<Alert variant="destructive" className="mb-6">
-							<AlertDescription>{errorMessage}</AlertDescription>
-						</Alert>
-					)}
+						{errorMessage && (
+							<Alert variant="destructive" className="mb-6">
+								<AlertDescription>{errorMessage}</AlertDescription>
+							</Alert>
+						)}
 
-					{loading ? (
-						<div className="text-center py-8">
-							<p className="text-gray-500">読み込み中...</p>
-						</div>
-					) : (
-						<>
-							<div ref={textbookBodyRef} className="textbook-body">
-								{processedContent ? (
-									<MathJax text={processedContent} />
-								) : (
-									<div className="text-gray-500 italic">
-										コンテンツがありません
-									</div>
-								)}
+						{loading ? (
+							<div className="text-center py-8">
+								<p className="text-gray-500">読み込み中...</p>
 							</div>
+						) : (
+							<>
+								<div ref={textbookBodyRef} className="textbook-body">
+									{processedContent ? (
+										<MathJax text={processedContent} />
+									) : (
+										<div className="text-gray-500 italic">
+											コンテンツがありません
+										</div>
+									)}
+								</div>
 
-							<div className="mt-8 flex items-center justify-between gap-3">
-								{currentPage !== 1 ? (
-									<Button
-										variant="outline"
-										className="flex items-center gap-2"
-										onClick={() => goToPage(currentPage - 1)}
-									>
-										<ChevronLeft className="h-4 w-4" />
-										前のページ
-									</Button>
-								) : (
-									<div />
-								)}
+								<div className="mt-8 flex items-center justify-between gap-3">
+									{currentPage !== 1 ? (
+										<Button
+											variant="outline"
+											className="flex items-center gap-2"
+											onClick={() => goToPage(currentPage - 1)}
+										>
+											<ChevronLeft className="h-4 w-4" />
+											前のページ
+										</Button>
+									) : (
+										<div />
+									)}
 
-								{currentPage === totalPages ? (
-									<Button variant="outline" onClick={goBackToList}>
-										コンテンツ一覧に戻る
-									</Button>
-								) : (
-									<Button
-										variant="outline"
-										className="flex items-center gap-2"
-										onClick={() => goToPage(currentPage + 1)}
-									>
-										次のページ
-										<ChevronRight className="h-4 w-4" />
-									</Button>
-								)}
-							</div>
-						</>
-					)}
+									{currentPage === totalPages ? (
+										<Button variant="outline" onClick={goBackToList}>
+											コンテンツ一覧に戻る
+										</Button>
+									) : (
+										<Button
+											variant="outline"
+											className="flex items-center gap-2"
+											onClick={() => goToPage(currentPage + 1)}
+										>
+											次のページ
+											<ChevronRight className="h-4 w-4" />
+										</Button>
+									)}
+								</div>
+							</>
+						)}
+					</div>
 				</div>
 			</div>
 		</MathJaxSetup>

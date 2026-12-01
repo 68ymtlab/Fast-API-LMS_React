@@ -1536,7 +1536,7 @@ const LessonPage = () => {
 
 	return (
 		<div
-			className={`min-h-screen bg-white md:pl-8 ${tutorOpen ? "md:pr-[412px] lg:pr-[452px]" : "md:pr-8"}`}
+			className={`min-h-screen bg-white ${tutorOpen ? "md:pr-[412px] lg:pr-[452px]" : ""}`}
 		>
 			<TcAccessTime
 				page="student_lesson_page"
@@ -1656,224 +1656,233 @@ const LessonPage = () => {
 				)}
 			</div>
 
-			<div className="w-full flex justify-center mb-6 pt-4 max-md:hidden">
-				{totalPages > 0 && (
-					<Tabs value={page} className="smart-tabs-bar">
-						<TabsList className="flex underline-tabs-bar">
-							{pages.map((pageItem, i) => (
-								<TabsTrigger
-									key={pageItem.id}
-									value={(i + 1).toString()}
-									className="smart-tab-btn"
-									onClick={() =>
-										router.push(
-											`/lesson/${course_id}/${lesson_item_id}/${i + 1}`,
-										)
-									}
-								>
-									{i + 1}
-								</TabsTrigger>
-							))}
-						</TabsList>
-					</Tabs>
-				)}
-			</div>
+			{/* 本文はサイドバーから一定の距離（32〜64px。画面幅に応じて）で書き始め、左に揃える。
+			    中央に寄せると、広い画面でサイドバーとの間に大きな空白ができる。右の空きは図の列とボタンに使う */}
+			{/* AI パネルを開いている間は本文の幅を優先して、左は最小の 32px、右はボタンの列がある */}
 			<div
-				className={`container textbook max-md:px-4 ${tutorOpen ? "max-md:pb-[calc(55dvh+1.5rem)]" : "max-md:pb-24"}`}
+				className={
+					tutorOpen ? "md:pl-8" : "md:pr-4 md:pl-[clamp(2rem,4vw,4rem)]"
+				}
 			>
-				<h1>{lessonItem?.title || currentPage?.title || ""}</h1>
+				<div className="flex mb-6 pt-4 px-[10px] max-md:hidden">
+					{totalPages > 0 && (
+						<Tabs value={page} className="smart-tabs-bar">
+							<TabsList className="flex underline-tabs-bar">
+								{pages.map((pageItem, i) => (
+									<TabsTrigger
+										key={pageItem.id}
+										value={(i + 1).toString()}
+										className="smart-tab-btn"
+										onClick={() =>
+											router.push(
+												`/lesson/${course_id}/${lesson_item_id}/${i + 1}`,
+											)
+										}
+									>
+										{i + 1}
+									</TabsTrigger>
+								))}
+							</TabsList>
+						</Tabs>
+					)}
+				</div>
+				<div
+					className={`container textbook max-md:px-4 ${tutorOpen ? "max-md:pb-[calc(55dvh+1.5rem)]" : "max-md:pb-24"}`}
+				>
+					<h1>{lessonItem?.title || currentPage?.title || ""}</h1>
 
-				{markerMessage && (
-					<p className="mb-3 text-sm text-red-600">{markerMessage}</p>
-				)}
+					{markerMessage && (
+						<p className="mb-3 text-sm text-red-600">{markerMessage}</p>
+					)}
 
-				{/* 選択時だけ表示するポップアップ */}
-				{popup && (
-					<div
-						ref={popupRef}
-						className="fixed z-50 rounded-md border bg-white px-2 py-2 shadow-md"
-						style={{ top: popup.top, left: popup.left }}
-					>
-						<div className="mb-2 text-xs text-gray-500">色を選択</div>
-						<div className="mb-2 flex items-center gap-1">
-							{MARKER_COLOR_OPTIONS.map((opt) => {
-								const isActive = selectedMarkerColor === opt.value;
-								return (
-									<button
-										key={opt.value}
-										type="button"
-										className={`h-6 w-6 rounded-full border transition ${
-											isActive
-												? "ring-2 ring-offset-1 ring-blue-500 border-gray-700"
-												: "border-gray-300 hover:scale-105"
-										}`}
-										style={{ backgroundColor: opt.hex }}
-										onClick={() => setSelectedMarkerColor(opt.value)}
-										aria-label={`マーカー色: ${opt.label}`}
-										title={`マーカー色: ${opt.label}`}
-									/>
-								);
-							})}
+					{/* 選択時だけ表示するポップアップ */}
+					{popup && (
+						<div
+							ref={popupRef}
+							className="fixed z-50 rounded-md border bg-white px-2 py-2 shadow-md"
+							style={{ top: popup.top, left: popup.left }}
+						>
+							<div className="mb-2 text-xs text-gray-500">色を選択</div>
+							<div className="mb-2 flex items-center gap-1">
+								{MARKER_COLOR_OPTIONS.map((opt) => {
+									const isActive = selectedMarkerColor === opt.value;
+									return (
+										<button
+											key={opt.value}
+											type="button"
+											className={`h-6 w-6 rounded-full border transition ${
+												isActive
+													? "ring-2 ring-offset-1 ring-blue-500 border-gray-700"
+													: "border-gray-300 hover:scale-105"
+											}`}
+											style={{ backgroundColor: opt.hex }}
+											onClick={() => setSelectedMarkerColor(opt.value)}
+											aria-label={`マーカー色: ${opt.label}`}
+											title={`マーカー色: ${opt.label}`}
+										/>
+									);
+								})}
+							</div>
+							<div className="flex items-center gap-1">
+								<Button
+									size="sm"
+									variant="outline"
+									disabled={markerSaving}
+									onClick={() => {
+										console.log("[marker] marker button clicked");
+										void createMarker();
+									}}
+								>
+									{markerSaving ? (
+										"保存中..."
+									) : (
+										<>
+											<Highlighter className="h-4 w-4" aria-hidden="true" />
+											マーカー
+										</>
+									)}
+								</Button>
+								<Button
+									size="sm"
+									variant="ghost"
+									onClick={() => {
+										setPopup(null);
+										window.getSelection()?.removeAllRanges();
+									}}
+								>
+									✕
+								</Button>
+							</div>
 						</div>
-						<div className="flex items-center gap-1">
-							<Button
-								size="sm"
-								variant="outline"
-								disabled={markerSaving}
-								onClick={() => {
-									console.log("[marker] marker button clicked");
-									void createMarker();
-								}}
-							>
-								{markerSaving ? (
-									"保存中..."
-								) : (
-									<>
-										<Highlighter className="h-4 w-4" aria-hidden="true" />
-										マーカー
-									</>
-								)}
-							</Button>
+					)}
+
+					{contextMenu && (
+						<div
+							ref={contextMenuRef}
+							className="fixed z-50 rounded-md border bg-white p-1 shadow-md"
+							style={{ top: contextMenu.top, left: contextMenu.left }}
+						>
 							<Button
 								size="sm"
 								variant="ghost"
+								className="h-8 w-full justify-start px-2 text-sm"
+								disabled={deletingMarkerIds.includes(contextMenu.markerId)}
 								onClick={() => {
-									setPopup(null);
-									window.getSelection()?.removeAllRanges();
+									void deleteMarker(contextMenu.markerId);
+									setContextMenu(null);
 								}}
 							>
-								✕
+								{deletingMarkerIds.includes(contextMenu.markerId)
+									? "削除中..."
+									: "削除"}
 							</Button>
 						</div>
-					</div>
-				)}
+					)}
 
-				{contextMenu && (
+					{/* 教科書本文 — suppressHydrationWarning でDOM直接操作を許容 */}
+					{/* biome-ignore lint/a11y/noStaticElementInteractions: 本文の文字選択（マウス）でマーカーを付けるための容器。キーボードでの代替は今後の課題 */}
 					<div
-						ref={contextMenuRef}
-						className="fixed z-50 rounded-md border bg-white p-1 shadow-md"
-						style={{ top: contextMenu.top, left: contextMenu.left }}
+						ref={containerRef}
+						className="textbook-body"
+						onMouseUp={handleMouseUp}
+						onContextMenu={handleContainerContextMenu}
+						suppressHydrationWarning
 					>
-						<Button
-							size="sm"
-							variant="ghost"
-							className="h-8 w-full justify-start px-2 text-sm"
-							disabled={deletingMarkerIds.includes(contextMenu.markerId)}
-							onClick={() => {
-								void deleteMarker(contextMenu.markerId);
-								setContextMenu(null);
-							}}
-						>
-							{deletingMarkerIds.includes(contextMenu.markerId)
-								? "削除中..."
-								: "削除"}
-						</Button>
+						<TextbookContent text={content} />
 					</div>
-				)}
 
-				{/* 教科書本文 — suppressHydrationWarning でDOM直接操作を許容 */}
-				{/* biome-ignore lint/a11y/noStaticElementInteractions: 本文の文字選択（マウス）でマーカーを付けるための容器。キーボードでの代替は今後の課題 */}
-				<div
-					ref={containerRef}
-					className="textbook-body"
-					onMouseUp={handleMouseUp}
-					onContextMenu={handleContainerContextMenu}
-					suppressHydrationWarning
-				>
-					<TextbookContent text={content} />
-				</div>
-
-				{/* マーカーON中だけ表示する保存済みマーカー一覧 */}
-				{markerMode && markers.length > 0 && (
-					<div className="mt-6 space-y-1 border-t pt-4">
-						<p className="mb-2 text-sm font-medium text-muted-foreground">
-							マーカー一覧（このページ）
-						</p>
-						{markers.map((m) => (
-							<div key={m.id} className="flex items-center gap-2 text-sm">
-								<span
-									className="inline-block h-3 w-4 shrink-0 rounded-sm"
-									style={{ backgroundColor: resolveMarkerColor(m.color) }}
-								/>
-								<span className="flex-1 truncate text-muted-foreground">
-									{m.exact_text}
-								</span>
-								<div className="flex items-center gap-1">
-									{MARKER_COLOR_OPTIONS.map((opt) => (
-										<button
-											key={`${m.id}-${opt.value}`}
-											type="button"
-											disabled={updatingMarkerIds.includes(m.id)}
-											className={`h-4 w-4 rounded-full border transition ${
-												m.color === opt.value
-													? "ring-2 ring-offset-1 ring-blue-500 border-gray-700"
-													: "border-gray-300 hover:scale-105"
-											} disabled:opacity-60`}
-											style={{ backgroundColor: opt.hex }}
-											onClick={() => {
-												setSelectedMarkerColor(opt.value);
-												void updateMarkerColor(m.id, opt.value);
-											}}
-											aria-label={`「${m.exact_text}」の色を${opt.label}に変更`}
-											title={`色を${opt.label}に変更`}
-										/>
-									))}
+					{/* マーカーON中だけ表示する保存済みマーカー一覧 */}
+					{markerMode && markers.length > 0 && (
+						<div className="mt-6 space-y-1 border-t pt-4">
+							<p className="mb-2 text-sm font-medium text-muted-foreground">
+								マーカー一覧（このページ）
+							</p>
+							{markers.map((m) => (
+								<div key={m.id} className="flex items-center gap-2 text-sm">
+									<span
+										className="inline-block h-3 w-4 shrink-0 rounded-sm"
+										style={{ backgroundColor: resolveMarkerColor(m.color) }}
+									/>
+									<span className="flex-1 truncate text-muted-foreground">
+										{m.exact_text}
+									</span>
+									<div className="flex items-center gap-1">
+										{MARKER_COLOR_OPTIONS.map((opt) => (
+											<button
+												key={`${m.id}-${opt.value}`}
+												type="button"
+												disabled={updatingMarkerIds.includes(m.id)}
+												className={`h-4 w-4 rounded-full border transition ${
+													m.color === opt.value
+														? "ring-2 ring-offset-1 ring-blue-500 border-gray-700"
+														: "border-gray-300 hover:scale-105"
+												} disabled:opacity-60`}
+												style={{ backgroundColor: opt.hex }}
+												onClick={() => {
+													setSelectedMarkerColor(opt.value);
+													void updateMarkerColor(m.id, opt.value);
+												}}
+												aria-label={`「${m.exact_text}」の色を${opt.label}に変更`}
+												title={`色を${opt.label}に変更`}
+											/>
+										))}
+									</div>
+									<Button
+										variant="ghost"
+										size="sm"
+										className="shrink-0 text-xs"
+										disabled={
+											deletingMarkerIds.includes(m.id) ||
+											updatingMarkerIds.includes(m.id)
+										}
+										onClick={() => deleteMarker(m.id)}
+									>
+										{deletingMarkerIds.includes(m.id)
+											? "削除中..."
+											: updatingMarkerIds.includes(m.id)
+												? "更新中..."
+												: "削除"}
+									</Button>
 								</div>
-								<Button
-									variant="ghost"
-									size="sm"
-									className="shrink-0 text-xs"
-									disabled={
-										deletingMarkerIds.includes(m.id) ||
-										updatingMarkerIds.includes(m.id)
-									}
-									onClick={() => deleteMarker(m.id)}
-								>
-									{deletingMarkerIds.includes(m.id)
-										? "削除中..."
-										: updatingMarkerIds.includes(m.id)
-											? "更新中..."
-											: "削除"}
-								</Button>
-							</div>
-						))}
-					</div>
-				)}
-				<div className="mt-8 flex items-center justify-between gap-3">
-					{Number(page) !== 1 ? (
-						<Button variant="outline" onClick={go_previous_page}>
-							前のページ
-						</Button>
-					) : (
-						<div />
-					)}
-
-					{totalPages > 0 && (
-						<span className="text-sm text-gray-500 tabular-nums">
-							{page} / {totalPages} ページ
-						</span>
-					)}
-
-					{Number(page) === totalPages ? (
-						<div className="flex flex-wrap justify-end gap-2">
-							<Button variant="outline" onClick={go_lesson_page}>
-								コンテンツ一覧に戻る
-							</Button>
-							{lessonItem?.lesson_id != null && (
-								<Button
-									onClick={() =>
-										router.push(
-											`/weekflows/${course_id}/${lessonItem.lesson_id}`,
-										)
-									}
-								>
-									この回の演習へ
-								</Button>
-							)}
+							))}
 						</div>
-					) : (
-						<Button onClick={go_next_page}>次のページ</Button>
 					)}
+					<div className="mt-8 flex items-center justify-between gap-3">
+						{Number(page) !== 1 ? (
+							<Button variant="outline" onClick={go_previous_page}>
+								前のページ
+							</Button>
+						) : (
+							<div />
+						)}
+
+						{totalPages > 0 && (
+							<span className="text-sm text-gray-500 tabular-nums">
+								{page} / {totalPages} ページ
+							</span>
+						)}
+
+						{Number(page) === totalPages ? (
+							<div className="flex flex-wrap justify-end gap-2">
+								<Button variant="outline" onClick={go_lesson_page}>
+									コンテンツ一覧に戻る
+								</Button>
+								{lessonItem?.lesson_id != null && (
+									<Button
+										onClick={() =>
+											router.push(
+												`/weekflows/${course_id}/${lessonItem.lesson_id}`,
+											)
+										}
+									>
+										この回の演習へ
+									</Button>
+								)}
+							</div>
+						) : (
+							<Button onClick={go_next_page}>次のページ</Button>
+						)}
+					</div>
 				</div>
 			</div>
 

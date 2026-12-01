@@ -1,10 +1,11 @@
 /* 教科書コンテンツ */
 .textbook {
 	padding: 10px;
+	/* 左に揃える（サイドバーから一定の距離で書き始める）。右の空きは図の列とボタンに使う */
 	line-height: 2;
 	/* 本文の列（40 字）＋図の列（240px）。図の列には、図と文章を横に並べた表の図が入る */
 	max-width: calc(40em + 240px + 20px);
-	margin-inline: auto;
+	margin-inline: 0;
 	color: var(--color-ink);
 }
 
