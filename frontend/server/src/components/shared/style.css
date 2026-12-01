@@ -2,8 +2,8 @@
 .textbook {
 	padding: 10px;
 	line-height: 2;
-	/* 本文の列（40 字）＋右余白（10 字）。右余白には、図と文章を横に並べた表の図が入る */
-	max-width: calc(50em + 20px);
+	/* 本文の列（40 字）＋図の列（240px）。図の列には、図と文章を横に並べた表の図が入る */
+	max-width: calc(40em + 240px + 20px);
 	margin-inline: auto;
 	color: var(--color-ink);
 }
@@ -37,8 +37,8 @@
 	max-width: min(100%, 40em);
 }
 
-/* 教材の「文章 80% ＋ 図 20%」の横並び表（<table width="1000">）は、外枠いっぱいに広げる。
-   外枠 50 字 × 80% = 40 字なので、表の中の文章も他の段落と同じ幅・同じ右端で揃う */
+/* 教材の「文章＋図」の横並び表（<table width="1000">）は、外枠いっぱいに広げる。
+   文章の列を 40 字にするので、表の中の文章も他の段落と同じ幅・同じ右端で揃う（下の PC 用の規則） */
 .textbook table[width] {
 	display: table;
 	width: 100%;
@@ -318,5 +318,26 @@
 		max-width: 100%;
 		max-height: 50vh;
 		margin: 0.5rem auto;
+	}
+}
+
+/* PC: 図（画像 1 枚だけのセル）を本文のすぐ横に、固定幅・薄い枠で置き、図だと分かるようにする */
+@media (min-width: 768px) {
+	.textbook table[width] tr:has(> td > img:only-child) > td:first-child {
+		width: 40em;
+	}
+	.textbook table[width] td:has(> img:only-child) {
+		width: 240px;
+		padding-left: 20px;
+	}
+	.textbook table[width] td:has(> img:only-child) > img {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 100%;
+		height: auto;
+		padding: 8px;
+		border: 1px solid #d6e0e6;
+		border-radius: 6px;
+		background: #fff;
 	}
 }
