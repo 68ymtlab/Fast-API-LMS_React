@@ -98,6 +98,23 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(rule_route("[[1,2],[3,4]] の逆行列を計算して")["operations"], ["inverse"])
 
 
+class ComplexAndCofactorTests(unittest.TestCase):
+    def test_complex_parsing_and_polar(self):
+        self.assertIn("2 \\sqrt{2}\\left(\\cos \\frac{5 \\pi}{12}", run("complex_calc", expr="(1+i)(√3+i)", polar=True).answer)
+        self.assertIn("2 \\sqrt{3} + i", run("complex_calc", expr="2√3+i").answer)
+
+    def test_complex_question_is_not_a_matrix_product(self):
+        from v2.router import rule_route
+        self.assertIsNone(rule_route("z=1+i, w=√3+i の積 zw を極形式で求めて"))
+
+    def test_cofactor_expansion_uses_line_with_most_zeros(self):
+        from calc.engine import compute
+        from calc.schema import ExtractedProblem as E
+        r = compute(E(operation="det", matrices={"A": [["1", "0", "2"], ["3", "5", "1"], ["2", "0", "4"]]}, method_hint="cofactor"))
+        self.assertTrue(r.steps[0].label.startswith("2列目で余因子展開する（0 が 2 個"))
+        self.assertEqual(r.answer, "|A| = 0")
+
+
 class PickGuardTests(unittest.TestCase):
     def test_looks_like(self):
         self.assertTrue(T.looks_like("a=(1,0,1), b=(0,1,1) のなす角は？"))

@@ -348,18 +348,39 @@ def cofactor(A, i: int, j: int) -> Tool:
 # 複素数
 # ---------------------------------------------------------------------------
 
-def _cparse(expr: str) -> sp.Expr:
-    s = expr.replace("−", "-").replace("^", "**").replace("×", "*").replace("÷", "/").replace("√", "sqrt")
-    s = re.sub(r"(?<=[\d)])\s*(?=[(i])", "*", s)
+def _cparse(expr: str, evaluate: bool = True) -> sp.Expr:
+    s = expr.replace("−", "-").replace("^", "**").replace("×", "*").replace("÷", "/")
+    s = re.sub(r"√\s*\(", "sqrt(", s)
+    s = re.sub(r"√\s*(\d+)", r"sqrt(\1)", s)
+    s = re.sub(r"(?<=[\d)])\s*(?=[(i]|sqrt)", "*", s)   # 2(…)、2i、2sqrt(3) は掛け算
     s = re.sub(r"(?<![a-z])i(?![a-z])", "I", s)
-    return sp.sympify(s, locals={"I": sp.I, "sqrt": sp.sqrt})
+    return sp.sympify(s, locals={"I": sp.I, "sqrt": sp.sqrt}, evaluate=evaluate)
 
 
-def complex_calc(expr: str) -> Tool:
+def _polar_txt(z) -> str:
+    r, th = sp.simplify(sp.Abs(z)), sp.simplify(sp.arg(z))
+    return f"{_t(r)}(cos {_t(th)} + i sin {_t(th)})"
+
+
+def complex_calc(expr: str, polar: bool = False) -> Tool:
     e = _cparse(expr)
     val = sp.simplify(sp.expand(e))
     re_, im = sp.re(val), sp.im(val)
     steps = []
+    if polar and isinstance(e, sp.Mul) and len(e.args) >= 2 and not re.fullmatch(r"\s*\((.+)\)\s*(?:\^|\*\*)\s*(\d+)\s*", expr):
+        # 積を極形式で：大きさを掛け、偏角を足す
+        facs = list(e.args)
+        rs = [sp.simplify(sp.Abs(f)) for f in facs]
+        ths = [sp.simplify(sp.arg(f)) for f in facs]
+        for f, r_, th in zip(facs, rs, ths):
+            steps.append(_step(f"{_t(f)} を極形式にする", [f"r = {_t(r_)}", f"θ = {_t(th)}", _polar_txt(f)]))
+        R, TH = sp.simplify(sp.Mul(*rs)), sp.simplify(sp.Add(*ths))
+        steps.append(_step("大きさを掛け、偏角を足す", [f"r = {' × '.join(_t(x) for x in rs)} = {_t(R)}", f"θ = {' + '.join(_t(x) for x in ths)} = {_t(TH)}"]))
+        ok = sp.simplify(R * (sp.cos(TH) + sp.I * sp.sin(TH)) - val) == 0
+        return Tool(answer=f"$${sp.latex(e)} = {_l(R)}\\left(\\cos {_l(TH)} + i \\sin {_l(TH)}\\right)$$",
+                    method="それぞれを極形式 $r(\\cos\\theta + i\\sin\\theta)$ に直し、大きさを掛けて偏角を足します。", steps=steps,
+                    why="極形式どうしの積は、加法定理により大きさの積と偏角の和になります。",
+                    check=f"a + bi の形で掛けても {_t(val)} になり、同じ値" if ok else "", ok=ok)
     m = re.fullmatch(r"\s*\((.+)\)\s*(?:\^|\*\*)\s*(\d+)\s*", expr.replace("−", "-"))
     if m:
         z, n = _cparse(m.group(1)), int(m.group(2))
@@ -378,7 +399,8 @@ def complex_calc(expr: str) -> Tool:
         check = "小数で計算しても同じ値になる" if ok else ""
         method = "$i^2 = -1$ を使って計算し、$a + bi$ の形に整理します。"
         why = ""
-    return Tool(answer=f"$${sp.latex(e)} = {_l(re_ + im * sp.I)}$$", method=method, steps=steps, why=why, check=check, ok=ok)
+    shown = re.sub(r"^1\s+(?=\\frac)", "", sp.latex(_cparse(expr, evaluate=False)))  # 左辺は学生が書いた形のまま
+    return Tool(answer=f"$${shown} = {_l(re_ + im * sp.I)}$$", method=method, steps=steps, why=why, check=check, ok=ok)
 
 
 # ---------------------------------------------------------------------------
@@ -615,7 +637,7 @@ TOOLS = {
                   "使える変換：rot:角度（原点のまわりの回転、度）、refl_x（x 軸に関して対称）、refl_y、refl_origin、refl_yx（直線 y=x）、refl_y-x、scale:k、"
                   "空間：refl_xy（xy 平面に関して対称）、refl_yz、refl_zx、refl_origin3、rot_x:角度、rot_y:角度、rot_z:角度"),
     "cofactor": (cofactor, "行列の (i, j) 余因子 1 つ。args: {\"A\": [[1,2,3],[4,5,6],[7,8,10]], \"i\": 1, \"j\": 2}"),
-    "complex_calc": (complex_calc, "複素数の計算（(1+i)^6、(2+3i)(1-i)、1/(1+i) など）。args: {\"expr\": \"(1+i)^6\"}"),
+    "complex_calc": (complex_calc, "複素数の計算（(1+i)^6、(2+3i)(1-i)、1/(1+i) など）。args: {\"expr\": \"(1+i)^6\", \"polar\": false}（極形式で答えるよう聞かれたら polar: true。z, w が与えられたら式に代入して書く）"),
     "conic": (conic, "2 次曲線の式 a x^2 + (xy の係数) xy + c y^2 + d x + e y + f = 0 の種類と標準形。args: {\"x2\": 1, \"xy\": 0, \"y2\": 4, \"x\": -2, \"y\": 8, \"c\": 1}（右辺を 0 にした形の係数）"),
     "conic_from_foci": (conic_from_foci, "焦点から 2 次曲線の式。args: {\"kind\": \"ellipse\"|\"hyperbola\"|\"parabola\", \"c\": 3（焦点 (±c, 0)。放物線は焦点 (c, 0)、準線 x = −c）, \"value\": 10（楕円は距離の和、双曲線は距離の差。放物線は null）, \"axis\": \"x\"}"),
     "unit_vector": (unit_vector, "同じ向きで大きさ 1 のベクトル（単位ベクトル）。args: {\"a\": [3,-4]}"),

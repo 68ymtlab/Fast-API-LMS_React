@@ -220,7 +220,7 @@ def _det_steps(A, rec: Recorder, hint: str | None, name: str = "A"):
     if hint == "cofactor" or (symbolic and n <= 4):
         if symbolic and hint != "cofactor":
             note += "（文字を含むので、行基本変形ではなく余因子展開で求めました）"
-        return det_cofactor(A, rec), "cofactor", note
+        return det_cofactor(A, rec, best=True), "cofactor", note
     if symbolic:
         v = simp(sp.Matrix(A).det(method="berkowitz"))
         rec.add("行列式を展開する", before=A, value=fmt(v), latex=sp.latex(v))

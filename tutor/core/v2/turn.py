@@ -604,12 +604,9 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     sections = sections_for_prompt(results)
     all_cands = FG.candidates(results, ctx.hidden_figures())
     cands = all_cands if ctx.inline_figures() else []
-    # 教科書外・一部だけの回答では、数値の例を計算エンジンで作る（教科書にある回答は教科書の例題を使う）
-    ex = None
-    if mode in ("none", "partial"):
-        ex = _take_example(ctx, example_job)
-    else:
-        ctx.debug["worked_example"] = {"parallel": True, "discarded": True}
+    # 数値の例は計算エンジンで作ったものだけを使う（教科書にある回答でも、モデルに例題の数を書き写させると計算を誤った：
+    # 修正に使っていない 60 問の重大な誤り 8 問のうち 5 問が本文中の数の誤り）。例題そのものは番号で触れ、学生は画面で開ける
+    ex = _take_example(ctx, example_job)
     # テンプレートの図（使うかどうかはコードが決める。教科書外の回答には出さない）
     fplan = None
     # 教科書外の回答でも出す：図の数は計算エンジンの結果なので確かめ済み。教科書に幾何の説明が無い質問ほど図が効く
@@ -621,7 +618,7 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str) -> dict:
     if fplan:
         cands = cands + [{"id": fplan["id"], "caption": fplan["caption"], "template": True}]
     ctx.debug["figure_plan"] = {"template": fplan["template"], "topic": fplan.get("topic"), "look": fplan["look"]} if fplan else None
-    no_numbers = mode in ("none", "partial") and ex is None  # 確かめられない数値の計算は書かせない
+    no_numbers = ex is None  # 確かめられない数値の計算は書かせない（教科書にある回答でも）
     # よく出る対比（重解でも対角化できる／できない など）は、計算エンジンで計算した例をコードが最後に付ける
     ctr = None
     if route in ("concept", "procedure", "reason") and os.environ.get("TUTOR_CONTRAST", "1") != "0":
@@ -748,7 +745,7 @@ def _generate_checked(ctx: Ctx, route, question, context, sections, base_extra, 
             if ex:
                 num = WE.check(text, ex)
             elif no_numbers:
-                unchecked = WE.numeric_structures(text)
+                unchecked = WE.numeric_structures(text) + WE.numeric_claims(FG.strip_tokens(text))
                 num = {"ok": not unchecked, "unchecked_numeric": unchecked, "not_allowed": []}
             else:
                 num = {"ok": True}
@@ -793,7 +790,11 @@ def _generate_checked(ctx: Ctx, route, question, context, sections, base_extra, 
             paras.pop()
         text = "\n\n".join(paras)
     qc["rules_left"] = RL.check(text)
-    qc["unchecked_numeric_left"] = WE.numeric_structures(text) if no_numbers else []
+    if no_numbers and (WE.numeric_structures(text) or WE.numeric_claims(FG.strip_tokens(text))):
+        # 書き直しても確かめていない数の計算が残った：その文と数式を消す（注意書きで済ませず、出さない）
+        text, removed = WE.strip_unchecked(text)
+        qc["numeric_removed"] = removed
+    qc["unchecked_numeric_left"] = (WE.numeric_structures(text) + WE.numeric_claims(FG.strip_tokens(text))) if no_numbers else []
     ctx.debug["verify"] = {"numbers_checked": bool(ex), "quality": qc,
                            "numbers_logged": ginfo.get("numbers_logged"), "forbidden_removed": ginfo.get("forbidden_removed"),
                            "length": ginfo.get("length")}

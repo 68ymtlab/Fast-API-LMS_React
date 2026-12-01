@@ -25,6 +25,9 @@ def normalize(text: str) -> str:
     return unicodedata.normalize("NFKC", text or "").strip()
 
 
+COMPLEX_RE = re.compile(r"複素数|極形式|偏角|ド・?モアブル|\d\s*[+\-−]\s*\d*\s*i(?![a-zA-Z])|(?<![a-zA-Z])z\s*=|(?<![a-zA-Z])w\s*=")
+
+
 def rule_route(text: str) -> dict | None:
     """規則で決まるなら {"route":..., "reason":..., ...}。決まらなければ None（LLM の判定へ）。"""
     t = normalize(text)
@@ -32,6 +35,9 @@ def rule_route(text: str) -> dict | None:
         return {"route": "short", "reason": "empty"}
     if len(t) <= 24 and GREETING_RE.match(t):
         return {"route": "short", "reason": "greeting"}
+    if COMPLEX_RE.search(t) and not scan(text).matrices:
+        # 複素数の「積」「累乗」は行列の計算ではない（「行列を教えてください」と聞き返していた：修正に使っていない 60 問）
+        return None
     sc = scan(text)
     ops = detect_operations(text)
     has_matrix = bool(sc.matrices) or (bool(sc.vectors) and bool(ops))

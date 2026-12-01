@@ -228,6 +228,18 @@ class NamedClaimTests(unittest.TestCase):
         self.assertEqual(MT.fix_named(t), t)
 
 
+class NumericClaimTests(unittest.TestCase):
+    def test_prose_arithmetic_is_detected_and_removed(self):
+        from v2 import worked_example as WE
+        self.assertTrue(WE.numeric_claims("$|A| = 6 \\times 3 - 0 \\times 0 = 6$ です。"))
+        self.assertTrue(WE.numeric_claims("(54 − 4 + 75i)/25 = 2 + 3i"))
+        for ok in ["2×2 行列の行列式は ad − bc です。", "$c_1 = c_2 = 0$ なら 1 次独立。", "0 = 0 の行が出ます。", "λ = 1, 3 です。"]:
+            self.assertFalse(WE.numeric_claims(ok), ok)
+        text, removed = WE.strip_unchecked("説明です。$|A| = 6 \\times 3 = 18$ です。次の文。")
+        self.assertEqual(text, "説明です。次の文。")
+        self.assertEqual(len(removed), 1)
+
+
 class PromptTextTests(unittest.TestCase):
     def test_no_control_characters_from_bad_escapes(self):
         # "\boldsymbol" や "\tilde" を普通の文字列に書くと、\b（後退）・\t（タブ）になってモデルに壊れた式が届く

@@ -278,31 +278,46 @@ def minor(M, i, j):
     return [[M[r][c] for c in range(len(M)) if c != j] for r in range(len(M)) if r != i]
 
 
-def det_cofactor(M, rec: Recorder | None, *, label_prefix: str = ""):
-    """1行目で余因子展開。2×2 の小行列式は ad−bc で書く。"""
+def det_cofactor(M, rec: Recorder | None, *, label_prefix: str = "", best: bool = False):
+    """余因子展開。best=True なら 0 がいちばん多い行か列で展開する（「余因子展開で楽に出せる？」に、
+    0 の多い列を選ぶことを示さず 1 行目で展開していた：修正に使っていない 60 問）。2×2 の小行列式は ad−bc で書く。"""
     n = len(M)
-    terms = []
-    ops = []
-    for j in range(n):
-        a = M[0][j]
-        Mij = minor(M, 0, j)
-        if n == 2:
-            md = Mij[0][0]
-            mtxt = disp(md)
-        elif n == 3:
-            md, mtxt = det2_text(Mij)
-            mtxt = f"({mtxt.split(' = ')[0]})"
+    line, idx = "row", 0
+    if best and n >= 3:
+        cand = [(sum(1 for x in M[r] if is_zero(x)), "row", r) for r in range(n)]
+        cand += [(sum(1 for r in range(n) if is_zero(M[r][c])), "col", c) for c in range(n)]
+        z, line, idx = max(cand, key=lambda t: (t[0], t[1] == "row", -t[2]))
+        if z == 0:
+            line, idx = "row", 0
+    terms, ops = [], []
+    for k in range(n):
+        r, c = (idx, k) if line == "row" else (k, idx)
+        a = M[r][c]
+        sgn = (-1) ** (r + c)
+        if is_zero(a):
+            md, mtxt = sp.Integer(0), "（0 なので計算しない）"
         else:
-            md = simp(sp.Matrix(Mij).det(method="bareiss"))
-            mtxt = f"(小行列式 {disp(md)})"
-        sgn = (-1) ** j
+            Mrc = minor(M, r, c)
+            if n == 2:
+                md = Mrc[0][0]
+                mtxt = disp(md)
+            elif n == 3:
+                md, mtxt = det2_text(Mrc)
+                mtxt = f"({mtxt.split(' = ')[0]})"
+            else:
+                md = simp(sp.Matrix(Mrc).det(method="bareiss"))
+                mtxt = f"(小行列式 {disp(md)})"
         term = simp(sgn * a * md)
         terms.append(term)
-        sign_txt = "" if j == 0 else (" + " if sgn > 0 else " − ")
-        ops.append(f"{sign_txt}{paren(a)}×{mtxt}" if j else f"{paren(a)}×{mtxt}")
+        sign_txt = "" if not ops else (" + " if sgn > 0 else " − ")
+        lead = "−" if (not ops and sgn < 0) else ""
+        ops.append(f"{sign_txt}{lead}{paren(a)}×{mtxt}")
     value = simp(sum(terms))
     if rec is not None:
-        rec.add(f"{label_prefix}1行目で余因子展開する", ["".join(ops) + f" = {disp(value)}"], before=M,
+        where = f"{idx + 1}行目" if line == "row" else f"{idx + 1}列目"
+        zeros = sum(1 for k in range(n) if is_zero(M[idx][k] if line == "row" else M[k][idx]))
+        why = f"（0 が {zeros} 個あるので計算が少ない）" if best and zeros else ""
+        rec.add(f"{label_prefix}{where}で余因子展開する{why}", ["".join(ops) + f" = {disp(value)}"], before=M,
                 value=fmt(value), latex=sp.latex(value))
     return value
 

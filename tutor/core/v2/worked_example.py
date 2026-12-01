@@ -378,7 +378,47 @@ def render(text: str, ex: dict) -> str:
 
 
 NO_NUMBERS_INSTRUCTION = ("数値の例は書かない（システムが計算を確かめられないため）。具体的な数を成分に持つ行列やベクトル、"
-                          "数値の計算は書かず、記号（$A$、$\\lambda$、$a_{ij}$ など）と言葉で説明する。")
+                          "数どうしの計算（「2 × 3 − 1 × 0 = 6」のような式）は書かず、記号（$A$、$\\lambda$、$a_{ij}$ など）と言葉で説明する。"
+                          "数の例はシステムが計算して別に付ける。")
+
+
+# 文の中の数の計算（「6 × 3 − 0 × 0 = 6」「2·3 − 1·0 = 6」「(1+2)/3 = 1」）。2×2 行列の「2×2」は大きさなので除く
+_SUBSCRIPT = re.compile(r"_\{?\d+\}?|[₀-₉]+|\^\{?[-−]?\d+\}?")
+_ARITH = re.compile(r"(?<![\w.])[-−]?\d+(?:\.\d+)?(?:/\d+)?\s*(?:[×\*·]|\\times|\\cdot)\s*\(?[-−]?\d")
+_ARITH_EQ = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s*[+\-−]\s*\d+(?:\.\d+)?[^=。\n]{0,24}=\s*[-−]?\d")
+_SIZE = re.compile(r"\d\s*(?:[×\*]|\\times)\s*\d\s*(?:の)?(?:行列|型|正方行列|次)")
+
+
+def numeric_claims(text: str) -> list[str]:
+    """文の中で、数どうしを計算している所（確かめていない数の計算）。"""
+    out = []
+    for seg in re.split(r"(?<=[。\n])", text or ""):
+        s = _SUBSCRIPT.sub(" ", _SIZE.sub(" ", seg))
+        if _ARITH.search(s) or _ARITH_EQ.search(s):
+            out.append(seg.strip()[:80])
+    return out
+
+
+def strip_unchecked(text: str) -> tuple[str, list[str]]:
+    """確かめていない数の行列・数の計算を含む文と別行の数式を消す（書き直しても残ったとき）。"""
+    removed = []
+    paras = []
+    for para in (text or "").split("\n\n"):
+        if re.fullmatch(r"\s*\$\$.*\$\$\s*", para, re.S) and (numeric_structures(para) or numeric_claims(para)):
+            removed.append(para.strip()[:80])
+            continue
+        if para.lstrip().startswith(("[[fig:", "**比べてみる**", "（検算：", "<!--")):
+            paras.append(para)
+            continue
+        keep = []
+        for sent in re.split(r"(?<=。)", para):
+            if sent.strip() and (numeric_structures(sent) or numeric_claims(sent)):
+                removed.append(sent.strip()[:80])
+                continue
+            keep.append(sent)
+        if "".join(keep).strip():
+            paras.append("".join(keep))
+    return "\n\n".join(paras), removed
 
 
 def numeric_structures(text: str) -> list[str]:
