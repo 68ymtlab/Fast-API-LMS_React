@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
-import { useTextbookTableHints } from "@/components/shared/useTextbookTableHints";
+import { useTextbookLayoutHints } from "@/components/shared/useTextbookLayoutHints";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -43,8 +43,8 @@ function WeekPreviewPage() {
 	const [pages, setPages] = useState<LessonPageType[]>([]);
 	const [processedContent, setProcessedContent] = useState("");
 	const textbookBodyRef = useRef<HTMLDivElement | null>(null);
-	// 表の列の性質（短い列は折り返さない）を本文に書き込む
-	useTextbookTableHints(textbookBodyRef, processedContent);
+	// 表の列の性質（短い列は折り返さない）と、行に収まらない数式の目印を本文に書き込む
+	useTextbookLayoutHints(textbookBodyRef, processedContent);
 
 	const currentPage = Number.parseInt(params.page as string, 10) || 1;
 	const lessonItemId = params.week_id as string; // URL上は week_id だが実際は lesson_item_id

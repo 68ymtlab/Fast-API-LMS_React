@@ -68,10 +68,39 @@ const annotateTables = (root: HTMLElement) => {
 };
 
 /**
- * 本文（ref の中身）が描画・再描画されるたびに表へ目印を付ける。
+ * 行に収まらない文中の数式に data-wide を付ける（CSS でその数式だけを 1 行に置き、横スクロールにする）。
+ * MathJax は文中の数式を折り返さないため、スマホでは右側が切れて読めなくなる。
+ * 幅が戻れば（画面を広げた・AI パネルを閉じた）目印を外す。
+ */
+const annotateWideMath = (root: HTMLElement) => {
+	for (const math of root.querySelectorAll<HTMLElement>(
+		'mjx-container:not([display="true"])',
+	)) {
+		if (math.closest("mjx-assistive-mml")) continue;
+		const block = math.parentElement?.closest<HTMLElement>(
+			"p, li, td, th, div, summary, details, dd, blockquote",
+		);
+		if (!block) continue;
+		const cs = getComputedStyle(block);
+		const available =
+			block.clientWidth -
+			Number.parseFloat(cs.paddingLeft) -
+			Number.parseFloat(cs.paddingRight);
+		// 目印を付けた後は 1 行の箱になるので、中身の幅（scrollWidth）で比べる
+		const natural =
+			"wide" in math.dataset
+				? math.scrollWidth
+				: math.getBoundingClientRect().width;
+		if (available > 0 && natural > available + 1) math.dataset.wide = "";
+		else delete math.dataset.wide;
+	}
+};
+
+/**
+ * 本文（ref の中身）が描画・再描画されるたび、また本文の幅が変わるたびに目印を付け直す。
  * 属性の変更だけでは MutationObserver（childList）は再発火しないので、ループしない。
  */
-export function useTextbookTableHints(
+export function useTextbookLayoutHints(
 	ref: RefObject<HTMLElement | null>,
 	content: string,
 ) {
@@ -85,13 +114,18 @@ export function useTextbookTableHints(
 			frame = requestAnimationFrame(() => {
 				frame = null;
 				annotateTables(root);
+				annotateWideMath(root);
 			});
 		};
 		schedule();
 		const observer = new MutationObserver(schedule);
 		observer.observe(root, { childList: true, subtree: true });
+		// 画面幅の変更・AI パネルの開閉で本文の幅が変わったとき
+		const resizeObserver = new ResizeObserver(schedule);
+		resizeObserver.observe(root);
 		return () => {
 			observer.disconnect();
+			resizeObserver.disconnect();
 			if (frame !== null) cancelAnimationFrame(frame);
 		};
 	}, [ref, content]);

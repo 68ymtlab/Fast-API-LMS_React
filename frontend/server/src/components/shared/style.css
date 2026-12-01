@@ -30,11 +30,36 @@
 	margin: 1.5rem 0 0.5rem;
 }
 
+/* 本文の列の幅（全角 40 字）。見出しなど文字の大きさが違う要素でも同じ幅になるよう、
+   .textbook の文字の大きさで px に確定させてから子孫へ引き継ぐ */
+@property --measure {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 640px;
+}
+.textbook {
+	--measure: 40em;
+}
+
 /* 本文の 1 行を全角 40 字以内にする（WCAG 2.2 達成基準 1.4.8: CJK は 40 字以内）。
-   全角 1 字 = 1em。表の中（図と並べた本文）は表の幅に従う */
-.textbook
-:is(p, ul, ol, blockquote, img, mjx-container[display="true"]):not(td *) {
-	max-width: min(100%, 40em);
+   教材は Markdown と HTML（div の囲み・details・表・字下げ）が混ざって登録されるので、
+   タグを列挙せず、本文の中のすべてのブロックを 40 字の列に収める（囲みの枠・余白も列の中に入れる）。
+   例外は「文章＋図」の横並び表（とそれを包む要素）と、MathJax の内部、表の骨組みだけ */
+.textbook-body
+:where(
+	*:not(
+			mjx-container,
+			mjx-container *,
+			table,
+			tbody,
+			thead,
+			tfoot,
+			tr,
+			:has(table td > img:only-child)
+		)
+) {
+	box-sizing: border-box;
+	max-width: min(100%, var(--measure));
 }
 
 /* 本文の入れ物。表と図の並べ方は、画面幅ではなくこの入れ物の幅で切り替える
@@ -75,7 +100,7 @@
 	background: #f5f7f8;
 	font-weight: 700;
 }
-/* 短い値だけの列（量・名称・記号など。目印は useTextbookTableHints が付ける）は、
+/* 短い値だけの列（量・名称・記号など。目印は useTextbookLayoutHints が付ける）は、
    狭い画面でも語の途中では折り返さない（「キロ/グラム」のように割れない。空白では折り返せる）。
    見出しのセルは長いことがあるので、狭い画面では普通に折り返す */
 .textbook table[data-textbook-table="data"] td[data-nowrap] {
@@ -93,6 +118,11 @@
 	text-underline-offset: 3px;
 }
 
+/* MathJaxの補助MML（読み上げ用の不可視テキスト）が数式の外へ伸びてページ全体が横にずれないよう、数式の幅に収める */
+.textbook mjx-assistive-mml {
+	max-width: 100%;
+}
+
 /* MathJaxの補助MML（不可視テキスト）は選択対象から外す */
 .textbook mjx-assistive-mml,
 .textbook .MJX_Assistive_MathML {
@@ -106,12 +136,45 @@
 	user-select: text;
 }
 
-/* 長い数式は画面幅を超えたら数式だけ横スクロールさせる。
-   これがないと数式が親要素を押し広げ、ページ全体が横に伸びる。 */
+/* 長い数式は列の幅を超えたら数式だけ横スクロールさせる（切れて読めなくならないように）。
+   式番号付きの数式には MathJax が style で min-width を付け、列からはみ出して右側が隠れるので打ち消す */
 .textbook mjx-container[display="true"] {
+	max-width: min(100%, var(--measure));
+	min-width: 0 !important;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+/* 横スクロールする数式・表は、隠れている側の端に薄い影を出して「続きがある」と分かるようにする。
+   影は中身と一緒に動く白いふた（local）で、端までスクロールすると消える */
+.textbook
+:is(
+	mjx-container[display="true"],
+	mjx-container[data-wide],
+	table[data-textbook-table="data"]
+) {
+	background:
+		linear-gradient(to right, #fff 30%, rgb(255 255 255 / 0)) left center / 24px
+		100% no-repeat local,
+		linear-gradient(to left, #fff 30%, rgb(255 255 255 / 0)) right center / 24px
+		100% no-repeat local,
+		radial-gradient(farthest-side at 0 50%, rgb(27 42 65 / 0.22), transparent)
+		left center / 12px 100% no-repeat scroll,
+		radial-gradient(
+			farthest-side at 100% 50%,
+			rgb(27 42 65 / 0.22),
+			transparent
+		)
+		right center / 12px 100% no-repeat scroll;
+}
+
+/* 行に収まらない長い文中の数式（目印は useTextbookLayoutHints が付ける）は、
+   その数式だけを 1 行に置いて横スクロールにする。MathJax は文中の数式を折り返せないため */
+.textbook mjx-container[data-wide] {
+	display: block;
 	max-width: 100%;
 	overflow-x: auto;
 	overflow-y: hidden;
+	padding-block: 0.125em;
 }
 
 /* 教科書内の画像: width/height 属性・style属性で指定したサイズを優先する */
@@ -143,6 +206,11 @@
 	width: 100%;
 	height: auto;
 }
+/* 本文中の画像も 40 字の列を超えない（width 属性で大きく指定されていても）。図の列の画像は下の規則で列幅に合わせる */
+.textbook .textbook-body img {
+	max-width: min(100%, var(--measure));
+}
+
 /* td内でwidth属性が明示指定されている場合はそちらを優先 */
 .textbook td img[width] {
 	width: revert;
@@ -182,7 +250,10 @@
 }
 .answer {
 	text-align: center;
-	width: 40px;
+	/* 文字を大きくしても「解答」が枠からはみ出さないよう、幅は中身に合わせる */
+	width: fit-content;
+	min-width: 40px;
+	padding-inline: 0.25em;
 	margin: 1em;
 	border: solid 2px #000000;
 }
@@ -343,8 +414,8 @@
 }
 
 /* 本文の入れ物が狭いとき（スマホ・AI チューターを開いた PC）は横並びをやめ、文章の下に図を置く。
-   40em（本文）+ 240px（図の列。間の 20px を含む）が入らない幅 */
-@container textbook (width < calc(40em + 240px)) {
+   40em（本文）+ 200px（図の列の最小幅。間の 20px を含む）が入らない幅 */
+@container textbook (width < calc(40em + 200px)) {
 	.textbook table:has(td > img:only-child),
 	.textbook table:has(td > img:only-child) > tbody,
 	.textbook table:has(td > img:only-child) > tbody > tr,
@@ -352,10 +423,11 @@
 		display: block;
 		width: 100%;
 	}
+	/* 図は横並びのとき 220px 程度で描かれた前提の素材なので、縦に並べても大きくしすぎない */
 	.textbook table:has(td > img:only-child) td > img {
 		display: block;
 		width: auto;
-		max-width: 100%;
+		max-width: min(100%, 360px);
 		max-height: 50vh;
 		margin: 0.5rem auto;
 	}
@@ -379,15 +451,17 @@
 }
 
 /* 広いとき: 図（画像 1 枚だけのセル）を本文のすぐ横に、固定幅・薄い枠で置き、図だと分かるようにする */
-@container textbook (width >= calc(40em + 240px)) {
+@container textbook (width >= calc(40em + 200px)) {
 	.textbook
 		table:has(td > img:only-child)
 		tr:has(> td > img:only-child)
 		> td:first-child {
 		width: 40em;
 	}
+	/* 図の列は残りの幅（最大 240px。AI パネルを開いて本文が狭くなると 200px まで縮む）。
+	   教材の width="20%" の指定は使わない */
 	.textbook table:has(td > img:only-child) td:has(> img:only-child) {
-		width: 240px;
+		width: auto;
 		padding-left: 20px;
 	}
 	.textbook table:has(td > img:only-child) td:has(> img:only-child) > img {

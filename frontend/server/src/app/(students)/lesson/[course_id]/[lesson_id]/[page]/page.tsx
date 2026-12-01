@@ -12,10 +12,11 @@ import {
 	useState,
 } from "react";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
-import { useTextbookTableHints } from "@/components/shared/useTextbookTableHints";
+import { useTextbookLayoutHints } from "@/components/shared/useTextbookLayoutHints";
 import { TutorChat } from "@/components/students/tutor/TutorChat";
 import TcAccessTime from "@/components/tc_access_time";
 import { Button } from "@/components/ui/button";
+import { useSidebar } from "@/components/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import axios from "@/lib/axios";
 
@@ -656,6 +657,10 @@ type MarkerContextMenuState = {
 
 /** AI チューターのパネルを開いていたか（ページをまたいで保つ） */
 const TUTOR_OPEN_STORAGE_KEY = "lms-tutor-open";
+/** パネルを開いたときに左のサイドバーを自動で畳んだか（閉じたときに戻すため。ページをまたいで保つ） */
+const SIDEBAR_AUTO_COLLAPSED_KEY = "lms-tutor-collapsed-sidebar";
+/** この幅より狭い PC でパネルを開くと、本文がスマホより狭くなるので左のサイドバーを畳む */
+const COLLAPSE_SIDEBAR_QUERY = "(max-width: 1279px)";
 
 const MARKER_COLOR_OPTIONS = [
 	{ value: "yellow", label: "黄", hex: "#fff59d" },
@@ -779,8 +784,8 @@ const LessonPage = () => {
 	const applyRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const applyRetryRafRef = useRef<number | null>(null);
 
-	// 表の列の性質（短い列は折り返さない）を本文に書き込む
-	useTextbookTableHints(containerRef, content);
+	// 表の列の性質（短い列は折り返さない）と、行に収まらない数式の目印を本文に書き込む
+	useTextbookLayoutHints(containerRef, content);
 
 	const openTutor = useCallback((open: boolean) => {
 		setTutorOpen(open);
@@ -811,6 +816,36 @@ const LessonPage = () => {
 			/* 既定（閉じた状態）のまま */
 		}
 	}, []);
+
+	// 狭い PC（1280px 未満）でパネルを開いたら左のサイドバーを畳み、本文の幅を確保する。
+	// 閉じたら、自動で畳んだときだけ元に戻す。開閉が変わったときだけ動かす
+	// （パネルを開いたまま学習者がサイドバーを開き直したら、それに従う）
+	const {
+		open: sidebarOpen,
+		setOpen: setSidebarOpen,
+		isMobile: sidebarIsMobile,
+	} = useSidebar();
+	const prevTutorOpenRef = useRef(false);
+	useEffect(() => {
+		if (tutorOpen === prevTutorOpenRef.current) return;
+		prevTutorOpenRef.current = tutorOpen;
+		if (sidebarIsMobile) return;
+		try {
+			if (tutorOpen) {
+				if (sidebarOpen && window.matchMedia(COLLAPSE_SIDEBAR_QUERY).matches) {
+					window.sessionStorage.setItem(SIDEBAR_AUTO_COLLAPSED_KEY, "1");
+					setSidebarOpen(false);
+				}
+			} else if (
+				window.sessionStorage.getItem(SIDEBAR_AUTO_COLLAPSED_KEY) === "1"
+			) {
+				window.sessionStorage.removeItem(SIDEBAR_AUTO_COLLAPSED_KEY);
+				setSidebarOpen(true);
+			}
+		} catch {
+			/* sessionStorage が使えない環境では、サイドバーを自動で畳まない */
+		}
+	}, [tutorOpen, sidebarOpen, sidebarIsMobile, setSidebarOpen]);
 
 	// ボタンで開いたときはパネルへフォーカスを移す。PC は入力欄へ（すぐ質問できるように）、
 	// スマホはパネル自体へ（いきなりキーボードが出て本文が隠れないように）
