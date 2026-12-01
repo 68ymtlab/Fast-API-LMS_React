@@ -1,5 +1,6 @@
 "use client";
 
+import { Highlighter, MessageCircle, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import {
 	memo,
@@ -1500,7 +1501,7 @@ const LessonPage = () => {
 
 	return (
 		<div
-			className={`min-h-screen bg-white ${tutorOpen ? "md:pr-[412px] lg:pr-[452px]" : ""}`}
+			className={`min-h-screen bg-white md:pl-8 ${tutorOpen ? "md:pr-[412px] lg:pr-[452px]" : "md:pr-8"}`}
 		>
 			<TcAccessTime
 				page="student_lesson_page"
@@ -1524,20 +1525,28 @@ const LessonPage = () => {
 					}}
 					className={`fixed z-40 flex-col bg-white outline-none ${tutorOpen ? "flex" : "hidden"} max-md:inset-x-0 max-md:bottom-0 max-md:h-[55dvh] max-md:rounded-t-xl max-md:border-t max-md:border-grid max-md:pb-[env(safe-area-inset-bottom)] max-md:shadow-[0_-4px_16px_rgba(27,42,65,0.12)] md:top-12 md:right-0 md:bottom-0 md:w-[360px] md:border-l md:border-grid lg:w-[400px]`}
 				>
-					<div className="flex items-start gap-2 border-b border-grid px-4 py-2.5">
-						<div className="min-w-0 flex-1">
-							<h2 className="text-base font-semibold">AIチューター</h2>
-							<p className="truncate text-xs text-muted-foreground max-md:hidden">
-								「{currentPage?.title || lessonItem?.title || "このページ"}
-								」の内容を踏まえて答えます
+					{/* 見出し: 画面上部のヘッダーと同じ地の色にして、パネルが画面の一部だと分かるようにする */}
+					<div className="flex shrink-0 items-center gap-2.5 border-b border-grid bg-paper py-2 pr-2 pl-4 max-md:rounded-t-xl">
+						<MessageCircle
+							className="h-5 w-5 shrink-0 text-pencil"
+							aria-hidden="true"
+						/>
+						<div className="min-w-0 flex-1 leading-tight">
+							<h2 className="text-sm font-semibold text-ink">AIチューター</h2>
+							<p className="mt-0.5 truncate text-xs text-muted-foreground">
+								{currentPage?.title || lessonItem?.title || "このページ"}
+								を見ながら質問できます
 							</p>
 						</div>
 						<Button
 							variant="ghost"
-							className="h-9 shrink-0 px-2 text-sm max-md:h-11"
+							size="icon"
+							className="h-9 w-9 shrink-0 text-muted-foreground max-md:h-11 max-md:w-11"
 							onClick={() => openTutor(false)}
+							aria-label="AIチューターを閉じる"
+							title="閉じる（Esc）"
 						>
-							閉じる
+							<X className="h-5 w-5" aria-hidden="true" />
 						</Button>
 					</div>
 					<MathJaxSetup>
@@ -1559,7 +1568,7 @@ const LessonPage = () => {
 			<div
 				className={`fixed top-20 z-40 flex flex-col items-end gap-2 max-md:hidden ${tutorOpen ? "md:right-[368px] lg:right-[408px]" : "right-4"}`}
 			>
-				{/* 機能が分かるよう文字ラベルを付ける（スマホでは本文を隠さないようアイコンのみ） */}
+				{/* 機能が分かるよう文字ラベルを付ける。パネルを開いている間は細い列に収まるようアイコンだけにする */}
 				<Button
 					ref={tutorButtonRef}
 					variant={tutorOpen ? "default" : "outline"}
@@ -1570,29 +1579,27 @@ const LessonPage = () => {
 						tutorOpen ? "AIチューターを閉じる" : "AIチューターに質問する"
 					}
 					title={tutorOpen ? "AIチューターを閉じる" : "AIチューターに質問する"}
-					className="h-9 gap-1.5 bg-white px-2 md:px-3"
+					className={
+						tutorOpen
+							? "h-9 w-9 bg-pencil p-0 text-white hover:bg-pencil/90"
+							: "h-9 gap-1.5 bg-white px-3"
+					}
 				>
-					<span className="text-lg" aria-hidden="true">
-						🤖
-					</span>
-					<span className={`hidden text-sm ${tutorOpen ? "" : "md:inline"}`}>
-						AIに質問
-					</span>
+					<MessageCircle className="h-4 w-4" aria-hidden="true" />
+					{!tutorOpen && <span className="text-sm">AIに質問</span>}
 				</Button>
 				<Button
 					variant={markerMode ? "default" : "outline"}
-					className={`h-9 gap-1.5 px-2 md:px-3 ${markerMode ? "bg-yellow-300 text-black hover:bg-yellow-400" : "bg-white"}`}
+					className={`h-9 gap-1.5 ${tutorOpen ? "w-9 p-0" : "px-3"} ${markerMode ? "bg-yellow-300 text-black hover:bg-yellow-400" : "bg-white"}`}
 					onClick={() => setMarkerMode((v) => !v)}
 					aria-pressed={markerMode}
 					aria-label="マーカー"
 					title="マーカー"
 				>
-					<span className="text-lg" aria-hidden="true">
-						🖊
-					</span>
-					<span className={`hidden text-sm ${tutorOpen ? "" : "md:inline"}`}>
-						マーカー{markerMode ? "：ON" : ""}
-					</span>
+					<Highlighter className="h-4 w-4" aria-hidden="true" />
+					{!tutorOpen && (
+						<span className="text-sm">マーカー{markerMode ? "：ON" : ""}</span>
+					)}
 				</Button>
 				{markerMode && showMarkerHint && (
 					<div className="rounded-md border bg-white/90 px-3 py-2 text-xs text-gray-700 shadow-md max-w-xs">
@@ -1683,7 +1690,14 @@ const LessonPage = () => {
 									void createMarker();
 								}}
 							>
-								{markerSaving ? "保存中..." : "🖊 マーカー"}
+								{markerSaving ? (
+									"保存中..."
+								) : (
+									<>
+										<Highlighter className="h-4 w-4" aria-hidden="true" />
+										マーカー
+									</>
+								)}
 							</Button>
 							<Button
 								size="sm"
@@ -1841,7 +1855,7 @@ const LessonPage = () => {
 					aria-controls={tutorPanelId}
 					aria-label="AIチューターに質問する"
 				>
-					<span aria-hidden="true">🤖</span>
+					<MessageCircle className="h-4 w-4" aria-hidden="true" />
 					AIに質問
 				</Button>
 				<Button
@@ -1850,7 +1864,7 @@ const LessonPage = () => {
 					onClick={() => setMarkerMode((v) => !v)}
 					aria-pressed={markerMode}
 				>
-					<span aria-hidden="true">🖊</span>
+					<Highlighter className="h-4 w-4" aria-hidden="true" />
 					マーカー
 				</Button>
 				{totalPages > 0 && (
