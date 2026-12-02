@@ -1,6 +1,14 @@
 "use client";
 
-import { ArrowLeft, Highlighter, MessageCircle, Plus, X } from "lucide-react";
+import {
+	ArrowLeft,
+	ChevronLeft,
+	ChevronRight,
+	Highlighter,
+	MessageCircle,
+	Plus,
+	X,
+} from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import {
 	memo,
@@ -849,6 +857,23 @@ const LessonPage = () => {
 			html.style.overflow = prev;
 		};
 	}, [tutorOpen]);
+
+	// スマホの下の操作バー：下へ読み進めている間は隠し、上へ戻したとき・ページの終わりでは出す
+	const [barHidden, setBarHidden] = useState(false);
+	useEffect(() => {
+		let lastY = window.scrollY;
+		const onScroll = () => {
+			const y = window.scrollY;
+			const atEnd =
+				window.innerHeight + y >= document.documentElement.scrollHeight - 80;
+			if (atEnd || y < 120) setBarHidden(false);
+			else if (y > lastY + 6) setBarHidden(true);
+			else if (y < lastY - 6) setBarHidden(false);
+			lastY = y;
+		};
+		window.addEventListener("scroll", onScroll, { passive: true });
+		return () => window.removeEventListener("scroll", onScroll);
+	}, []);
 
 	// 選んだ部分を AI チューターに渡す（パネルを開いて、入力欄に引用として入れる）
 	const askTutor = useCallback(
@@ -2190,7 +2215,8 @@ const LessonPage = () => {
 							))}
 						</div>
 					)}
-					<div className="mt-8 flex items-center justify-between gap-3">
+					{/* ページ送り（PC）。スマホでは下の操作バーに同じものがあるので出さない */}
+					<div className="mt-8 flex items-center justify-between gap-3 max-md:hidden">
 						{Number(page) !== 1 ? (
 							<Button variant="outline" onClick={go_previous_page}>
 								前のページ
@@ -2229,53 +2255,70 @@ const LessonPage = () => {
 				</div>
 			</div>
 
-			{/* スマホ: AIに質問・マーカー・ページ送りを画面下にまとめる（PC と同じボタン） */}
-			{/* AI チューターを開いている間は、パネルが画面下を使うので隠す（パネルの「閉じる」で戻る） */}
-			<div
-				className={`fixed inset-x-0 bottom-0 z-40 flex items-center gap-2 border-t border-grid bg-white px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden ${tutorOpen ? "hidden" : ""}`}
+			{/* スマホ: 下の小さな操作バー（ページ送り・マーカー・AIに質問）。
+			    本文を読む邪魔をしないよう、浮いた細いバーにして、下へ読み進めている間は隠す（上に戻す・ページの終わりで出す）。
+			    AI チューターを開いている間は全画面なので出さない */}
+			<nav
+				aria-label="ページの操作"
+				className={`fixed inset-x-3 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-40 flex h-12 items-center rounded-full border border-grid bg-white/92 px-1 shadow-[0_2px_12px_rgba(27,42,65,0.10)] backdrop-blur transition-transform duration-200 md:hidden ${tutorOpen ? "hidden" : ""} ${barHidden && !markerMode ? "translate-y-[calc(100%+1rem)]" : ""}`}
 			>
-				<Button
-					variant="outline"
-					className="h-11 gap-1.5 px-3"
+				<button
+					type="button"
+					onClick={go_previous_page}
+					disabled={Number(page) <= 1}
+					aria-label="前のページ"
+					className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink disabled:text-gray-300"
+				>
+					<ChevronLeft className="h-5 w-5" />
+				</button>
+				<span className="min-w-[3.25rem] text-center text-[13px] tabular-nums text-gray-500">
+					{page} / {totalPages}
+				</span>
+				{Number(page) < totalPages ? (
+					<button
+						type="button"
+						onClick={go_next_page}
+						aria-label="次のページ"
+						className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink"
+					>
+						<ChevronRight className="h-5 w-5" />
+					</button>
+				) : lessonItem?.lesson_id != null ? (
+					<button
+						type="button"
+						onClick={() =>
+							router.push(`/weekflows/${course_id}/${lessonItem.lesson_id}`)
+						}
+						className="inline-flex h-11 items-center gap-0.5 rounded-full px-2.5 text-[13px] font-semibold text-pencil"
+					>
+						演習へ
+						<ChevronRight className="h-4 w-4" aria-hidden="true" />
+					</button>
+				) : (
+					<span className="w-11" />
+				)}
+				<span className="flex-1" />
+				<button
+					type="button"
+					onClick={() => setMarkerMode((v) => !v)}
+					aria-pressed={markerMode}
+					aria-label={markerMode ? "マーカーをやめる" : "マーカー"}
+					className={`inline-flex h-11 w-11 items-center justify-center rounded-full ${markerMode ? "bg-yellow-200 text-ink" : "text-gray-500"}`}
+				>
+					<Highlighter className="h-5 w-5" aria-hidden="true" />
+				</button>
+				<button
+					type="button"
 					onClick={() => openTutor(true)}
 					aria-expanded={tutorOpen}
 					aria-controls={tutorPanelId}
 					aria-label="AIチューターに質問する"
+					className="inline-flex h-11 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] font-semibold text-pencil"
 				>
-					<MessageCircle className="h-4 w-4" aria-hidden="true" />
+					<MessageCircle className="h-5 w-5" aria-hidden="true" />
 					AIに質問
-				</Button>
-				<Button
-					variant={markerMode ? "default" : "outline"}
-					className={`h-11 gap-1.5 px-3 ${markerMode ? "bg-yellow-300 text-black hover:bg-yellow-400" : ""}`}
-					onClick={() => setMarkerMode((v) => !v)}
-					aria-pressed={markerMode}
-				>
-					<Highlighter className="h-4 w-4" aria-hidden="true" />
-					マーカー
-				</Button>
-				{totalPages > 0 && (
-					<span className="ml-auto text-xs tabular-nums text-gray-500">
-						{page} / {totalPages}
-					</span>
-				)}
-				{Number(page) === totalPages ? (
-					lessonItem?.lesson_id != null && (
-						<Button
-							className="h-11 px-3"
-							onClick={() =>
-								router.push(`/weekflows/${course_id}/${lessonItem.lesson_id}`)
-							}
-						>
-							演習へ
-						</Button>
-					)
-				) : (
-					<Button className="h-11 px-3" onClick={go_next_page}>
-						次のページ
-					</Button>
-				)}
-			</div>
+				</button>
+			</nav>
 		</div>
 	);
 };
