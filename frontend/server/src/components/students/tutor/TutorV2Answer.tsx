@@ -1,17 +1,17 @@
 "use client";
 
 // チューター v2 の応答（/api/tutor/message の "v2"）の表示。移植元: tutor/playground/static/app.js addTutorMessage()
-//   並び：入力の行列（echo）→ 教科書に基づくか → 注意 → 本文（図の印 [[fig:…]] は図にする）→ 手順 → 手順のあとの図
-//        → 選択肢 → 確認問題 → 出典 → チップ
+//   並び：入力の行列（echo）→ 教科書外のときだけ小さな注記 → 注意 → 本文（図の印 [[fig:…]] は図にする）→ 手順
+//        → 手順のあとの図 → 選択肢 → 確認問題 → 出典（最後に 1 行）
+//   次の一手（チップ）は、回答の下の操作の行（TutorChat）に出す。読みやすさを優先し、本文以外は控えめにする
 //   画面は何も計算しない。応答を描画し、押されたものを送るだけ（送るのは TutorChat）。
 //   選択肢・チップ・確認問題は、いちばん新しい回答のものだけ押せる（状態が進んだ後に古い選択肢を押させない）
-import { BookOpen } from "lucide-react";
+import { BookOpen, Sparkles } from "lucide-react";
 import { useState } from "react";
 import {
 	type AnswerSegment,
 	CONFIRM_MATRIX_DEFAULT,
 	citationLabel,
-	GROUNDING_LABEL,
 	protectMath,
 	refAsCitation,
 	refsNotCited,
@@ -106,7 +106,7 @@ function StepsBlock({ steps }: { steps: V2Step[] }) {
 						className="text-primary hover:underline"
 						onClick={() => setCollapsed((c) => !c)}
 					>
-						{collapsed ? "続きを見る（途中の式を開く）" : "途中の式を閉じる"}
+						{collapsed ? "途中の式を見る" : "途中の式を閉じる"}
 					</button>
 				) : null}
 			</div>
@@ -246,38 +246,60 @@ function CheckQuestionBox({
 	);
 }
 
-// 回答ごとの「分かった」。1つだけ選べて、あとで変えられる
-const UNDERSTANDING: { level: "yes" | "partial" | "no"; label: string }[] = [
-	{ level: "yes", label: "分かった" },
-	{ level: "partial", label: "一部分かった" },
-	{ level: "no", label: "分からなかった" },
-];
-
-export function UnderstandingButtons({ turnId }: { turnId: number }) {
-	const [level, setLevel] = useState<string | null>(null);
+// 出典：回答の最後に灰色の 1 行。「📖 教科書 2.3『単位行列』 教科書で見る」。
+// 教科書外の回答では、根拠ではなく近い節なので「近い節：教科書 …」と書く
+function SourceLine({
+	citations,
+	near,
+	onOpen,
+}: {
+	citations: V2Citation[];
+	near: boolean;
+	onOpen: (c: V2Citation, index: number) => void;
+}) {
+	const seen = new Set<string>();
+	const items = citations
+		.map((c, i) => ({ c, i, label: citationLabel(c) }))
+		.filter(({ label }) => {
+			if (!label || seen.has(label)) return false;
+			seen.add(label);
+			return true;
+		});
+	if (!items.length) return null;
+	const openable = (c: V2Citation) => !!c.uid || c.line != null;
 	return (
-		<fieldset className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-			<legend className="sr-only">この回答は分かりましたか</legend>
-			{UNDERSTANDING.map((u) => (
-				<button
-					key={u.level}
-					type="button"
-					aria-pressed={level === u.level}
-					onClick={() => {
-						if (level === u.level) return;
-						setLevel(u.level);
-						logTutorEvent("understanding", { level: u.level }, turnId);
-					}}
-					className={`rounded-full border px-2.5 py-0.5 transition-colors ${
-						level === u.level
-							? "border-primary bg-primary/10 text-primary"
-							: "text-muted-foreground hover:bg-muted"
-					}`}
-				>
-					{u.label}
-				</button>
+		<div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] leading-6 text-muted-foreground">
+			<span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+				<BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+				{near ? "近い節：教科書" : "教科書"}
+			</span>
+			{items.map(({ c, i, label }, k) => (
+				<span key={label} className="inline-flex items-center gap-2">
+					{k > 0 ? <span aria-hidden="true">·</span> : null}
+					{openable(c) && items.length > 1 ? (
+						<button
+							type="button"
+							onClick={() => onOpen(c, i)}
+							className="underline-offset-[3px] hover:text-foreground hover:underline"
+							title="教科書で見る"
+						>
+							{label}
+						</button>
+					) : (
+						<span>{label}</span>
+					)}
+				</span>
 			))}
-		</fieldset>
+			{items.length === 1 && openable(items[0].c) ? (
+				<button
+					type="button"
+					onClick={() => onOpen(items[0].c, items[0].i)}
+					className="whitespace-nowrap underline underline-offset-[3px] hover:text-foreground"
+				>
+					教科書で見る
+				</button>
+			) : null}
+		</div>
 	);
 }
 
@@ -306,11 +328,9 @@ export function TutorV2Answer({
 	let options = Array.isArray(v2.options) ? v2.options : [];
 	if (kind === "confirm_matrix" && !options.length)
 		options = CONFIRM_MATRIX_DEFAULT;
-	const chips = (Array.isArray(v2.chips) ? v2.chips : []).slice(0, 2);
 	const citations = Array.isArray(v2.citations) ? v2.citations : [];
 	const refs = refsNotCited(v2.refs, citations);
-	const grounding =
-		v2.grounding && GROUNDING_LABEL[v2.grounding] ? v2.grounding : null;
+	const grounding = v2.grounding ?? null;
 
 	let body: React.ReactNode;
 	if (kind === "error") {
@@ -364,23 +384,19 @@ export function TutorV2Answer({
 					<DisplayMath latex={v2.echo.latex} />
 				</div>
 			) : null}
-			{grounding ? (
-				<div
-					className={`mb-1.5 inline-block rounded-md px-2 py-0.5 text-[11px] font-bold ${
-						grounding === "textbook"
-							? "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-							: grounding === "partial"
-								? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-								: "bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-300"
-					}`}
-				>
-					{GROUNDING_LABEL[grounding]}
-				</div>
+			{/* 教科書外のときだけ、本文の上に小さく 1 行（教科書にもとづく回答には何も付けない） */}
+			{grounding === "none" || grounding === "partial" ? (
+				<p className="mb-1.5 flex items-center gap-1.5 text-[12.5px] leading-5 text-amber-800 dark:text-amber-300">
+					<Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+					{grounding === "none"
+						? "教科書にない内容のため、AI の一般的な知識で答えています"
+						: "一部は教科書にない、AI の一般的な知識による補足です"}
+				</p>
 			) : null}
 			{v2.notice ? (
-				<div className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[13px] leading-6 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
-					⚠ <InlineMd text={v2.notice} />
-				</div>
+				<p className="mb-2 text-[13px] leading-6 text-amber-800 dark:text-amber-300">
+					<InlineMd text={v2.notice} />
+				</p>
 			) : null}
 
 			{body}
@@ -430,76 +446,19 @@ export function TutorV2Answer({
 				/>
 			) : null}
 
-			{refs.length ? (
-				<div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-					<span>本文に出てきた教科書の箇所:</span>
-					{refs.map((r) => (
-						<button
-							key={r.uid}
-							type="button"
-							title="教科書のこの箇所を開く"
-							onClick={() => {
-								logTutorEvent("ref_open", { uid: r.uid, label: r.label }, turnId);
-								onOpenSource(refAsCitation(r));
-							}}
-							className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-foreground/80 hover:bg-muted"
-						>
-							<BookOpen className="h-3 w-3" />
-							{r.label}
-						</button>
-					))}
-				</div>
-			) : null}
-
-			{citations.length ? (
-				<div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-					<span>出典:</span>
-					{citations.map((c) => {
-						const label = citationLabel(c);
-						return c.uid || c.line != null ? (
-							<button
-								key={`${c.uid ?? ""}|${c.line ?? ""}|${label}`}
-								type="button"
-								title="教科書の該当部分を開く"
-								onClick={() => {
-									logTutorEvent(
-										"source_open",
-										{ uid: c.uid ?? null, line: c.line ?? null },
-										turnId,
-									);
-									onOpenSource(c);
-								}}
-								className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-foreground/80 hover:bg-muted"
-							>
-								<BookOpen className="h-3 w-3" />
-								{label}
-							</button>
-						) : (
-							<span key={label} className="rounded-full border px-2 py-0.5">
-								{label}
-							</span>
+			{citations.length || refs.length ? (
+				<SourceLine
+					citations={[...citations, ...refs.map(refAsCitation)]}
+					near={grounding === "none"}
+					onOpen={(c, i) => {
+						logTutorEvent(
+							i < citations.length ? "source_open" : "ref_open",
+							{ uid: c.uid ?? null, line: c.line ?? null },
+							turnId,
 						);
-					})}
-				</div>
-			) : null}
-
-			{chips.length ? (
-				<div className="mt-2 flex flex-wrap gap-1.5">
-					{chips.map((ch) => (
-						<button
-							key={ch.id}
-							type="button"
-							disabled={!live}
-							onClick={() => {
-								logTutorEvent("chip_click", { id: ch.id }, turnId);
-								onSend({ choice_id: ch.id }, ch.label);
-							}}
-							className="rounded-full border bg-background px-2.5 text-xs leading-6 text-foreground/80 enabled:hover:bg-muted disabled:cursor-default disabled:opacity-50"
-						>
-							<InlineMd text={ch.label} />
-						</button>
-					))}
-				</div>
+						onOpenSource(c);
+					}}
+				/>
 			) : null}
 		</div>
 	);

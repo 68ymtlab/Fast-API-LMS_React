@@ -12,12 +12,7 @@ import {
 	type FigPrefs,
 	figPrefsStore,
 } from "@/lib/tutor/figPrefs";
-import {
-	bookImagePath,
-	figHideKey,
-	isTemplateFig,
-	type V2Figure,
-} from "@/lib/tutor/v2";
+import { bookImagePath, isTemplateFig, type V2Figure } from "@/lib/tutor/v2";
 import type { FigInstance } from "./figanim";
 import { logTutorEvent } from "./tutorStream";
 import "./tutor-v2.css";
@@ -167,7 +162,7 @@ function TemplateFigure({
 }: {
 	fig: V2Figure;
 	turnId?: number | null;
-	onHide: () => void;
+	onHide?: () => void;
 }) {
 	const boxRef = useRef<HTMLDivElement>(null);
 	const canAnimate = !!(fig.anim && fig.template && fig.data);
@@ -239,10 +234,12 @@ function TemplateFigure({
 			</div>
 			<figcaption>
 				{fig.where ? <span className="tv2-fig-where">{fig.where}</span> : null}
-				<HideButton
-					onClick={onHide}
-					title="この種類の図を今後は出しません（「図の設定」で元に戻せます）"
-				/>
+				{onHide ? (
+					<HideButton
+						onClick={onHide}
+						title="この種類の図を今後は出しません（「図の設定」で元に戻せます）"
+					/>
+				) : null}
 			</figcaption>
 		</figure>
 	);
@@ -256,26 +253,11 @@ export function V2FigureView({
 	fig: V2Figure;
 	turnId?: number | null;
 }) {
-	const prefs = useFigPrefs();
-	const key = figHideKey(fig);
-	const hidden = prefs.hidden.includes(key);
-	const [hiddenAtFirst] = useState(hidden);
-	if (hidden) {
-		if (hiddenAtFirst) return null;
-		return (
-			<p className="my-2 text-xs text-muted-foreground">
-				図を隠しました（{fig.caption || fig.template || fig.id}
-				）。「図の設定」から元に戻せます。
-			</p>
-		);
-	}
-	const onHide = () => {
-		figPrefsStore.hide(key);
-		logTutorEvent("figure_hide", { key }, turnId);
-	};
+	// 「この図はいらない」と図の設定は画面から外した（押す理由が少なく、回答の下が混むため）。
+	// 以前に隠した図も、設定を戻す手段がなくなるので隠さずに出す
 	return isTemplateFig(fig) ? (
-		<TemplateFigure fig={fig} turnId={turnId} onHide={onHide} />
+		<TemplateFigure fig={fig} turnId={turnId} />
 	) : (
-		<TextbookFigure fig={fig} where={fig.where} onHide={onHide} />
+		<TextbookFigure fig={fig} where={fig.where} />
 	);
 }

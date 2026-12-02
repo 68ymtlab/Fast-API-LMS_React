@@ -4,15 +4,8 @@
 //   GET /api/tutor/source?uid=…（教科書の塊。例題なら解答も並ぶ）か ?line=…&label=…（教科書の該当行のまわり）。
 //   本文は LMS の教科書画面と同じ Markdown + MathJax。根拠にした塊（行）を薄い黄色にして、そこまでスクロールする。
 //   本文の図の参照「(images/第10回/w10_08.png)」は図にする（隠した図は畳んでおき、押すと出す）
-import { Loader2 } from "lucide-react";
+import { ArrowLeft, BookOpen, Loader2, X } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
-import {
-	Sheet,
-	SheetContent,
-	SheetDescription,
-	SheetHeader,
-	SheetTitle,
-} from "@/components/ui/sheet";
 import axios from "@/lib/axios";
 import { figPrefsStore } from "@/lib/tutor/figPrefs";
 import {
@@ -122,14 +115,21 @@ function splitAtFocus(md: string, focus: number): [string, string, string] {
 	];
 }
 
+/**
+ * 出し方
+ * - side: 会話の右に並べる（/tutor ページ。会話を見ながら読める。モーダルにしない）
+ * - embedded: 親の枠いっぱいに出す（教科書横のパネルの中で、会話と切り替える。「← 回答に戻る」）
+ */
 export function TutorSourcePanel({
 	citation,
 	turnId,
 	onClose,
+	variant = "side",
 }: {
 	citation: V2Citation | null;
 	turnId?: number | null;
 	onClose: () => void;
+	variant?: "side" | "embedded";
 }) {
 	const [data, setData] = useState<SourcePassage | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -183,93 +183,130 @@ export function TutorSourcePanel({
 		for (const f of p.figures ?? []) figByPath.set(f.path, f);
 	const where = [data?.chapter, data?.section].filter(Boolean).join(" ／ ");
 
-	return (
-		<Sheet open={!!citation} onOpenChange={(open) => (open ? null : onClose())}>
-			<SheetContent
-				side="right"
-				className="flex w-full flex-col gap-0 p-0 sm:max-w-xl"
-			>
-				<SheetHeader className="border-b px-4 py-3 text-left">
-					<SheetTitle className="pr-6 text-base">
-						{data?.title || (citation ? citationLabel(citation) : "出典")}
-					</SheetTitle>
-					<SheetDescription className="text-xs">
-						{data?.parts
-							? `教科書${where ? `（${where}）` : ""}。黄色の所が回答の根拠です。`
-							: data?.start != null
-								? `教科書の ${data.start}〜${data.end} 行目。黄色の所が回答の根拠です。`
-								: "教科書の該当部分"}
-					</SheetDescription>
-				</SheetHeader>
-				<div className="tv2-source min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm leading-7">
-					{loading ? (
-						<div className="flex items-center gap-2 text-muted-foreground">
-							<Loader2 className="h-4 w-4 animate-spin" />
-							読み込み中…
-						</div>
-					) : null}
-					{error ? <p className="text-destructive">{error}</p> : null}
-					{data?.parts
-						? data.parts.map((p, i) => {
-								const focus = i === (data.focus ?? 0);
-								return (
-									<section
-										key={p.uid ?? i}
-										ref={focus ? focusRef : undefined}
-										className={`-mx-3 mb-3 rounded-md px-3 py-2 ${focus ? "bg-amber-50 dark:bg-amber-950/30" : ""}`}
-									>
-										{p.kind ? (
-											<div className="text-[11px] font-bold tracking-wide text-muted-foreground">
-												{p.kind}
-											</div>
-										) : null}
-										<SourceMarkdown
-											md={p.md ?? ""}
-											figByPath={figByPath}
-											turnId={turnId}
-										/>
-									</section>
-								);
-							})
-						: null}
-					{!data?.parts && typeof data?.md === "string"
-						? (() => {
-								const [before, focusMd, after] = splitAtFocus(
-									data.md,
-									data.focus ?? 0,
-								);
-								return (
-									<Fragment>
-										{before ? (
-											<SourceMarkdown
-												md={before}
-												figByPath={figByPath}
-												turnId={turnId}
-											/>
-										) : null}
-										<section
-											ref={focusRef}
-											className="-mx-3 rounded-md bg-amber-50 px-3 py-1 dark:bg-amber-950/30"
-										>
-											<SourceMarkdown
-												md={focusMd}
-												figByPath={figByPath}
-												turnId={turnId}
-											/>
-										</section>
-										{after ? (
-											<SourceMarkdown
-												md={after}
-												figByPath={figByPath}
-												turnId={turnId}
-											/>
-										) : null}
-									</Fragment>
-								);
-							})()
-						: null}
+	if (!citation) return null;
+	const title = data?.title || citationLabel(citation) || "出典";
+	const hint = data?.parts
+		? `教科書${where ? `（${where}）` : ""}`
+		: data?.start != null
+			? `教科書の ${data.start}〜${data.end} 行目`
+			: "教科書の該当部分";
+	const body = (
+		<div className="tv2-source min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[14.5px] leading-7">
+			{loading ? (
+				<div className="flex items-center gap-2 text-muted-foreground">
+					<Loader2 className="h-4 w-4 animate-spin" />
+					読み込み中…
 				</div>
-			</SheetContent>
-		</Sheet>
+			) : null}
+			{error ? <p className="text-destructive">{error}</p> : null}
+			{data?.parts
+				? data.parts.map((p, i) => {
+						const focus = i === (data.focus ?? 0);
+						return (
+							<section
+								key={p.uid ?? i}
+								ref={focus ? focusRef : undefined}
+								className={`-mx-3 mb-3 rounded-md px-3 py-2 ${focus ? "bg-[#fff3b0] dark:bg-amber-950/30" : ""}`}
+							>
+								{p.kind ? (
+									<div className="text-[11px] font-bold tracking-wide text-muted-foreground">
+										{p.kind}
+									</div>
+								) : null}
+								<SourceMarkdown
+									md={p.md ?? ""}
+									figByPath={figByPath}
+									turnId={turnId}
+								/>
+							</section>
+						);
+					})
+				: null}
+			{!data?.parts && typeof data?.md === "string"
+				? (() => {
+						const [before, focusMd, after] = splitAtFocus(
+							data.md,
+							data.focus ?? 0,
+						);
+						return (
+							<Fragment>
+								{before ? (
+									<SourceMarkdown
+										md={before}
+										figByPath={figByPath}
+										turnId={turnId}
+									/>
+								) : null}
+								<section
+									ref={focusRef}
+									className="-mx-3 rounded-md bg-amber-50 px-3 py-1 dark:bg-amber-950/30"
+								>
+									<SourceMarkdown
+										md={focusMd}
+										figByPath={figByPath}
+										turnId={turnId}
+									/>
+								</section>
+								{after ? (
+									<SourceMarkdown
+										md={after}
+										figByPath={figByPath}
+										turnId={turnId}
+									/>
+								) : null}
+							</Fragment>
+						);
+					})()
+				: null}
+		</div>
+	);
+	if (variant === "embedded") {
+		return (
+			<section
+				aria-label="教科書の該当部分"
+				className="flex min-h-0 flex-1 flex-col bg-background"
+			>
+				<div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+					<button
+						type="button"
+						onClick={onClose}
+						className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
+					>
+						<ArrowLeft className="h-4 w-4" aria-hidden="true" />
+						回答に戻る
+					</button>
+				</div>
+				<div className="flex shrink-0 items-center gap-1.5 px-5 pt-3 text-sm font-semibold">
+					<BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+					<span className="truncate">{title}</span>
+				</div>
+				<p className="px-5 text-xs text-muted-foreground">{hint}</p>
+				{body}
+			</section>
+		);
+	}
+	return (
+		<aside
+			aria-label="教科書の該当部分"
+			className="flex w-[min(480px,45%)] shrink-0 flex-col border-l bg-background max-md:absolute max-md:inset-0 max-md:z-30 max-md:w-full"
+		>
+			<div className="flex shrink-0 items-center gap-2 border-b py-2 pr-2 pl-4">
+				<BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+				<div className="min-w-0 flex-1 leading-tight">
+					<div className="truncate text-sm font-semibold">{title}</div>
+					<div className="truncate text-xs text-muted-foreground">{hint}</div>
+				</div>
+				<button
+					type="button"
+					onClick={onClose}
+					aria-label="閉じる"
+					title="閉じる"
+					className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+				>
+					<X className="h-4 w-4" />
+				</button>
+			</div>
+			{body}
+		</aside>
 	);
 }

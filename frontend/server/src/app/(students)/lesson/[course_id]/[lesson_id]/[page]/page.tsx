@@ -1,6 +1,6 @@
 "use client";
 
-import { Highlighter, MessageCircle, X } from "lucide-react";
+import { Highlighter, MessageCircle, Plus, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import {
 	memo,
@@ -753,6 +753,10 @@ const LessonPage = () => {
 	const [tutorOpen, setTutorOpen] = useState(false);
 	// 一度開いたら閉じても会話を残す（パネルを隠すだけで、TutorChat は破棄しない）
 	const [tutorMounted, setTutorMounted] = useState(false);
+	// 見出しの「＋」で新しい会話（押すたびに数を増やして TutorChat に伝える）
+	const [tutorNewRequest, setTutorNewRequest] = useState(0);
+	// 質問の例（このページの見出しから作る）
+	const [tutorSuggestions, setTutorSuggestions] = useState<string[]>([]);
 	const tutorPanelRef = useRef<HTMLElement | null>(null);
 	const tutorPanelId = useId();
 	const tutorButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -783,6 +787,21 @@ const LessonPage = () => {
 	const deleteInFlightRef = useRef<Set<number>>(new Set());
 	const applyRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const applyRetryRafRef = useRef<number | null>(null);
+
+	// AI チューターの質問の例：このページの見出し（章・節の題名の下の小見出し）から作る
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 本文（content）が変わったときに作り直す
+	useEffect(() => {
+		if (!tutorOpen) return;
+		const root = containerRef.current;
+		if (!root) return;
+		const seen = new Set<string>();
+		const heads = [...root.querySelectorAll("h2, h3, h4")]
+			.map((h) => (h.textContent ?? "").replace(/\s+/g, " ").trim())
+			.filter(
+				(t) => t.length >= 2 && t.length <= 30 && !seen.has(t) && seen.add(t),
+			);
+		setTutorSuggestions(heads.slice(0, 3).map((t) => `「${t}」について教えて`));
+	}, [content, tutorOpen]);
 
 	// 表の列の性質（短い列は折り返さない）と、行に収まらない数式の目印を本文に書き込む
 	useTextbookLayoutHints(containerRef, content);
@@ -1569,10 +1588,20 @@ const LessonPage = () => {
 						<div className="min-w-0 flex-1 leading-tight">
 							<h2 className="text-sm font-semibold text-ink">AIチューター</h2>
 							<p className="mt-0.5 truncate text-xs text-muted-foreground">
-								{currentPage?.title || lessonItem?.title || "このページ"}
-								を見ながら質問できます
+								{lessonItem?.title || currentPage?.title || "このページ"}
+								{totalPages > 1 ? `（${page}/${totalPages}）` : ""}について
 							</p>
 						</div>
+						<Button
+							variant="ghost"
+							size="icon"
+							className="h-9 w-9 shrink-0 text-muted-foreground max-md:h-11 max-md:w-11"
+							onClick={() => setTutorNewRequest((n) => n + 1)}
+							aria-label="新しい会話"
+							title="新しい会話"
+						>
+							<Plus className="h-5 w-5" aria-hidden="true" />
+						</Button>
 						<Button
 							variant="ghost"
 							size="icon"
@@ -1587,6 +1616,8 @@ const LessonPage = () => {
 					<MathJaxSetup>
 						<TutorChat
 							compact
+							suggestions={tutorSuggestions}
+							newConversationRequest={tutorNewRequest}
 							context={{
 								course_id: Number(course_id) || null,
 								lesson_item_id: Number(lesson_item_id) || null,

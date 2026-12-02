@@ -2,7 +2,7 @@ import { ChevronUp, LogOut, User2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
-import { type FC, memo, useEffect, useState } from "react";
+import { type FC, memo, type ReactNode, useEffect, useState } from "react";
 
 import {
 	DropdownMenu,
@@ -27,6 +27,8 @@ import type { SidebarGroups } from "@/types/sidebarGroups";
 type Props = {
 	sidebarGroups: SidebarGroups[];
 	showGroupLabels?: boolean;
+	/** 項目のすぐ下に足す中身（学習者の「AIチューター」の下の会話一覧など） */
+	renderItemExtra?: (item: SidebarGroups["groupItems"][number]) => ReactNode;
 };
 
 type UserProfile = {
@@ -35,7 +37,7 @@ type UserProfile = {
 };
 
 export const AppSidebar: FC<Props> = memo((props) => {
-	const { sidebarGroups, showGroupLabels = false } = props;
+	const { sidebarGroups, showGroupLabels = false, renderItemExtra } = props;
 	const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 	const pathname = usePathname();
 	const { isMobile, setOpenMobile } = useSidebar();
@@ -98,6 +100,7 @@ export const AppSidebar: FC<Props> = memo((props) => {
 						</Link>
 					)}
 				</SidebarMenuButton>
+				{renderItemExtra?.(item)}
 			</SidebarMenuItem>
 		));
 

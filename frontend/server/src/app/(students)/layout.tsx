@@ -18,6 +18,7 @@ import { memo, type ReactNode, useEffect, useState } from "react";
 import { BreadcrumbBackButton } from "@/components/atoms/layout/BreadcrumbBackButton";
 import { StudentHeader } from "@/components/atoms/layout/StudentHeader";
 import { AppSidebar } from "@/components/atoms/sidebar/AppSidebar";
+import { TutorRecentList } from "@/components/students/tutor/TutorRecentList";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import type { SidebarGroups } from "@/types/sidebarGroups";
 
@@ -411,7 +412,12 @@ const StudentLayoutInner = memo(({ children }: { children: ReactNode }) => {
 	return (
 		<div className="flex min-h-screen">
 			{/* min-h-screen: 長いページでも背景が途中で切れないようにする（以前は h-screen） */}
-			<AppSidebar sidebarGroups={sidebarGroups} />
+			<AppSidebar
+				sidebarGroups={sidebarGroups}
+				renderItemExtra={(item) =>
+					item.url === "/tutor" ? <TutorRecentList /> : null
+				}
+			/>
 			<SidebarInset className="bg-gray-100">
 				{/* 各ページの min-h-screen にヘッダー分(3rem)が足されて常に少しスクロールしていたのを防ぐ */}
 				<main className="flex-1 w-full min-w-0 pt-12 [&_.min-h-screen]:min-h-[calc(100dvh-3rem)]">
