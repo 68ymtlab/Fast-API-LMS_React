@@ -45,6 +45,14 @@ import {
 import { TUTOR_EVENTS } from "@/lib/tutor/events";
 import { figPrefsStore, toRequestPrefs } from "@/lib/tutor/figPrefs";
 import {
+	fetchSourcePassage,
+	findSourcePage,
+	focusText,
+	SHOW_IN_TEXTBOOK_EVENT,
+	type ShowInTextbookDetail,
+	type SourcePageInfo,
+} from "@/lib/tutor/sourcePage";
+import {
 	choiceLabel,
 	matrixLatex,
 	OP_JA,
@@ -61,6 +69,7 @@ import {
 	RelatedQuestions,
 } from "./RelatedQuestions";
 import { SafeMathJax } from "./SafeMathJax";
+import { TextbookPageView } from "./TextbookPageView";
 import { TutorSourcePanel } from "./TutorSourcePanel";
 import { TutorV2Answer, type V2SendRequest } from "./TutorV2Answer";
 import { TutorViz, type VizSpec } from "./TutorViz";
@@ -547,11 +556,43 @@ export function TutorChat({
 	const abortRef = useRef<AbortController | null>(null);
 	// 回答の下の「演習問題を解く」で開いている回答
 	const [relatedOpenId, setRelatedOpenId] = useState<number | null>(null);
-	// 出典の本文のパネル
+	// 出典（「教科書で見る」）。載っている教科書ページが分かればページ全体を、分からなければ出典の部分だけを出す
 	const [source, setSource] = useState<{
 		citation: V2Citation;
 		turnId?: number | null;
+		resolving?: boolean;
+		page?: SourcePageInfo | null;
+		focus?: string;
 	} | null>(null);
+	const sourceSeqRef = useRef(0);
+	const openSource = useCallback(
+		async (citation: V2Citation, turnId?: number | null) => {
+			const seq = ++sourceSeqRef.current;
+			setSource({ citation, turnId, resolving: true });
+			let text = "";
+			try {
+				text = focusText(await fetchSourcePassage(citation));
+			} catch {
+				/* 出典の本文が取れないときは、出典の部分の表示（エラー表示つき）に任せる */
+			}
+			const page = text
+				? await findSourcePage(text, contextRef.current?.course_id ?? null)
+				: null;
+			if (seq !== sourceSeqRef.current) return; // 別の出典を押した
+			if (compact && page) {
+				// 教科書横のパネル：すぐ左の教科書そのものを、そのページの根拠の段落へ移す
+				window.dispatchEvent(
+					new CustomEvent<ShowInTextbookDetail>(SHOW_IN_TEXTBOOK_EVENT, {
+						detail: { page, text },
+					}),
+				);
+				setSource(null);
+				return;
+			}
+			setSource({ citation, turnId, page, focus: text });
+		},
+		[compact],
+	);
 	// 行列の入力欄
 	const [gridOpen, setGridOpen] = useState(false);
 	const logRef = useRef<HTMLDivElement>(null);
@@ -1177,9 +1218,7 @@ export function TutorChat({
 						turnId={m.turnId}
 						live={latest}
 						onSend={(req, display) => void send(req, display, { math: true })}
-						onOpenSource={(citation) =>
-							setSource({ citation, turnId: m.turnId })
-						}
+						onOpenSource={(citation) => void openSource(citation, m.turnId)}
 						onOpenMatrix={() => setGridOpen(true)}
 					/>
 				) : (
@@ -1270,7 +1309,7 @@ export function TutorChat({
 	);
 
 	// サイドパネル：出典はパネルの中身を切り替えて出す（「← 回答に戻る」）
-	if (compact && source) {
+	if (compact && source && !source.resolving) {
 		return (
 			<div
 				className={`relative flex min-h-0 flex-1 overflow-hidden ${className}`}
@@ -1386,7 +1425,13 @@ export function TutorChat({
 					</>
 				)}
 			</div>
-			{!compact && source ? (
+			{!compact && source?.page ? (
+				<TextbookPageView
+					page={source.page}
+					focus={source.focus ?? ""}
+					onClose={() => setSource(null)}
+				/>
+			) : !compact && source && !source.resolving ? (
 				<TutorSourcePanel
 					variant="side"
 					citation={source.citation}

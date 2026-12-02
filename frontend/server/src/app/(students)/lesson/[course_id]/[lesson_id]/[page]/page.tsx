@@ -19,6 +19,12 @@ import { Button } from "@/components/ui/button";
 import { useSidebar } from "@/components/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import axios from "@/lib/axios";
+import {
+	highlightPassage,
+	PENDING_FOCUS_KEY,
+	SHOW_IN_TEXTBOOK_EVENT,
+	type ShowInTextbookDetail,
+} from "@/lib/tutor/sourcePage";
 
 // -----------------------------------------------------------------------
 // DOM ハイライト適用ユーティリティ（コンポーネント外で定義）
@@ -819,6 +825,66 @@ const LessonPage = () => {
 		}
 		if (!open) tutorButtonRef.current?.focus();
 	}, []);
+
+	// AI チューターの「教科書で見る」：この教科書の、根拠の段落を見せる。
+	// 別のページなら移ってから（移った先で読み込み後に）光らせる。スマホはパネルを閉じて本文を見せる
+	useEffect(() => {
+		const onShow = (e: Event) => {
+			const d = (e as CustomEvent<ShowInTextbookDetail>).detail;
+			if (!d?.page) return;
+			const mobile = !window.matchMedia("(min-width: 768px)").matches;
+			if (mobile) openTutor(false);
+			const here =
+				String(d.page.lesson_item_id) === String(lesson_item_id) &&
+				String(d.page.page_number) === String(page);
+			if (here && containerRef.current) {
+				highlightPassage(containerRef.current, d.text, { fadeMs: 6000 });
+				return;
+			}
+			try {
+				window.sessionStorage.setItem(
+					PENDING_FOCUS_KEY,
+					JSON.stringify({
+						key: `${d.page.lesson_item_id}/${d.page.page_number}`,
+						text: d.text,
+					}),
+				);
+			} catch {
+				/* 移った先で光らせられないだけ */
+			}
+			router.push(
+				`/lesson/${d.page.course_id}/${d.page.lesson_item_id}/${d.page.page_number}`,
+			);
+		};
+		window.addEventListener(SHOW_IN_TEXTBOOK_EVENT, onShow);
+		return () => window.removeEventListener(SHOW_IN_TEXTBOOK_EVENT, onShow);
+	}, [lesson_item_id, page, router, openTutor]);
+
+	// 「教科書で見る」で移ってきたとき：数式の描画を待ってから根拠の段落を光らせる
+	useEffect(() => {
+		if (!content) return;
+		let pending: { key: string; text: string } | null = null;
+		try {
+			pending = JSON.parse(
+				window.sessionStorage.getItem(PENDING_FOCUS_KEY) ?? "null",
+			);
+		} catch {
+			pending = null;
+		}
+		if (!pending || pending.key !== `${lesson_item_id}/${page}`) return;
+		window.sessionStorage.removeItem(PENDING_FOCUS_KEY);
+		let done = false;
+		const timers = [300, 900, 1800, 3000].map((ms) =>
+			window.setTimeout(() => {
+				const root = containerRef.current;
+				if (done || !root || !pending) return;
+				done = !!highlightPassage(root, pending.text, { fadeMs: 6000 });
+			}, ms),
+		);
+		return () => {
+			for (const t of timers) window.clearTimeout(t);
+		};
+	}, [content, lesson_item_id, page]);
 
 	// PC では、前のページでパネルを開いていたら次のページでも開いたままにする
 	// （スマホは本文の下半分を覆うので、ページを開くたびに閉じた状態から始める）

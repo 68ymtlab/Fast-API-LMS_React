@@ -44,9 +44,14 @@ export function refAsCitation(r: V2Ref): V2Citation {
 }
 
 // 出典にすでにある塊は、参照の行にくり返し出さない
-export function refsNotCited(refs: V2Ref[] | undefined, citations: V2Citation[]): V2Ref[] {
+export function refsNotCited(
+	refs: V2Ref[] | undefined,
+	citations: V2Citation[],
+): V2Ref[] {
 	const cited = new Set(citations.map((c) => c.uid).filter(Boolean));
-	return (Array.isArray(refs) ? refs : []).filter((r) => r?.uid && r?.label && !cited.has(r.uid));
+	return (Array.isArray(refs) ? refs : []).filter(
+		(r) => r?.uid && r?.label && !cited.has(r.uid),
+	);
 }
 
 export type V2Citation = {

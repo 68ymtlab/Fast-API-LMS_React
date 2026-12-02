@@ -488,3 +488,18 @@
 		background: #fff;
 	}
 }
+
+/* AI チューターの「教科書で見る」：回答の根拠になった段落を薄い黄色で示す（教科書のページでは数秒で薄れる） */
+.textbook [data-tutor-focus] {
+	background: #fff3b0;
+	box-shadow: 0 0 0 6px #fff3b0;
+	border-radius: 2px;
+	transition:
+		background-color 1.5s ease,
+		box-shadow 1.5s ease;
+	scroll-margin: 96px;
+}
+.textbook [data-tutor-focus="fade"] {
+	background: transparent;
+	box-shadow: 0 0 0 6px transparent;
+}

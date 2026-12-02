@@ -207,5 +207,9 @@ test("本文の参照は、出典にある塊を除いて出す", () => {
 	const out = refsNotCited(refs, [{ uid: "V0131", label: "教科書 3.2" }]);
 	assert.deepEqual(out, [{ label: "例題2.4", uid: "V0068" }]);
 	assert.deepEqual(refsNotCited(undefined, []), []);
-	assert.deepEqual(refAsCitation(out[0]), { uid: "V0068", label: "例題2.4", example: "例題2.4" });
+	assert.deepEqual(refAsCitation(out[0]), {
+		uid: "V0068",
+		label: "例題2.4",
+		example: "例題2.4",
+	});
 });
