@@ -108,8 +108,8 @@ function WeekPreviewPage() {
 	return (
 		<MathJaxSetup>
 			<div className="min-h-screen bg-gray-100">
-				{/* 学習者の画面と同じく、サイドバーから一定の距離で書き始めて左に揃える */}
-				<div className="md:pr-4 md:pl-[clamp(2rem,4vw,4rem)]">
+				{/* 学習者の画面と同じく、左右の余白が同じになるよう中央に置く */}
+				<div className="textbook-wrap md:px-8">
 					<div className="flex mb-6 pt-4 px-[10px]">
 						{totalPages > 0 && (
 							<Tabs value={String(currentPage)} className="smart-tabs-bar">

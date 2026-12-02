@@ -1656,13 +1656,11 @@ const LessonPage = () => {
 				)}
 			</div>
 
-			{/* 本文はサイドバーから一定の距離（32〜64px。画面幅に応じて）で書き始め、左に揃える。
-			    中央に寄せると、広い画面でサイドバーとの間に大きな空白ができる。右の空きは図の列とボタンに使う */}
-			{/* AI パネルを開いている間は本文の幅を優先して、左は最小の 32px、右はボタンの列がある */}
+			{/* ページ番号と本文は、左右の余白が同じになるよう中央に置く（幅と字数は style.css の .textbook-wrap）。
+			    余白は最低 32px（本文がサイドバーやパネルに接しないように）。AI パネルを開いている間は、
+			    右はパネル横のボタンの列が余白になるので、その分を本文に回す */}
 			<div
-				className={
-					tutorOpen ? "md:pl-8" : "md:pr-4 md:pl-[clamp(2rem,4vw,4rem)]"
-				}
+				className={`textbook-wrap md:pl-8 ${tutorOpen ? "md:pr-0" : "md:pr-8"}`}
 			>
 				<div className="flex mb-6 pt-4 px-[10px] max-md:hidden">
 					{totalPages > 0 && (

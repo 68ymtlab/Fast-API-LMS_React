@@ -1,11 +1,10 @@
 /* 教科書コンテンツ */
 .textbook {
 	padding: 10px;
-	/* 左に揃える（サイドバーから一定の距離で書き始める）。右の空きは図の列とボタンに使う */
 	line-height: 2;
-	/* 本文の列（最大 50 字）＋図の列（240px）。図の列には、図と文章を横に並べた表の図が入る */
+	/* 幅と位置は .textbook-wrap が決める（左右の余白が同じになるよう中央に置く）。入れ物がない画面用の上限 */
 	max-width: calc(50em + 240px + 20px);
-	margin-inline: 0;
+	margin-inline: auto;
 	color: var(--color-ink);
 }
 
@@ -41,11 +40,21 @@
 .textbook {
 	--measure: 40em;
 }
-/* 本文の入れ物の幅に応じて 40〜50 字にする。広い画面では 50 字（数式の多い教材で文中の数式が改行されにくい）。
-   図の列（200px）を横に置く幅が足りない画面（1280px のノート PC など）では字数を減らし、図を横に並べたままにする。
-   同じ画面幅なら、図のあるページもないページも同じ字数になる */
-.textbook-body > * {
-	--measure: clamp(40em, 100cqw - 200px, 50em);
+/* 教科書の画面（ページ番号＋本文）を包む入れ物。左右の余白が同じになるよう、中身を中央に置く。
+   - 1 行の字数は、入れ物の幅に応じて 40〜50 字。広い画面では 50 字（数式の多い教材で文中の数式が改行されにくい）。
+     図の列（240px＋間 20px）を横に置く幅が足りない画面（1280px のノート PC など）では字数を減らし、図を横に並べたままにする。
+     同じ画面幅なら、図のあるページもないページも同じ字数になる
+   - 中央に置くまとまりは、図のないページは本文の列だけ、図が横に並ぶページは本文＋図の列 */
+.textbook-wrap {
+	container: textbook-wrap / inline-size;
+}
+.textbook-wrap > * {
+	--measure: clamp(40em, 100cqw - 260px, 50em);
+	max-width: calc(var(--measure) + 20px);
+	margin-inline: auto;
+}
+.textbook-wrap:has(.textbook table td > img:only-child) > * {
+	max-width: calc(var(--measure) + 260px);
 }
 
 /* 本文の 1 行を上の字数（40〜50 字）以内にする。WCAG 2.2 達成基準 1.4.8（AAA）の目安は CJK 40 字以内だが、
