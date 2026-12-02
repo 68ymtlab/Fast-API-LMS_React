@@ -3,7 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { getSession, signIn, useSession } from "next-auth/react";
-import { type FC, memo, useEffect, useState } from "react";
+import { type FC, memo, useEffect, useId, useState } from "react";
 import { EmailInput } from "@/components/atoms/input/EmailInput";
 import { PasswordInput } from "@/components/atoms/input/PasswordInput";
 import { DefaultHeader } from "@/components/atoms/layout/DefaultHeader";
@@ -15,6 +15,8 @@ import { roleRedirectMap } from "@/router/router";
 
 const Login: FC = memo(() => {
 	const [email, setEmail] = useState("");
+	const emailId = useId();
+	const passwordId = useId();
 	const [password, setPassword] = useState("");
 	const [isLogging, setIsLogging] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -98,12 +100,13 @@ const Login: FC = memo(() => {
 						>
 							<div className="space-y-6">
 								<div className="space-y-2">
-									<Label htmlFor="email">メールアドレス</Label>
-									<EmailInput email={email} setEmail={setEmail} />
+									<Label htmlFor={emailId}>メールアドレス</Label>
+									<EmailInput id={emailId} email={email} setEmail={setEmail} />
 								</div>
 								<div className="space-y-2">
-									<Label htmlFor="password">パスワード</Label>
+									<Label htmlFor={passwordId}>パスワード</Label>
 									<PasswordInput
+										id={passwordId}
 										password={password}
 										setPassword={setPassword}
 									/>

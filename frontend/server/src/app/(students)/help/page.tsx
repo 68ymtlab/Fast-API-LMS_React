@@ -1,5 +1,3 @@
-import Link from "next/link";
-import type { CSSProperties } from "react";
 import {
 	ArrowLeft,
 	BookOpen,
@@ -8,6 +6,8 @@ import {
 	Sparkles,
 	Wrench,
 } from "lucide-react";
+import Link from "next/link";
+import type { CSSProperties } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,12 +31,14 @@ const releasePlans = [
 	{
 		icon: CircleHelp,
 		title: "よくある質問",
-		description: "授業の進め方や課題提出の流れを、短いQ&Aで確認できるようにします。",
+		description:
+			"授業の進め方や課題提出の流れを、短いQ&Aで確認できるようにします。",
 	},
 	{
 		icon: BookOpen,
 		title: "使い方ガイド",
-		description: "初回ログインから学習再開までを、画像つきでわかりやすく案内します。",
+		description:
+			"初回ログインから学習再開までを、画像つきでわかりやすく案内します。",
 	},
 	{
 		icon: MessageSquare,
@@ -117,7 +119,10 @@ export default function StudentHelpPage() {
 							</CardContent>
 						</Card>
 
-						<Button asChild className="h-10 bg-blue-700 text-white hover:bg-blue-800">
+						<Button
+							asChild
+							className="h-10 bg-blue-700 text-white hover:bg-blue-800"
+						>
 							<Link href="/home">
 								<ArrowLeft className="h-4 w-4" />
 								ホームへ戻る
@@ -134,12 +139,16 @@ export default function StudentHelpPage() {
 								/>
 								<div
 									className="absolute inset-x-4 bottom-4 top-7 overflow-hidden rounded-[42%] border-2 border-white/80 bg-[linear-gradient(170deg,var(--help-main),var(--help-sub))] shadow-[0_16px_30px_-16px_rgba(15,23,42,0.5)]"
-									style={{ animation: "studentHelpFloat 3.4s ease-in-out infinite" }}
+									style={{
+										animation: "studentHelpFloat 3.4s ease-in-out infinite",
+									}}
 								>
 									<div
 										aria-hidden
 										className="absolute left-1/2 top-3 h-9 w-9 -translate-x-1/2 rounded-full border-2 border-white/80 bg-[var(--help-accent)]"
-										style={{ animation: "studentHelpNod 2.8s ease-in-out infinite" }}
+										style={{
+											animation: "studentHelpNod 2.8s ease-in-out infinite",
+										}}
 									/>
 									<div
 										aria-hidden
@@ -178,12 +187,17 @@ export default function StudentHelpPage() {
 								<Sparkles
 									aria-hidden
 									className="absolute right-2 top-2 h-6 w-6 text-amber-400"
-									style={{ animation: "studentHelpTwinkle 2.8s ease-in-out infinite" }}
+									style={{
+										animation: "studentHelpTwinkle 2.8s ease-in-out infinite",
+									}}
 								/>
 								<Sparkles
 									aria-hidden
 									className="absolute left-1 top-20 h-4 w-4 text-cyan-500"
-									style={{ animation: "studentHelpTwinkle 2.8s 0.6s ease-in-out infinite" }}
+									style={{
+										animation:
+											"studentHelpTwinkle 2.8s 0.6s ease-in-out infinite",
+									}}
 								/>
 							</div>
 							<p className="text-center text-sm font-semibold text-slate-700">

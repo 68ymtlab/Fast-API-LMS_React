@@ -97,7 +97,17 @@ function SidebarProvider({
 
 	// This is the internal state of the sidebar.
 	// We use openProp and setOpenProp for control from outside the component.
-	const [_open, _setOpen] = React.useState(() => getInitialSidebarOpen(defaultOpen));
+	// サーバーで描いた状態（defaultOpen）から始め、表示後に Cookie の状態へ合わせる。
+	// 初期化で Cookie を読むと、サーバーとクライアントで食い違い（hydration mismatch）、
+	// 見た目は開いたまま内部の状態だけ閉じる（ボタンを 2 回押さないと畳めない）ことがあった
+	const [_open, _setOpen] = React.useState(defaultOpen);
+	React.useEffect(() => {
+		if (openProp !== undefined) return;
+		const saved = getInitialSidebarOpen(defaultOpen);
+		if (saved !== defaultOpen) _setOpen(saved);
+		// 表示直後に 1 回だけ Cookie を読む
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 	const open = openProp ?? _open;
 	const setOpen = React.useCallback(
 		(value: boolean | ((value: boolean) => boolean)) => {

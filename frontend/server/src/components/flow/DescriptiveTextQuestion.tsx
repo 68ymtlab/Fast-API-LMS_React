@@ -6,6 +6,7 @@ import { MathJax } from "@/components/shared/MathJax";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import axios from "@/lib/axios";
+import { isImeComposing, useAnswerSubmission } from "./useAnswerSubmission";
 
 interface PageContent {
 	content: string;
@@ -41,6 +42,7 @@ const DescriptiveTextQuestion: React.FC<DescriptiveTextQuestionProps> = ({
 	const [answer, setAnswer] = useState<string>("");
 	const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
 	const [isAnswered, setIsAnswered] = useState(false);
+	const { isSubmitting, submitError, submit } = useAnswerSubmission();
 
 	// Initialize answer
 	useEffect(() => {
@@ -50,11 +52,10 @@ const DescriptiveTextQuestion: React.FC<DescriptiveTextQuestionProps> = ({
 		setAnswer(existingAnswer?.answer || "");
 	}, [blank_answers, page_content.blank_id]);
 
-	// Reset state when props change
+	// 問題（page_content / blank_answers）が切り替わったら正誤表示をリセットする
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 問題が切り替わったときだけ実行する（値は使わない）
 	useEffect(() => {
-		if (!isAnswered) {
-			setIsCorrect(null);
-		}
+		setIsCorrect(null);
 		setIsAnswered(false);
 	}, [page_content, blank_answers]);
 
@@ -62,17 +63,17 @@ const DescriptiveTextQuestion: React.FC<DescriptiveTextQuestionProps> = ({
 		setAnswer(value);
 	};
 
-	const registerAnswer = async () => {
-		const params = [
-			{
-				flow_session_id,
-				page,
-				blank_id: page_content.blank_id,
-				answer,
-			},
-		];
+	const registerAnswer = () =>
+		submit(async () => {
+			const params = [
+				{
+					flow_session_id,
+					page,
+					blank_id: page_content.blank_id,
+					answer,
+				},
+			];
 
-		try {
 			const response = await axios.post<AnswerResponse[]>(
 				"/register_blank_answer",
 				params,
@@ -86,14 +87,11 @@ const DescriptiveTextQuestion: React.FC<DescriptiveTextQuestionProps> = ({
 			if (onAnswerUpdate) {
 				onAnswerUpdate(page, isAnswerCorrect);
 			}
-		} catch (error) {
-			console.error("Error registering answer:", error);
-		}
-	};
+		});
 
 	const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
 		// Ctrl+Enter or Cmd+Enter for submission in textarea
-		if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+		if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && !isImeComposing(e)) {
 			e.preventDefault();
 			registerAnswer();
 		}
@@ -115,9 +113,17 @@ const DescriptiveTextQuestion: React.FC<DescriptiveTextQuestionProps> = ({
 						onKeyDown={handleKeyDown}
 						className="mb-4 min-h-[120px]"
 						placeholder="解答を記述してください（Ctrl+Enterで送信）"
+						aria-label="解答"
 					/>
+					{submitError && (
+						<p role="alert" className="mb-3 text-sm text-red-700">
+							{submitError}
+						</p>
+					)}
 					<div className="flex justify-end">
-						<Button onClick={registerAnswer}>解答する</Button>
+						<Button onClick={registerAnswer} disabled={isSubmitting}>
+							{isSubmitting ? "送信中…" : "解答する"}
+						</Button>
 					</div>
 				</div>
 			</div>

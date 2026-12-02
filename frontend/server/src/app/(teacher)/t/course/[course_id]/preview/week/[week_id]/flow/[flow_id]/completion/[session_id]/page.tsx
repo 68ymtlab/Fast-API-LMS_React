@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,29 +41,32 @@ function TeacherFlowCompletionPreviewPage() {
 		null,
 	);
 
+	const flowId = params.flow_id;
+	const sessionId = params.session_id;
+
+	// 完了ページの内容を取得する（画面を離れた後に結果が返っても state を更新しない）
 	useEffect(() => {
-		if (params.flow_id && params.session_id) {
-			fetchCompletionData();
-		}
-	}, [params.flow_id, params.session_id]);
-
-	const fetchCompletionData = async () => {
-		try {
-			setLoading(true);
-			setErrorMessage("");
-
-			// Fetch completion page content (same API as student view)
-			const response = await axios.get(
-				`/get_flow_completion_page/${params.flow_id}`,
-			);
-			setCompletionData(response.data);
-		} catch (error) {
-			console.error("Error fetching completion data:", error);
-			setErrorMessage("完了情報の取得に失敗しました");
-		} finally {
-			setLoading(false);
-		}
-	};
+		if (!flowId || !sessionId) return;
+		let active = true;
+		const fetchCompletionData = async () => {
+			try {
+				setLoading(true);
+				setErrorMessage("");
+				// Fetch completion page content (same API as student view)
+				const response = await axios.get(`/get_flow_completion_page/${flowId}`);
+				if (active) setCompletionData(response.data);
+			} catch (error) {
+				console.error("Error fetching completion data:", error);
+				if (active) setErrorMessage("完了情報の取得に失敗しました");
+			} finally {
+				if (active) setLoading(false);
+			}
+		};
+		fetchCompletionData();
+		return () => {
+			active = false;
+		};
+	}, [flowId, sessionId]);
 
 	const returnToTeacherFlow = () => {
 		router.push(
@@ -199,10 +203,12 @@ function TeacherFlowCompletionPreviewPage() {
 								<CardTitle className="text-lg">メッセージ</CardTitle>
 							</CardHeader>
 							<CardContent>
-								<div
-									className="prose prose-sm max-w-none"
-									dangerouslySetInnerHTML={{ __html: completionData.content }}
-								/>
+								{/* 教員が登録した HTML を直接埋め込まず、無害化（rehype-sanitize）してから表示する */}
+								<div className="prose prose-sm max-w-none">
+									<MathJaxSetup>
+										<MathJax text={completionData.content} />
+									</MathJaxSetup>
+								</div>
 							</CardContent>
 						</Card>
 					)}

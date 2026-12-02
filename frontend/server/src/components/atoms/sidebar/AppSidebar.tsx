@@ -1,7 +1,8 @@
 import { ChevronUp, LogOut, User2 } from "lucide-react";
 import Link from "next/link";
-import { type FC, memo, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
+import { type FC, memo, useEffect, useState } from "react";
 
 import {
 	DropdownMenu,
@@ -18,6 +19,7 @@ import {
 	SidebarMenu,
 	SidebarMenuButton,
 	SidebarMenuItem,
+	useSidebar,
 } from "@/components/ui/sidebar";
 import axios from "@/lib/axios";
 import type { SidebarGroups } from "@/types/sidebarGroups";
@@ -35,6 +37,10 @@ type UserProfile = {
 export const AppSidebar: FC<Props> = memo((props) => {
 	const { sidebarGroups, showGroupLabels = false } = props;
 	const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+	const pathname = usePathname();
+	const { isMobile, setOpenMobile } = useSidebar();
+	const isActiveUrl = (url?: string) =>
+		!!url && (pathname === url || pathname.startsWith(`${url}/`));
 
 	const bottomGroupLabels = new Set(["アカウント", "サポート"]);
 	const contentGroups = sidebarGroups.filter(
@@ -64,7 +70,11 @@ export const AppSidebar: FC<Props> = memo((props) => {
 	const renderMenuItems = (items: SidebarGroups["groupItems"]) =>
 		items.map((item) => (
 			<SidebarMenuItem key={item.title}>
-				<SidebarMenuButton asChild className="h-9 px-2.5 justify-start">
+				<SidebarMenuButton
+					asChild
+					isActive={!item.externalUrl && isActiveUrl(item.url)}
+					className="h-9 px-2.5 justify-start data-[active=true]:bg-white data-[active=true]:font-bold data-[active=true]:text-pencil"
+				>
 					{item.externalUrl ? (
 						<a
 							href={item.externalUrl}
@@ -75,7 +85,14 @@ export const AppSidebar: FC<Props> = memo((props) => {
 							<span className="leading-none">{item.title}</span>
 						</a>
 					) : (
-						<Link href={item.url || "#"}>
+						<Link
+							href={item.url || "#"}
+							aria-current={isActiveUrl(item.url) ? "page" : undefined}
+							onClick={() => {
+								// スマホではリンクを押したらサイドバーを閉じる
+								if (isMobile) setOpenMobile(false);
+							}}
+						>
 							<item.icon className="size-4 shrink-0" />
 							<span className="leading-none">{item.title}</span>
 						</Link>
@@ -106,12 +123,16 @@ export const AppSidebar: FC<Props> = memo((props) => {
 		<Sidebar>
 			<SidebarContent className={showGroupLabels ? "pt-3 gap-2" : "pt-3 gap-0"}>
 				{showGroupLabels ? (
-					contentGroups.map((group, groupIndex) => renderGroup(group, groupIndex))
+					contentGroups.map((group, groupIndex) =>
+						renderGroup(group, groupIndex),
+					)
 				) : (
 					<SidebarGroup className="p-0">
 						<SidebarGroupContent>
 							<SidebarMenu className="gap-2">
-								{renderMenuItems(contentGroups.flatMap((group) => group.groupItems))}
+								{renderMenuItems(
+									contentGroups.flatMap((group) => group.groupItems),
+								)}
 							</SidebarMenu>
 						</SidebarGroupContent>
 					</SidebarGroup>
@@ -128,7 +149,9 @@ export const AppSidebar: FC<Props> = memo((props) => {
 								<SidebarMenuButton className="h-9 px-2.5 justify-start">
 									<User2 className="size-4 shrink-0" />
 									<span className="leading-none">
-										{userProfile?.display_name || userProfile?.username || "ユーザー"}
+										{userProfile?.display_name ||
+											userProfile?.username ||
+											"ユーザー"}
 									</span>
 									<ChevronUp className="ml-auto" />
 								</SidebarMenuButton>

@@ -6,6 +6,7 @@ import { MathJax } from "@/components/shared/MathJax";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import axios from "@/lib/axios";
+import { isImeComposing, useAnswerSubmission } from "./useAnswerSubmission";
 
 interface AnswerColumn {
 	blank_id: number;
@@ -48,6 +49,7 @@ const MultipleTextQuestion: React.FC<MultipleTextQuestionProps> = ({
 	);
 	const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
 	const [isAnswered, setIsAnswered] = useState(false);
+	const { isSubmitting, submitError, submit } = useAnswerSubmission();
 
 	// Initialize blank answers
 	useEffect(() => {
@@ -58,11 +60,10 @@ const MultipleTextQuestion: React.FC<MultipleTextQuestionProps> = ({
 		setBlankAnswers(initialAnswers);
 	}, [blank_answers]);
 
-	// Reset state when props change
+	// 問題（page_content / blank_answers）が切り替わったら正誤表示をリセットする
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 問題が切り替わったときだけ実行する（値は使わない）
 	useEffect(() => {
-		if (!isAnswered) {
-			setIsCorrect(null);
-		}
+		setIsCorrect(null);
 		setIsAnswered(false);
 	}, [page_content, blank_answers]);
 
@@ -73,15 +74,15 @@ const MultipleTextQuestion: React.FC<MultipleTextQuestionProps> = ({
 		}));
 	};
 
-	const registerAnswer = async () => {
-		const params = Object.entries(blankAnswers).map(([blankId, answer]) => ({
-			flow_session_id,
-			page,
-			blank_id: Number(blankId),
-			answer,
-		}));
+	const registerAnswer = () =>
+		submit(async () => {
+			const params = Object.entries(blankAnswers).map(([blankId, answer]) => ({
+				flow_session_id,
+				page,
+				blank_id: Number(blankId),
+				answer,
+			}));
 
-		try {
 			const response = await axios.post<AnswerResponse[]>(
 				"/register_blank_answer",
 				params,
@@ -101,13 +102,10 @@ const MultipleTextQuestion: React.FC<MultipleTextQuestionProps> = ({
 			if (onAnswerUpdate) {
 				onAnswerUpdate(page, isAnswerCorrect);
 			}
-		} catch (error) {
-			console.error("Error registering answer:", error);
-		}
-	};
+		});
 
 	const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-		if (e.key === "Enter") {
+		if (e.key === "Enter" && !isImeComposing(e)) {
 			registerAnswer();
 		}
 	};
@@ -137,8 +135,15 @@ const MultipleTextQuestion: React.FC<MultipleTextQuestionProps> = ({
 							/>
 						</div>
 					))}
+					{submitError && (
+						<p role="alert" className="mb-3 text-sm text-red-700">
+							{submitError}
+						</p>
+					)}
 					<div className="flex justify-end mt-4">
-						<Button onClick={registerAnswer}>解答する</Button>
+						<Button onClick={registerAnswer} disabled={isSubmitting}>
+							{isSubmitting ? "送信中…" : "解答する"}
+						</Button>
 					</div>
 				</div>
 			</div>
