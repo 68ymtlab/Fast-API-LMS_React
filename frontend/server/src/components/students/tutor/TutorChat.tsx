@@ -176,6 +176,9 @@ function cleanReply(reply: string, banner?: string): string {
 	return text;
 }
 
+// 引用つきの質問の形（onSubmit で作る形と同じ）
+const QUOTED_RE = /^「([\s\S]+?)」について(?:。([\s\S]*)|教えて)$/;
+
 function historyToMessages(
 	history: HistoryItem[],
 	nextId: () => number,
@@ -189,11 +192,16 @@ function historyToMessages(
 	for (const h of history) {
 		if (h.role === "student") {
 			const label = h.choice_id ? choiceLabel(prevV2, h.choice_id) : null;
+			// 本文から引用した質問（「…」について。質問）は、送ったときと同じく引用と質問に分けて出す
+			const q = !h.choice_id ? QUOTED_RE.exec(h.text ?? "") : null;
 			out.push({
 				id: nextId(),
 				role: "student",
-				text: label ?? (h.choice_id ? `${h.choice_id}.` : h.text),
+				text: q
+					? (q[2] ?? "").trim() || "この部分について教えて"
+					: (label ?? (h.choice_id ? `${h.choice_id}.` : h.text)),
 				math: !!label,
+				...(q ? { quote: q[1] } : {}),
 			});
 		} else if (h.v2 && typeof h.v2 === "object") {
 			prevV2 = h.v2;
