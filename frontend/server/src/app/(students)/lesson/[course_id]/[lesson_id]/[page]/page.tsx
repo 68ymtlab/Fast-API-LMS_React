@@ -1,6 +1,6 @@
 "use client";
 
-import { Highlighter, MessageCircle, Plus, X } from "lucide-react";
+import { ArrowLeft, Highlighter, MessageCircle, Plus, X } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import {
 	memo,
@@ -661,6 +661,12 @@ type MarkerContextMenuState = {
 	left: number;
 };
 
+/** 「教科書で見る」で移る前にいた場所（「元のページに戻る」用。ページをまたいで保つ） */
+const TUTOR_RETURN_KEY = "lms-tutor-return";
+/** 「元のページに戻る」で戻った先で、元のスクロール位置に合わせる */
+const TUTOR_RESTORE_SCROLL_KEY = "lms-tutor-restore-scroll";
+type TutorReturn = { href: string; scrollY: number; label: string };
+
 /** AI チューターのパネルを開いていたか（ページをまたいで保つ） */
 const TUTOR_OPEN_STORAGE_KEY = "lms-tutor-open";
 /** パネルを開いたときに左のサイドバーを自動で畳んだか（閉じたときに戻すため。ページをまたいで保つ） */
@@ -905,6 +911,78 @@ const LessonPage = () => {
 		};
 	}, [markerMode]);
 
+	// 「教科書で見る」で移る前の場所（あれば「元のページに戻る」を出す）
+	const [tutorReturn, setTutorReturn] = useState<TutorReturn | null>(null);
+	const tutorReturnRef = useRef<TutorReturn | null>(null);
+	tutorReturnRef.current = tutorReturn;
+	const lessonItemRef = useRef(lessonItem);
+	lessonItemRef.current = lessonItem;
+	const totalPagesRef = useRef(pages.length);
+	totalPagesRef.current = pages.length;
+	// ページを開いたとき：戻り先を読み込む。自分で元のページに戻ってきたなら、もう出さない
+	useEffect(() => {
+		try {
+			const saved = JSON.parse(
+				window.sessionStorage.getItem(TUTOR_RETURN_KEY) ?? "null",
+			) as TutorReturn | null;
+			if (saved && saved.href === window.location.pathname) {
+				window.sessionStorage.removeItem(TUTOR_RETURN_KEY);
+				setTutorReturn(null);
+			} else {
+				setTutorReturn(saved);
+			}
+		} catch {
+			setTutorReturn(null);
+		}
+	}, []);
+	const clearTutorReturn = useCallback(() => {
+		setTutorReturn(null);
+		try {
+			window.sessionStorage.removeItem(TUTOR_RETURN_KEY);
+		} catch {
+			/* 何もしない */
+		}
+	}, []);
+	const goTutorReturn = useCallback(() => {
+		const back = tutorReturnRef.current;
+		if (!back) return;
+		clearTutorReturn();
+		if (back.href === window.location.pathname) {
+			window.scrollTo({ top: back.scrollY, behavior: "smooth" });
+			return;
+		}
+		try {
+			window.sessionStorage.setItem(
+				TUTOR_RESTORE_SCROLL_KEY,
+				JSON.stringify({ href: back.href, scrollY: back.scrollY }),
+			);
+		} catch {
+			/* 元のページの先頭に戻るだけ */
+		}
+		router.push(back.href);
+	}, [clearTutorReturn, router]);
+	// 「元のページに戻る」で戻ってきたとき：本文（数式）の描画を待ってから、元のスクロール位置へ
+	useEffect(() => {
+		if (!content) return;
+		let saved: { href: string; scrollY: number } | null = null;
+		try {
+			saved = JSON.parse(
+				window.sessionStorage.getItem(TUTOR_RESTORE_SCROLL_KEY) ?? "null",
+			);
+		} catch {
+			saved = null;
+		}
+		if (!saved || saved.href !== window.location.pathname) return;
+		window.sessionStorage.removeItem(TUTOR_RESTORE_SCROLL_KEY);
+		const y = saved.scrollY;
+		const timers = [200, 700, 1500].map((ms) =>
+			window.setTimeout(() => window.scrollTo({ top: y }), ms),
+		);
+		return () => {
+			for (const t of timers) window.clearTimeout(t);
+		};
+	}, [content]);
+
 	// AI チューターの「教科書で見る」：この教科書の、根拠の段落を見せる。
 	// 別のページなら移ってから（移った先で読み込み後に）光らせる。スマホはパネルを閉じて本文を見せる
 	useEffect(() => {
@@ -913,6 +991,18 @@ const LessonPage = () => {
 			if (!d?.page) return;
 			const mobile = !window.matchMedia("(min-width: 768px)").matches;
 			if (mobile) openTutor(false);
+			// 移る前にいた場所を覚えておき、「元のページに戻る」を出す（すでに戻り先があれば、最初の場所を保つ）
+			const back: TutorReturn = tutorReturnRef.current ?? {
+				href: window.location.pathname,
+				scrollY: window.scrollY,
+				label: `${lessonItemRef.current?.title ?? "教科書"}（${page}/${totalPagesRef.current}）`,
+			};
+			setTutorReturn(back);
+			try {
+				window.sessionStorage.setItem(TUTOR_RETURN_KEY, JSON.stringify(back));
+			} catch {
+				/* 戻るボタンがページをまたいで残らないだけ */
+			}
 			const here =
 				String(d.page.lesson_item_id) === String(lesson_item_id) &&
 				String(d.page.page_number) === String(page);
@@ -1832,6 +1922,35 @@ const LessonPage = () => {
 				)}
 			</div>
 
+			{/* 「教科書で見る」で移ってきたとき：元のページ（元の場所）に戻るボタン。本文の上に固定して、読みながらいつでも押せる */}
+			{tutorReturn ? (
+				<div className="pointer-events-none sticky top-14 z-30 flex justify-center px-4">
+					<div className="pointer-events-auto flex max-w-full items-center gap-0.5 rounded-full border border-grid bg-white/95 py-1 pr-1 pl-1 shadow-md backdrop-blur">
+						<button
+							type="button"
+							onClick={goTutorReturn}
+							className="inline-flex min-w-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm hover:bg-paper max-md:py-2"
+						>
+							<ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+							<span className="truncate">
+								{tutorReturn.href ===
+								`/lesson/${course_id}/${lesson_item_id}/${page}`
+									? "読んでいた場所に戻る"
+									: `${tutorReturn.label} に戻る`}
+							</span>
+						</button>
+						<button
+							type="button"
+							onClick={clearTutorReturn}
+							aria-label="戻るボタンを閉じる"
+							title="閉じる"
+							className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-paper max-md:h-10 max-md:w-10"
+						>
+							<X className="h-4 w-4" />
+						</button>
+					</div>
+				</div>
+			) : null}
 			{/* ページ番号と本文は、左右の余白が同じになるよう中央に置く（幅と字数は style.css の .textbook-wrap）。
 			    余白は最低 32px（本文がサイドバーやパネルに接しないように）。AI パネルを開いている間は、
 			    右はパネル横のボタンの列が余白になるので、その分を本文に回す */}
