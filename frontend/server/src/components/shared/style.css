@@ -161,27 +161,23 @@
 	overflow-x: auto;
 	overflow-y: hidden;
 }
-/* 横スクロールする数式・表は、隠れている側の端に薄い影を出して「続きがある」と分かるようにする。
-   影は中身と一緒に動く白いふた（local）で、端までスクロールすると消える */
-.textbook
-:is(
-	mjx-container[display="true"],
-	mjx-container[data-wide],
-	table[data-textbook-table="data"]
-) {
-	background:
-		linear-gradient(to right, #fff 30%, rgb(255 255 255 / 0)) left center / 24px
-		100% no-repeat local,
-		linear-gradient(to left, #fff 30%, rgb(255 255 255 / 0)) right center / 24px
-		100% no-repeat local,
-		radial-gradient(farthest-side at 0 50%, rgb(27 42 65 / 0.22), transparent)
-		left center / 12px 100% no-repeat scroll,
-		radial-gradient(
-			farthest-side at 100% 50%,
-			rgb(27 42 65 / 0.22),
-			transparent
-		)
-		right center / 12px 100% no-repeat scroll;
+/* 横スクロールする数式・表は、続きがある側の端を薄くフェードさせて「続きがある」と分かるようにする。
+   背景の色（マーカー・強調の黄色など）に関係なく使えるよう、影ではなく中身を透かす。
+   どちら側に続きがあるか（data-fade="l" / "r" / "lr"）は useTextbookLayoutHints がスクロール位置から付ける */
+.textbook [data-fade="r"] {
+	mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.textbook [data-fade="l"] {
+	mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.textbook [data-fade="lr"] {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 28px,
+		#000 calc(100% - 28px),
+		transparent
+	);
 }
 
 /* 行に収まらない長い文中の数式（目印は useTextbookLayoutHints が付ける）は、

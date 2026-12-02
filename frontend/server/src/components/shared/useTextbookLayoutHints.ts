@@ -96,6 +96,32 @@ const annotateWideMath = (root: HTMLElement) => {
 	}
 };
 
+/** 横スクロールしうる要素（式番号付きの数式・行に収まらない数式・データの表） */
+const SCROLLER_SELECTOR =
+	'mjx-container[display="true"], mjx-container[data-wide], table[data-textbook-table="data"]';
+
+/**
+ * 横スクロールする要素に、続きがある側を data-fade で書き込む（CSS で端をフェードさせる）。
+ * l: 左に続きがある、r: 右に続きがある、lr: 両方。はみ出していなければ外す。
+ */
+const updateFade = (el: HTMLElement) => {
+	const max = el.scrollWidth - el.clientWidth;
+	if (max <= 1) {
+		delete el.dataset.fade;
+		return;
+	}
+	const side =
+		(el.scrollLeft > 1 ? "l" : "") + (el.scrollLeft < max - 1 ? "r" : "");
+	if (side) el.dataset.fade = side;
+	else delete el.dataset.fade;
+};
+const annotateScrollers = (root: HTMLElement) => {
+	for (const el of root.querySelectorAll<HTMLElement>(SCROLLER_SELECTOR)) {
+		if (el.closest("mjx-assistive-mml")) continue;
+		updateFade(el);
+	}
+};
+
 /**
  * 本文（ref の中身）が描画・再描画されるたび、また本文の幅が変わるたびに目印を付け直す。
  * 属性の変更だけでは MutationObserver（childList）は再発火しないので、ループしない。
@@ -115,6 +141,7 @@ export function useTextbookLayoutHints(
 				frame = null;
 				annotateTables(root);
 				annotateWideMath(root);
+				annotateScrollers(root);
 			});
 		};
 		schedule();
@@ -123,9 +150,17 @@ export function useTextbookLayoutHints(
 		// 画面幅の変更・AI パネルの開閉で本文の幅が変わったとき
 		const resizeObserver = new ResizeObserver(schedule);
 		resizeObserver.observe(root);
+		// 横スクロールしたら、続きがある側を付け直す（scroll はバブルしないので捕捉で受ける）
+		const onScroll = (e: Event) => {
+			const el = e.target;
+			if (el instanceof HTMLElement && el.matches(SCROLLER_SELECTOR))
+				updateFade(el);
+		};
+		root.addEventListener("scroll", onScroll, { capture: true, passive: true });
 		return () => {
 			observer.disconnect();
 			resizeObserver.disconnect();
+			root.removeEventListener("scroll", onScroll, { capture: true });
 			if (frame !== null) cancelAnimationFrame(frame);
 		};
 	}, [ref, content]);
