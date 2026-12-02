@@ -839,6 +839,17 @@ const LessonPage = () => {
 		if (!open) tutorButtonRef.current?.focus();
 	}, []);
 
+	// スマホで全画面のチューターを開いている間は、後ろの教科書をスクロールさせない（読んでいた位置を保つ）
+	useEffect(() => {
+		if (!tutorOpen || window.matchMedia("(min-width: 768px)").matches) return;
+		const html = document.documentElement;
+		const prev = html.style.overflow;
+		html.style.overflow = "hidden";
+		return () => {
+			html.style.overflow = prev;
+		};
+	}, [tutorOpen]);
+
 	// 選んだ部分を AI チューターに渡す（パネルを開いて、入力欄に引用として入れる）
 	const askTutor = useCallback(
 		(text: string) => {
@@ -1802,7 +1813,8 @@ const LessonPage = () => {
 				})}
 			/>
 			{/* AI チューター: 教科書を読みながら質問できるパネル。
-			    モーダルにせず、PC は右側に置いて本文を左に寄せ、スマホは画面の下半分に出す */}
+			    PC はモーダルにせず右側に置いて本文を左に寄せる。スマホは画面が狭いので全画面にし、
+			    「← 教科書」と下のバーの「AIに質問」で教科書と行き来する（会話も教科書の位置もそのまま残す） */}
 			{tutorMounted && (
 				<aside
 					ref={tutorPanelRef}
@@ -1812,12 +1824,21 @@ const LessonPage = () => {
 					onKeyDown={(e) => {
 						if (e.key === "Escape" && !e.defaultPrevented) openTutor(false);
 					}}
-					className={`fixed z-40 flex-col bg-white outline-none ${tutorOpen ? "flex" : "hidden"} max-md:inset-x-0 max-md:bottom-0 max-md:h-[55dvh] max-md:rounded-t-xl max-md:border-t max-md:border-grid max-md:pb-[env(safe-area-inset-bottom)] max-md:shadow-[0_-4px_16px_rgba(27,42,65,0.12)] md:top-12 md:right-0 md:bottom-0 md:w-[360px] md:border-l md:border-grid lg:w-[400px]`}
+					className={`fixed z-40 flex-col bg-white outline-none ${tutorOpen ? "flex" : "hidden"} max-md:inset-0 max-md:z-50 max-md:h-[100dvh] max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)] md:top-12 md:right-0 md:bottom-0 md:w-[360px] md:border-l md:border-grid lg:w-[400px]`}
 				>
 					{/* 見出し: 画面上部のヘッダーと同じ地の色にして、パネルが画面の一部だと分かるようにする */}
-					<div className="flex shrink-0 items-center gap-2.5 border-b border-grid bg-paper py-2 pr-2 pl-4 max-md:rounded-t-xl">
+					<div className="flex shrink-0 items-center gap-2.5 border-b border-grid bg-paper py-2 pr-2 pl-4 max-md:gap-1 max-md:py-1 max-md:pl-1">
+						{/* スマホ：教科書に戻る（全画面なので、戻り先を左上にはっきり出す） */}
+						<Button
+							variant="ghost"
+							className="h-11 shrink-0 gap-1 px-2 text-sm md:hidden"
+							onClick={() => openTutor(false)}
+						>
+							<ArrowLeft className="h-5 w-5" aria-hidden="true" />
+							教科書
+						</Button>
 						<MessageCircle
-							className="h-5 w-5 shrink-0 text-pencil"
+							className="h-5 w-5 shrink-0 text-pencil max-md:hidden"
 							aria-hidden="true"
 						/>
 						<div className="min-w-0 flex-1 leading-tight">
@@ -1840,7 +1861,7 @@ const LessonPage = () => {
 						<Button
 							variant="ghost"
 							size="icon"
-							className="h-9 w-9 shrink-0 text-muted-foreground max-md:h-11 max-md:w-11"
+							className="h-9 w-9 shrink-0 text-muted-foreground max-md:hidden"
 							onClick={() => openTutor(false)}
 							aria-label="AIチューターを閉じる"
 							title="閉じる（Esc）"
@@ -1979,9 +2000,7 @@ const LessonPage = () => {
 						</Tabs>
 					)}
 				</div>
-				<div
-					className={`container textbook max-md:px-4 ${tutorOpen ? "max-md:pb-[calc(55dvh+1.5rem)]" : "max-md:pb-24"}`}
-				>
+				<div className={`container textbook max-md:px-4 max-md:pb-24`}>
 					<h1>{lessonItem?.title || currentPage?.title || ""}</h1>
 
 					{markerMessage && (
