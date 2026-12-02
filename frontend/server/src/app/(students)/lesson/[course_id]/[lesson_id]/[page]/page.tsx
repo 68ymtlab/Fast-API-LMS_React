@@ -761,8 +761,6 @@ const LessonPage = () => {
 	const [tutorMounted, setTutorMounted] = useState(false);
 	// 見出しの「＋」で新しい会話（押すたびに数を増やして TutorChat に伝える）
 	const [tutorNewRequest, setTutorNewRequest] = useState(0);
-	// 質問の例（このページの見出しから作る）
-	const [tutorSuggestions, setTutorSuggestions] = useState<string[]>([]);
 	const tutorPanelRef = useRef<HTMLElement | null>(null);
 	const tutorPanelId = useId();
 	const tutorButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -793,21 +791,6 @@ const LessonPage = () => {
 	const deleteInFlightRef = useRef<Set<number>>(new Set());
 	const applyRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const applyRetryRafRef = useRef<number | null>(null);
-
-	// AI チューターの質問の例：このページの見出し（章・節の題名の下の小見出し）から作る
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 本文（content）が変わったときに作り直す
-	useEffect(() => {
-		if (!tutorOpen) return;
-		const root = containerRef.current;
-		if (!root) return;
-		const seen = new Set<string>();
-		const heads = [...root.querySelectorAll("h2, h3, h4")]
-			.map((h) => (h.textContent ?? "").replace(/\s+/g, " ").trim())
-			.filter(
-				(t) => t.length >= 2 && t.length <= 30 && !seen.has(t) && seen.add(t),
-			);
-		setTutorSuggestions(heads.slice(0, 3).map((t) => `「${t}」について教えて`));
-	}, [content, tutorOpen]);
 
 	// 表の列の性質（短い列は折り返さない）と、行に収まらない数式の目印を本文に書き込む
 	useTextbookLayoutHints(containerRef, content);
@@ -1682,7 +1665,6 @@ const LessonPage = () => {
 					<MathJaxSetup>
 						<TutorChat
 							compact
-							suggestions={tutorSuggestions}
 							newConversationRequest={tutorNewRequest}
 							context={{
 								course_id: Number(course_id) || null,

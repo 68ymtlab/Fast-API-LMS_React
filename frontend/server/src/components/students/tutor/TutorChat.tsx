@@ -521,8 +521,6 @@ type Props = {
 	showSidebar?: boolean;
 	className?: string;
 	onServiceStatus?: (ok: boolean) => void;
-	/** サイドパネル用: 質問の例（開いているページの見出しから作る） */
-	suggestions?: string[];
 	/** サイドパネル用: 値が変わるたびに新しい会話を始める（親の「＋」ボタン） */
 	newConversationRequest?: number;
 };
@@ -533,7 +531,6 @@ export function TutorChat({
 	showSidebar = false,
 	className = "",
 	onServiceStatus,
-	suggestions,
 	newConversationRequest,
 }: Props) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -1081,7 +1078,7 @@ export function TutorChat({
 						maintenance
 							? "いまは質問できません（メンテナンス中）"
 							: compact
-								? "このページについて質問する"
+								? "このページについて質問する（例：この式の意味は？）"
 								: centered
 									? "質問を入力（Enter で送信、Shift+Enter で改行）"
 									: "続けて質問する…"
@@ -1375,32 +1372,6 @@ export function TutorChat({
 									<div className="flex items-center gap-2 text-sm text-muted-foreground">
 										<Loader2 className="h-4 w-4 animate-spin" />
 										読み込み中…
-									</div>
-								) : null}
-								{showEmptyState && compact ? (
-									<div className="pt-1">
-										<p className="text-[15px] font-semibold">
-											このページについて聞く
-										</p>
-										{suggestions?.length ? (
-											<div className="mt-3 flex flex-col gap-2">
-												{suggestions.slice(0, 3).map((q) => (
-													<button
-														key={q}
-														type="button"
-														disabled={busy || inMaintenance}
-														onClick={() => void send({ text: q }, q)}
-														className="rounded-lg border px-3 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
-													>
-														{q}
-													</button>
-												))}
-											</div>
-										) : (
-											<p className="mt-1 text-xs text-muted-foreground">
-												分からない言葉や式を、そのまま書けば大丈夫です。
-											</p>
-										)}
 									</div>
 								) : null}
 								{messageList}
