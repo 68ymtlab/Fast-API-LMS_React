@@ -668,6 +668,18 @@ const SIDEBAR_AUTO_COLLAPSED_KEY = "lms-tutor-collapsed-sidebar";
 /** この幅より狭い PC でパネルを開くと、本文がスマホより狭くなるので左のサイドバーを畳む */
 const COLLAPSE_SIDEBAR_QUERY = "(max-width: 1279px)";
 
+/** 選んだ範囲の文字。数式は読み上げ用のテキスト（例: EA=A）にする */
+function selectedReadableText(range: Range): string {
+	const div = document.createElement("div");
+	div.append(range.cloneContents());
+	for (const m of div.querySelectorAll("mjx-container")) {
+		m.replaceWith(m.querySelector("mjx-assistive-mml")?.textContent ?? "");
+	}
+	for (const m of div.querySelectorAll("mjx-assistive-mml")) m.remove();
+	const t = (div.textContent ?? "").replace(/\s+/g, " ").trim();
+	return t || range.toString().replace(/\s+/g, " ").trim();
+}
+
 const MARKER_COLOR_OPTIONS = [
 	{ value: "yellow", label: "黄", hex: "#fff59d" },
 	{ value: "pink", label: "桃", hex: "#ffd6eb" },
@@ -761,6 +773,18 @@ const LessonPage = () => {
 	const [tutorMounted, setTutorMounted] = useState(false);
 	// 見出しの「＋」で新しい会話（押すたびに数を増やして TutorChat に伝える）
 	const [tutorNewRequest, setTutorNewRequest] = useState(0);
+	// 本文から選んだ部分を AI チューターの入力欄へ（「AIに聞く」）
+	const [tutorQuote, setTutorQuote] = useState<{
+		text: string;
+		seq: number;
+	} | null>(null);
+	// 本文を選んだときに出す「AIに聞く」ボタン（マーカーモードでないとき）
+	const [askPopup, setAskPopup] = useState<{
+		text: string;
+		top: number;
+		left: number;
+	} | null>(null);
+	const askPopupRef = useRef<HTMLButtonElement | null>(null);
 	const tutorPanelRef = useRef<HTMLElement | null>(null);
 	const tutorPanelId = useId();
 	const tutorButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -808,6 +832,78 @@ const LessonPage = () => {
 		}
 		if (!open) tutorButtonRef.current?.focus();
 	}, []);
+
+	// 選んだ部分を AI チューターに渡す（パネルを開いて、入力欄に引用として入れる）
+	const askTutor = useCallback(
+		(text: string) => {
+			const t = text.replace(/\s+/g, " ").trim();
+			if (!t) return;
+			openTutor(true);
+			setTutorQuote((q) => ({ text: t, seq: (q?.seq ?? 0) + 1 }));
+			setAskPopup(null);
+			setPopup(null);
+			window.getSelection()?.removeAllRanges();
+		},
+		[openTutor],
+	);
+
+	// 本文を選んだら、選んだ所のすぐ下に小さな「AIに聞く」を出す（マーカーモード中はマーカーの小窓に同じボタン）
+	useEffect(() => {
+		if (markerMode) {
+			setAskPopup(null);
+			return;
+		}
+		let timer: number | null = null;
+		const update = () => {
+			const sel = window.getSelection();
+			const root = containerRef.current;
+			if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !root) {
+				setAskPopup(null);
+				return;
+			}
+			const range = sel.getRangeAt(0);
+			if (!root.contains(range.commonAncestorContainer)) {
+				setAskPopup(null);
+				return;
+			}
+			const text = selectedReadableText(range);
+			if (text.length < 2) {
+				setAskPopup(null);
+				return;
+			}
+			const r = range.getBoundingClientRect();
+			const below = r.bottom + 48 < window.innerHeight;
+			setAskPopup({
+				text,
+				top: below ? r.bottom + 8 : Math.max(56, r.top - 44),
+				left: Math.min(
+					Math.max(8, r.left + r.width / 2 - 52),
+					window.innerWidth - 120,
+				),
+			});
+		};
+		const onChange = () => {
+			if (timer) window.clearTimeout(timer);
+			// ドラッグ中は出さず、選び終わってから出す
+			timer = window.setTimeout(() => {
+				if (!pointerDownRef.current) update();
+			}, 180);
+		};
+		const onUp = () => {
+			if (timer) window.clearTimeout(timer);
+			timer = window.setTimeout(update, 10);
+		};
+		const onScroll = () => setAskPopup(null);
+		document.addEventListener("selectionchange", onChange);
+		document.addEventListener("mouseup", onUp);
+		window.addEventListener("scroll", onScroll, true);
+		return () => {
+			if (timer) window.clearTimeout(timer);
+			document.removeEventListener("selectionchange", onChange);
+			document.removeEventListener("mouseup", onUp);
+			window.removeEventListener("scroll", onScroll, true);
+		};
+	}, [markerMode]);
 
 	// AI チューターの「教科書で見る」：この教科書の、根拠の段落を見せる。
 	// 別のページなら移ってから（移った先で読み込み後に）光らせる。スマホはパネルを閉じて本文を見せる
@@ -1666,6 +1762,7 @@ const LessonPage = () => {
 						<TutorChat
 							compact
 							newConversationRequest={tutorNewRequest}
+							quoteRequest={tutorQuote}
 							context={{
 								course_id: Number(course_id) || null,
 								lesson_item_id: Number(lesson_item_id) || null,
@@ -1772,6 +1869,21 @@ const LessonPage = () => {
 						<p className="mb-3 text-sm text-red-600">{markerMessage}</p>
 					)}
 
+					{/* 本文を選んだときの「AIに聞く」（マーカーモードでないとき） */}
+					{askPopup && !markerMode ? (
+						<button
+							ref={askPopupRef}
+							type="button"
+							// 押した瞬間に選択が外れないよう、mousedown では何もしない
+							onMouseDown={(e) => e.preventDefault()}
+							onClick={() => askTutor(askPopup.text)}
+							style={{ top: askPopup.top, left: askPopup.left }}
+							className="fixed z-50 inline-flex items-center gap-1.5 rounded-full bg-ink px-3.5 py-1.5 text-sm font-medium text-white shadow-lg hover:bg-ink/90 max-md:py-2.5"
+						>
+							<MessageCircle className="h-4 w-4" aria-hidden="true" />
+							AIに聞く
+						</button>
+					) : null}
 					{/* 選択時だけ表示するポップアップ */}
 					{popup && (
 						<div
@@ -1801,6 +1913,22 @@ const LessonPage = () => {
 								})}
 							</div>
 							<div className="flex items-center gap-1">
+								<Button
+									size="sm"
+									variant="outline"
+									className="gap-1.5"
+									onClick={() => {
+										const sel = window.getSelection();
+										askTutor(
+											sel && sel.rangeCount > 0
+												? selectedReadableText(sel.getRangeAt(0))
+												: popup.exactText,
+										);
+									}}
+								>
+									<MessageCircle className="h-4 w-4" aria-hidden="true" />
+									AIに聞く
+								</Button>
 								<Button
 									size="sm"
 									variant="outline"

@@ -20,6 +20,7 @@ import {
 	Pencil,
 	RotateCcw,
 	Square,
+	TextQuote,
 	ThumbsDown,
 	ThumbsUp,
 	Trash2,
@@ -158,6 +159,8 @@ export interface ChatMessage {
 	math?: boolean;
 	// 学生側：行列の入力欄から送った行列（LaTeX）
 	matrixLatex?: string;
+	// 学生側：本文から選んで引用した部分
+	quote?: string;
 }
 
 const CITATION_HEADING = "## 参考（教科書）";
@@ -523,6 +526,8 @@ type Props = {
 	onServiceStatus?: (ok: boolean) => void;
 	/** サイドパネル用: 値が変わるたびに新しい会話を始める（親の「＋」ボタン） */
 	newConversationRequest?: number;
+	/** サイドパネル用: 本文から選んだ部分を引用として入力欄に入れる（seq が変わるたびに入れる） */
+	quoteRequest?: { text: string; seq: number } | null;
 };
 
 export function TutorChat({
@@ -532,9 +537,14 @@ export function TutorChat({
 	className = "",
 	onServiceStatus,
 	newConversationRequest,
+	quoteRequest,
 }: Props) {
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
 	const [input, setInput] = useState("");
+	// 本文から選んだ部分（引用）。送ると質問の前に付ける
+	const [quote, setQuote] = useState<string | null>(null);
+	// 本文から選んだ文字をパネルにドラッグしているところ
+	const [dragOver, setDragOver] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [opening, setOpening] = useState(true);
 	const [choices, setChoices] = useState<{
@@ -706,7 +716,7 @@ export function TutorChat({
 		async (
 			payload: V2SendRequest,
 			echo: string,
-			display?: Pick<ChatMessage, "math" | "matrixLatex">,
+			display?: Pick<ChatMessage, "math" | "matrixLatex" | "quote">,
 		) => {
 			if (sending) return;
 			setSending(true);
@@ -808,10 +818,40 @@ export function TutorChat({
 
 	const onSubmit = async () => {
 		const text = input.trim();
-		if (!text) return;
+		if (!text && !quote) return;
 		setInput("");
+		if (quote) {
+			const q = quote;
+			setQuote(null);
+			// 引用は質問の前に「」で付けて送る（チューターはそのまま文として読む）
+			await send(
+				{ text: `「${q}」${text ? `について。${text}` : "について教えて"}` },
+				text || "この部分について教えて",
+				{ quote: q },
+			);
+			return;
+		}
 		await send({ text }, text);
 	};
+
+	// 本文から選んだ部分を受け取る（「AIに聞く」・パネルへのドラッグ）
+	const takeQuote = useCallback((raw: string) => {
+		const t = raw.replace(/\s+/g, " ").trim().slice(0, 400);
+		if (!t) return;
+		setQuote(t);
+		window.setTimeout(() => textareaRef.current?.focus(), 0);
+	}, []);
+	// パネルを初めて開くのと同時に届いた引用も入れる（最初から「処理済み」にしない）
+	const quoteSeqRef = useRef<number | undefined>(undefined);
+	// 引用が入ったら入力欄へ（パネルを開いた直後は読み込み中で入力欄が使えないので、使えるようになってから）
+	useEffect(() => {
+		if (quote && !opening && !sending) textareaRef.current?.focus();
+	}, [quote, opening, sending]);
+	useEffect(() => {
+		if (!quoteRequest || quoteRequest.seq === quoteSeqRef.current) return;
+		quoteSeqRef.current = quoteRequest.seq;
+		takeQuote(quoteRequest.text);
+	}, [quoteRequest, takeQuote]);
 
 	const onChoice = async (c: Choice) => {
 		setChoices(null);
@@ -1060,6 +1100,26 @@ export function TutorChat({
 			<div
 				className={`rounded-3xl border bg-background shadow-sm focus-within:ring-1 focus-within:ring-ring ${centered ? "px-4 pt-3 pb-2" : "px-3 pt-1.5 pb-1.5"}`}
 			>
+				{quote ? (
+					<div className="mt-1.5 mb-1 flex items-start gap-2 rounded-xl bg-muted px-3 py-2">
+						<TextQuote
+							className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+							aria-hidden="true"
+						/>
+						<p className="line-clamp-3 min-w-0 flex-1 text-[13px] leading-6">
+							{quote}
+						</p>
+						<button
+							type="button"
+							onClick={() => setQuote(null)}
+							aria-label="引用を外す"
+							title="引用を外す"
+							className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background"
+						>
+							<X className="h-3.5 w-3.5" />
+						</button>
+					</div>
+				) : null}
 				<textarea
 					ref={textareaRef}
 					value={input}
@@ -1077,11 +1137,13 @@ export function TutorChat({
 					placeholder={
 						maintenance
 							? "いまは質問できません（メンテナンス中）"
-							: compact
-								? "このページについて質問する（例：この式の意味は？）"
-								: centered
-									? "質問を入力（Enter で送信、Shift+Enter で改行）"
-									: "続けて質問する…"
+							: quote
+								? "この部分について質問する（空でも送れます）"
+								: compact
+									? "このページについて質問する（例：この式の意味は？）"
+									: centered
+										? "質問を入力（Enter で送信、Shift+Enter で改行）"
+										: "続けて質問する…"
 					}
 					rows={centered ? 2 : 1}
 					disabled={busy || inMaintenance}
@@ -1113,7 +1175,7 @@ export function TutorChat({
 					) : (
 						<Button
 							onClick={onSubmit}
-							disabled={opening || inMaintenance || !input.trim()}
+							disabled={opening || inMaintenance || (!input.trim() && !quote)}
 							size="icon"
 							className="h-8 w-8 rounded-full"
 							aria-label="送信"
@@ -1287,6 +1349,11 @@ export function TutorChat({
 				<div
 					className={`max-w-[80%] whitespace-pre-wrap rounded-2xl bg-muted px-4 py-2 ${textSize} leading-7`}
 				>
+					{m.quote ? (
+						<p className="mb-1.5 line-clamp-3 border-l-2 border-muted-foreground/40 pl-2.5 text-[13px] leading-6 text-muted-foreground">
+							{m.quote}
+						</p>
+					) : null}
 					{m.math ? (
 						<SafeMathJax className="tv2-inline" text={protectMath(m.text)} />
 					) : (
@@ -1321,10 +1388,38 @@ export function TutorChat({
 		);
 	}
 
+	// 本文から選んだ文字をパネルにドラッグ＆ドロップすると、引用として入れる
+	const isTextDrag = (e: React.DragEvent) =>
+		Array.from(e.dataTransfer.types).includes("text/plain");
 	return (
+		// biome-ignore lint/a11y/noStaticElementInteractions: ドラッグ＆ドロップの受け口。同じことは本文の「AIに聞く」ボタンでもできる
 		<div
 			className={`relative flex min-h-0 flex-1 overflow-hidden ${className}`}
+			onDragEnter={(e) => {
+				if (isTextDrag(e)) setDragOver(true);
+			}}
+			onDragOver={(e) => {
+				if (!isTextDrag(e)) return;
+				e.preventDefault();
+				e.dataTransfer.dropEffect = "copy";
+			}}
+			onDragLeave={(e) => {
+				if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+					setDragOver(false);
+			}}
+			onDrop={(e) => {
+				setDragOver(false);
+				const t = e.dataTransfer.getData("text/plain");
+				if (!t.trim()) return;
+				e.preventDefault();
+				takeQuote(t);
+			}}
 		>
+			{dragOver ? (
+				<div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-primary/5 text-sm font-medium text-primary">
+					ここに離すと、この部分について質問できます
+				</div>
+			) : null}
 			<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 				{header}
 				{centered ? (
@@ -1373,6 +1468,17 @@ export function TutorChat({
 										<Loader2 className="h-4 w-4 animate-spin" />
 										読み込み中…
 									</div>
+								) : null}
+								{showEmptyState && compact ? (
+									<p className="flex items-start gap-2 pt-1 text-[13px] leading-6 text-muted-foreground">
+										<TextQuote
+											className="mt-1 h-4 w-4 shrink-0"
+											aria-hidden="true"
+										/>
+										<span>
+											教科書の分からないところを選ぶと「AIに聞く」が出ます。選んだ文字をここにドラッグしても質問できます。
+										</span>
+									</p>
 								) : null}
 								{messageList}
 								{sending ? (
