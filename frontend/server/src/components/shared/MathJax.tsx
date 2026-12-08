@@ -25,7 +25,7 @@ type Props = {
 
 const mathJaxConfig = {
 	tex: {
-		packages: { "[+]": ["html"] },
+		packages: { "[+]": ["html", "ams"] },
 		inlineMath: [
 			["$", "$"],
 			["\\(", "\\)"],
@@ -52,7 +52,17 @@ export const MathJaxSetup: FC<Props> = (props) => {
 
 type MathJaxProps = {
 	text: string;
+	// true のとき、数式の中の「\」を Markdown に消されないよう守る。
+	// 行列の改行(\\)や \{ が、Markdown の変換で壊れるのを防ぐ。
+	// AI が書いた文章(フィードバックなど)で使う。既に「\\\\」と二重に書いてある教材には付けない。
+	protectMath?: boolean;
 };
+
+// Markdown は「\」+記号を、エスケープとして1文字に変換する(\\ → \)。
+// 数式の中の「\」をすべて2つにしておけば、変換後に元の「\」に戻る。
+const MATH_SPAN = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g;
+const protectMathBackslashes = (content: string): string =>
+	content.replace(MATH_SPAN, (m) => m.replace(/\\/g, "\\\\"));
 
 const customSchema = {
 	...defaultSchema,
@@ -247,7 +257,8 @@ export const DebouncedMathJax: FC<DebouncedMathJaxProps> = ({
 };
 
 export const MathJax: FC<MathJaxProps> = (props) => {
-	const { text } = props;
+	const { text: rawText, protectMath = false } = props;
+	const text = protectMath ? protectMathBackslashes(rawText) : rawText;
 	const normalizedText = useMemo(
 		() => normalizeImageUrls(filterMathJaxTestContent(text)),
 		[text],

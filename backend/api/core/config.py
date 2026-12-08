@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
   # backend → tutor 間の共有シークレット（tutor 側 TUTOR_SERVICE_TOKEN と一致させる。空なら未検証=開発用）
   TUTOR_SERVICE_TOKEN: str = ""
+  # AIサーバーのURL
+  AI_SERVER_URL: str = "http://localhost:8003"
   
 # アプリケーション全体で使う設定インスタンス
 settings = Settings()

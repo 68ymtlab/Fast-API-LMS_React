@@ -75,6 +75,33 @@ services:
       - ./tutor/tests:/app/tests:ro
     command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8765 --reload
 
+# Note (手書きノートの解析・採点。backend から内部的に呼ばれる。)
+  note:
+    build:
+      context: ./note
+      network: host
+      args:
+        HTTP_PROXY: ${HTTP_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
+        HTTPS_PROXY: ${HTTPS_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
+        http_proxy: ${http_proxy:-http://wwwproxy.kanazawa-it.ac.jp:8080}
+        https_proxy: ${https_proxy:-http://wwwproxy.kanazawa-it.ac.jp:8080}
+    container_name: lms-note
+    env_file:
+      - ./note/.env
+    networks:
+      default:
+        aliases:
+          - note-backend
+    # 開発時のみホストから直接叩けるようにする（本番は prod override で閉じる）
+    ports:
+      - 127.0.0.1:8013:8003
+    volumes:
+      # アップロード画像・解析結果の置き場（コンテナを作り直しても消えない）
+      - note-storage:/app/storage
+      # 開発時はコードをバインドしてホットリロード
+      - ./note/app:/app/app
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8003 --reload
+
 # Frontend
   frontend:
     build:
@@ -665,3 +692,4 @@ volumes:
   node_modules:
   postgres-data:
   uploads-data:
+  note-storage:

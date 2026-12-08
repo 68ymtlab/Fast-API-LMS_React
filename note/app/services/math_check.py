@@ -1,0 +1,465 @@
+"""手書きOCRのLaTeXを安全にSymPyの式へ直し、同値を確かめる部品。
+方針: 読めないもの・怪しいものは None を返す(=「判定不能」)。誤って読んで成功、を避ける。"""
+from __future__ import annotations
+import re, random
+import sympy as sp
+from sympy.parsing.sympy_parser import (parse_expr, standard_transformations,
+    implicit_multiplication, convert_xor, split_symbols)
+
+_TRANS = standard_transformations + (implicit_multiplication, convert_xor)
+_LETTERS = {c: sp.Symbol(c) for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+_FUNCS = {"sin": sp.sin, "cos": sp.cos, "tan": sp.tan, "exp": sp.exp, "log": sp.log,
+          "ln": sp.log, "arcsin": sp.asin, "arccos": sp.acos, "arctan": sp.atan, "sqrt": sp.sqrt, "Abs": sp.Abs, "pi": sp.pi, "e": sp.E}
+
+def _brace_arg(s: str, i: int):
+    """s[i]=='{' から対応する '}' までの中身と、次の位置を返す"""
+    d = 0
+    for j in range(i, len(s)):
+        if s[j] == "{": d += 1
+        elif s[j] == "}":
+            d -= 1
+            if d == 0: return s[i+1:j], j+1
+    raise ValueError("括弧が閉じていない")
+
+def _replace_cmd2(s, cmd, fmt):
+    while True:
+        k = s.find(cmd + "{")
+        if k < 0: return s
+        a, p = _brace_arg(s, k+len(cmd))
+        if p >= len(s) or s[p] != "{": raise ValueError(cmd)
+        b, q = _brace_arg(s, p)
+        s = s[:k] + fmt.format(a, b) + s[q:]
+
+def _replace_cmd1(s, cmd, fmt):
+    while True:
+        k = s.find(cmd + "{")
+        if k < 0: return s
+        a, q = _brace_arg(s, k+len(cmd))
+        s = s[:k] + fmt.format(a) + s[q:]
+
+
+_FN_RE = re.compile(r"\\(arcsin|arccos|arctan|sin|cos|tan|log|ln|exp)")
+_POW_RE = re.compile(r"\^\s*(?:\{\s*(-?\d+)\s*\}|(\d))")
+_TOK_RE = re.compile(r"\d*\.?\d*\s*(?:\\pi|[a-zA-Z](?![a-zA-Z]))")
+
+def _wrap_funcs(s: str) -> str:
+    """\\sin x / \\sin 2x / \\sin^2 x / \\ln x を sin(x) 等に直す。曖昧なものは ValueError(=判定不能)。"""
+    out, i = [], 0
+    while True:
+        m = _FN_RE.search(s, i)
+        if not m:
+            out.append(s[i:]); return "".join(out)
+        out.append(s[i:m.start()]); name = m.group(1); j = m.end()
+        if j < len(s) and s[j].isalpha():
+            raise ValueError("sinh 等")
+        power = None
+        pm = _POW_RE.match(s, j)
+        if pm:
+            power = pm.group(1) or pm.group(2)
+            if power.startswith("-"):
+                raise ValueError("逆関数(sin^{-1})は別扱い")
+            j = pm.end()
+        while j < len(s) and s[j] == " ":
+            j += 1
+        if j < len(s) and s[j] == "{":
+            a, j = _brace_arg(s, j); arg = "(" + a + ")"
+        elif j < len(s) and s[j] == "(":
+            d = 0
+            for k in range(j, len(s)):
+                if s[k] == "(": d += 1
+                elif s[k] == ")":
+                    d -= 1
+                    if d == 0: break
+            else:
+                raise ValueError("括弧が閉じていない")
+            arg = s[j:k+1]; j = k + 1
+        else:
+            tm = _TOK_RE.match(s, j)
+            if not tm or not tm.group(0).strip():
+                raise ValueError("引数が読めない")
+            arg = "(" + tm.group(0) + ")"; j = tm.end()
+            if "\\pi" in tm.group(0) and s[j:].lstrip()[:1].isalnum():
+                raise ValueError("\\pi の後ろに続きがあり曖昧")
+            if j < len(s) and s[j] in "^_":
+                raise ValueError("引数の範囲が曖昧")
+        # 前の文字とくっついて別の名前(2x\ln → 2xln)にならないよう、前に空白を入れる
+        out.append(" " + name + arg + (f"**{power}" if power else ""))
+        i = j
+
+def latex_to_expr(text: str):
+    """1つの式を返す。読めない/怪しい場合は None。"""
+    try:
+        s = text.strip().strip("$").strip()
+        s = s.lstrip("=").strip()           # 途中式の行頭の "="
+        if "=" in s or "'" in s or "\\begin" in s:   # 等式・微分記号・行列は別扱い
+            return None
+        if re.search(r"\|[^|]*[A-Z][^|]*\|", s):     # |A| は行列式かもしれない(絶対値と区別できない)
+            return None
+        s = s.replace("\\left", "").replace("\\right", "")
+        s = s.replace("\\cdot", "*").replace("\\times", "*").replace("・", "*").replace("\\,", "")
+        s = _replace_cmd2(s, "\\frac", "(({0})/({1}))")
+        s = _replace_cmd2(s, "\\dfrac", "(({0})/({1}))")
+        s = _replace_cmd1(s, "\\sqrt", "sqrt({0})")
+        s = _wrap_funcs(s)
+        # 直前の文字とくっついて別の名前(例: x\ln → xln)にならないよう、前に空白を入れる
+        s = re.sub(r"\\(arcsin|arccos|arctan|sin|cos|tan|log|ln|exp)", r" \1", s)
+        s = s.replace("\\pi", " pi")
+        s = re.sub(r"\|([^|]+)\|", r"Abs(\1)", s)
+        s = re.sub(r"\^\{([^{}]*)\}", r"**(\1)", s)
+        s = s.replace("^", "**")
+        s = s.replace("{", "(").replace("}", ")")
+        if "\\" in s or re.search(r"[^\x00-\x7f]", s):
+            return None                     # 読めない記号が残った
+        ld = dict(_LETTERS); ld.update(_FUNCS)
+        e = parse_expr(s, local_dict=ld, transformations=_TRANS, evaluate=True)
+        return e if isinstance(e, sp.Basic) else None
+    except Exception:
+        return None
+
+def same_value(a, b, trials=12) -> bool | None:
+    """True=同じ / False=違う / None=判定不能。記号計算+数値代入の二重確認。"""
+    if a is None or b is None: return None
+    try:
+        if sp.simplify(a - b) == 0: return True
+    except Exception:
+        pass
+    syms = sorted((a.free_symbols | b.free_symbols), key=str)
+    rng = random.Random(0); ok = tot = 0
+    for _ in range(trials):
+        sub = {s: sp.Rational(rng.randint(-40, 40), rng.randint(1, 9)) + sp.Rational(1, 7) for s in syms}
+        try:
+            va, vb = complex(a.subs(sub)), complex(b.subs(sub))
+        except Exception:
+            continue
+        tot += 1
+        if abs(va - vb) <= 1e-9 * max(1, abs(va), abs(vb)): ok += 1
+        else: return False
+    return True if tot >= 5 and ok == tot else None
+
+
+# ---------- 行列(型B) ----------
+_PM = re.compile(r"\\begin\{pmatrix\}(.*?)\\end\{pmatrix\}", re.S)
+
+def parse_matrix(text: str):
+    ms = list(_PM.finditer(text))
+    if not ms: return None
+    m = ms[-1]
+    rows = []
+    for row in [r for r in m.group(1).split("\\\\") if r.strip()]:
+        cells = [latex_to_expr(c) for c in row.split("&")]
+        if any(c is None for c in cells): return None
+        rows.append(cells)
+    if not rows or len({len(r) for r in rows}) != 1: return None
+    return sp.Matrix(rows)
+
+def matrix_definitions(setup_text: str) -> dict:
+    """「A=(…) B=(…)」から行列の定義を集める"""
+    defs = {}
+    for m in re.finditer(r"([A-Z])\s*=\s*\$?\s*(\\begin\{pmatrix\}.*?\\end\{pmatrix\})", setup_text, re.S):
+        M = parse_matrix(m.group(2))
+        if M is not None: defs[m.group(1)] = M
+    return defs
+
+def matrix_expected(question_text: str, defs: dict):
+    """「$A+B$ を求めよ」→ 行列の正解。読めなければ None"""
+    if not defs: return None
+    last = question_text.strip().split("\n")[-1]
+    m = re.search(r"\$([^$]+)\$", last) or re.search(r"^\s*[（(]?\d+[）)]\s*(.+?)\s*を求め", last)
+    if not m: return None
+    s = m.group(1).replace("\\times", "*").replace("\\cdot", "*")
+    if re.search(r"[^A-Z0-9+\-*() ]", s): return None
+    try:
+        r = parse_expr(s, local_dict=dict(defs), transformations=standard_transformations + (split_symbols, implicit_multiplication, convert_xor), evaluate=True)
+        return sp.Matrix(r)
+    except Exception:
+        return None
+
+def check_matrix(setup_text, question_text, student_steps):
+    exp = matrix_expected(question_text, matrix_definitions(setup_text + "\n" + question_text))
+    ans = None
+    for st in reversed(student_steps):
+        ans = parse_matrix(st)
+        if ans is not None: break
+    if exp is None or ans is None: return "判定不能"
+    if exp.shape != ans.shape: return "誤"
+    return "正" if (exp - ans).is_zero_matrix else "誤"
+
+
+# ---------- 偶関数・奇関数(型C) ----------
+def parity(f, var):
+    """'偶関数' / '奇関数' / 'どちらでもない' / None(判定不能)"""
+    if f is None: return None
+    g = f.subs(var, -var)
+    if same_value(g, f) is True: return "偶関数"
+    if same_value(g, -f) is True: return "奇関数"
+    if same_value(g, f) is False and same_value(g, -f) is False: return "どちらでもない"
+    return None
+
+def domain_text(f, var):
+    try:
+        from sympy.calculus.util import continuous_domain
+        return str(continuous_domain(f, var, sp.S.Reals))
+    except Exception:
+        return None
+
+def check_parity(func_latex, var_name, student_answer, student_domain=None):
+    """戻り値: '正' / '誤' / '一部正' / '判定不能'"""
+    f = latex_to_expr(func_latex); v = sp.Symbol(var_name)
+    p = parity(f, v)
+    if p is None: return "判定不能"
+    norm = student_answer.replace(" ", "").replace("どっちでもない", "どちらでもない")
+    if p not in norm: return "誤"
+    if "どちらでもない" in norm and p != "どちらでもない": return "誤"
+    return "正" if student_domain else "一部正"
+
+
+# ---------- 行列式・逆行列(型B/線形代数) ----------
+def eval_matrix_expr(s: str, defs: dict):
+    """「2A」「A+B」「AB」のような式を、行列の定義から計算する。読めなければ None"""
+    if not defs: return None
+    s = s.replace("\\times", "*").replace("\\cdot", "*")
+    if re.search(r"[^A-Z0-9+\-*() ]", s): return None
+    try:
+        r = parse_expr(s, local_dict=dict(defs), transformations=standard_transformations + (split_symbols, implicit_multiplication, convert_xor), evaluate=True)
+        return sp.Matrix(r)
+    except Exception:
+        return None
+
+def bare_matrix(text: str):
+    """行の最後の「=」の右側が、係数などの付いていない行列そのものなら、その行列。そうでなければ None
+    (「(1/2) (行列)」のような形を、行列だけ取り出して誤判定しないため)"""
+    s = text.strip().strip("$").strip()
+    rhs = s.split("=")[-1].strip().strip("$").strip()
+    if re.fullmatch(r"\\begin\{pmatrix\}.*?\\end\{pmatrix\}", rhs, re.S):
+        return parse_matrix(rhs)
+    return None
+
+def last_number(steps):
+    """解答の最後の行の「=」の右側の、数(文字を含まない値)。読めなければ None"""
+    for st in reversed(steps):
+        v = latex_to_expr(st.strip().strip("$").strip().split("=")[-1])
+        if v is not None and not v.free_symbols:
+            return v
+        return None
+    return None
+
+
+# ---------- ベクトル ----------
+_VEC_MARK = re.compile(r"\\(?:vec|mathbf|boldsymbol|overrightarrow|bm)\s*\{\s*([A-Za-z])\s*\}")
+
+def strip_vec_marks(s: str) -> str:
+    """\vec{a} や \mathbf{a} を a に直す"""
+    return _VEC_MARK.sub(r"\1", s)
+
+def split_top(s: str, seps: str = ",，") -> list[str]:
+    """括弧の外にある区切り文字だけで分ける"""
+    parts, d, cur = [], 0, ""
+    for ch in s:
+        if ch in "([{": d += 1
+        elif ch in ")]}": d -= 1
+        if ch in seps and d == 0:
+            parts.append(cur); cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return parts
+
+def _cells_of_vec(text: str):
+    s = text.strip().strip("$").strip().replace("\\left", "").replace("\\right", "")
+    if s.startswith("\\begin{pmatrix}"):
+        m = _PM.fullmatch(s)
+        if not m: return None
+        rows = [r for r in m.group(1).split("\\\\") if r.strip()]
+        if len(rows) > 1 and all("&" not in r for r in rows): return rows            # 縦ベクトル
+        if len(rows) == 1: return rows[0].split("&")                                 # 横ベクトル
+        return None
+    if not (s.startswith("(") and s.endswith(")")): return None
+    d = 0
+    for i, ch in enumerate(s):                                                       # 外側の括弧が全体を囲むか
+        if ch == "(": d += 1
+        elif ch == ")":
+            d -= 1
+            if d == 0 and i < len(s) - 1: return None
+    return split_top(s[1:-1])
+
+def parse_vec(text: str):
+    """(1, 2, 3) / 縦・横の pmatrix を列ベクトル(sp.Matrix)へ。読めなければ None"""
+    cells = _cells_of_vec(text)
+    if cells is None or len(cells) < 2: return None
+    vals = [latex_to_expr(c) for c in cells]
+    if any(v is None for v in vals): return None
+    return sp.Matrix(vals)
+
+def vec_is_simple(text: str) -> bool:
+    """各成分が、計算の残っていない数(整数・小数・分数)か"""
+    cells = _cells_of_vec(text)
+    if not cells: return False
+    pat = re.compile(r"-?\s*(?:\d+(?:\.\d+)?|\d+\s*/\s*\d+|\\frac\{\s*\d+\s*\}\{\s*\d+\s*\})")
+    return all(pat.fullmatch(c.strip()) for c in cells)
+
+def vector_definitions(text: str) -> dict:
+    """「a = (1, 2, 3)」「\\vec{b} = 縦ベクトル」から、小文字の名前のベクトルを集める"""
+    text = strip_vec_marks(text)
+    defs = {}
+    for m in re.finditer(r"(?<![A-Za-z\\])([a-z])\s*=\s*\$?\s*", text):
+        rest = text[m.end():]
+        if rest.startswith("\\begin{pmatrix}"):
+            k = rest.find("\\end{pmatrix}")
+            if k < 0: continue
+            cand = rest[:k + len("\\end{pmatrix}")]
+        elif rest.startswith("("):
+            d, end = 0, None
+            for i, ch in enumerate(rest):
+                if ch == "(": d += 1
+                elif ch == ")":
+                    d -= 1
+                    if d == 0: end = i; break
+            if end is None: continue
+            cand = rest[:end + 1]
+        else:
+            continue
+        v = parse_vec(cand)
+        if v is not None: defs[m.group(1)] = v
+    return defs
+
+def eval_vector_expr(expr: str, defs: dict):
+    """名前つきベクトルの式を計算する。("vec", 列ベクトル) / ("num", 値) / 読めなければ None。
+    対応: 和・差・スカラー倍(線形結合)、内積 a・b、外積 a×b(3次元)"""
+    if not defs: return None
+    s = strip_vec_marks(expr).strip().strip("$").strip().replace("\\left", "").replace("\\right", "")
+    m = re.fullmatch(r"([A-Za-z])\s*(?:\\cdot|[・·⋅])\s*([A-Za-z])", s)
+    if m:
+        a, b = defs.get(m.group(1)), defs.get(m.group(2))
+        if a is None or b is None or a.shape != b.shape: return None
+        return ("num", sp.simplify(a.dot(b)))
+    m = re.fullmatch(r"([A-Za-z])\s*(?:\\times|×)\s*([A-Za-z])", s)
+    if m:
+        a, b = defs.get(m.group(1)), defs.get(m.group(2))
+        if a is None or b is None or a.shape != (3, 1) or b.shape != (3, 1): return None
+        return ("vec", a.cross(b))
+    e = latex_to_expr(s)
+    if e is None or not e.free_symbols: return None
+    if not {str(x) for x in e.free_symbols} <= set(defs): return None
+    if e.subs({x: 0 for x in e.free_symbols}) != 0: return None          # 定数項があると線形結合ではない
+    shapes = {defs[str(x)].shape for x in e.free_symbols}
+    if len(shapes) != 1: return None
+    total = None
+    for x in e.free_symbols:
+        c = sp.diff(e, x)
+        if c.free_symbols: return None                                    # 係数が文字 → 線形結合ではない
+        total = c * defs[str(x)] if total is None else total + c * defs[str(x)]
+    return ("vec", total.applyfunc(sp.simplify))
+
+_PLACE = "PQRSTUVWXYZ"
+
+def eval_step_value(text: str, defs: dict):
+    """途中式の1つの部分を、("vec", Matrix) / ("num", 値) として読む。読めなければ None。
+    (1,2,3) のようなベクトルの書き込みや、2(1,2,3) - 3(4,-1,2) のような式も計算する"""
+    s = strip_vec_marks(text.strip().strip("$").strip())
+    if not s: return None
+    v = parse_vec(s)
+    if v is not None: return ("vec", v)
+    # 式の中のベクトルの書き込みを、使われていない文字に置き換えて線形結合として計算する
+    d, start, groups = 0, None, []
+    for i, ch in enumerate(s):
+        if ch == "(":
+            if d == 0: start = i
+            d += 1
+        elif ch == ")":
+            d -= 1
+            if d == 0 and start is not None:
+                inner = s[start + 1:i]
+                if len(split_top(inner)) >= 2: groups.append((start, i + 1))
+                start = None
+    local = dict(defs)
+    if groups:
+        free = [c for c in _PLACE if c not in s and c not in local]
+        if len(free) < len(groups): return None
+        out, pos = "", 0
+        for (a, b), ch in zip(groups, free):
+            vv = parse_vec(s[a:b])
+            if vv is None: return None
+            local[ch] = vv
+            out += s[pos:a] + ch; pos = b
+        s = out + s[pos:]
+    r = eval_vector_expr(s, local)
+    if r is not None: return r
+    if groups: return None
+    e = latex_to_expr(s)
+    return ("num", e) if e is not None and not e.free_symbols else None
+
+def last_vector(steps):
+    """解答の最後の行の「=」の右側が、ベクトルなら (Matrix, 計算が残っていないか)。そうでなければ None"""
+    if not steps: return None
+    segs = [x.strip() for x in split_top(steps[-1].strip().strip("$").strip(), seps="=") if x.strip()]
+    if not segs: return None
+    v = parse_vec(segs[-1])
+    return None if v is None else (v, vec_is_simple(segs[-1]))
+
+
+# ---------- 行列を含む途中式(行列式 |A|、逆行列 A^{-1}、行列の書き込み) ----------
+_MATBLK = re.compile(r"\\begin\{(pmatrix|bmatrix|vmatrix|matrix)\}(.*?)\\end\{\1\}", re.S)
+_MAT_TRANS = standard_transformations + (split_symbols, implicit_multiplication, convert_xor)
+
+
+def _matrix_body(body: str):
+    rows = []
+    for row in [r for r in body.split("\\\\") if r.strip()]:
+        cells = [latex_to_expr(c) for c in row.split("&")]
+        if any(c is None for c in cells): return None
+        rows.append(cells)
+    if not rows or len({len(r) for r in rows}) != 1: return None
+    return sp.Matrix(rows)
+
+
+def _mat_py(s: str) -> str:
+    """LaTeX の残りを、Python の式の文字列にする。読めない記号が残れば ValueError"""
+    s = s.replace("\\cdot", "*").replace("\\times", "*").replace("・", "*").replace("\\,", "")
+    s = _replace_cmd2(s, "\\frac", "(({0})/({1}))")
+    s = _replace_cmd2(s, "\\dfrac", "(({0})/({1}))")
+    s = re.sub(r"\^\{([^{}]*)\}", r"**(\1)", s).replace("^", "**")
+    s = s.replace("{", "(").replace("}", ")")
+    if re.search(r"[^A-Z0-9+\-*/(). ]", s):
+        raise ValueError("読めない記号")
+    return s
+
+
+def _mat_parse(s: str, local: dict):
+    return parse_expr(_mat_py(s), local_dict=dict(local), transformations=_MAT_TRANS, evaluate=True)
+
+
+def eval_matrix_step(text: str, mdefs: dict):
+    """行列を含む途中式の部分を ("mat", Matrix) / ("num", 値) として読む。読めなければ None。
+    |A|・|2A|・縦棒の行列 → 行列式、A^{-1} → 逆行列、(行列の書き込み) → 行列 として計算する。
+    使える文字は、問題文で定義された行列の名前だけ(小文字や関数が残れば None)。"""
+    try:
+        s = text.strip().strip("$").strip()
+        if not s: return None
+        s = s.replace("\\left", "").replace("\\right", "")
+        free = [c for c in "PQRSTUVWXYZKLMN" if c not in s and c not in mdefs]
+        local = dict(mdefs)
+
+        def blk(m):
+            M = _matrix_body(m.group(2))
+            if M is None: raise ValueError("行列が読めない")
+            if m.group(1) == "vmatrix":
+                if not M.is_square: raise ValueError
+                return "(" + str(sp.nsimplify(M.det())) + ")"
+            if not free: raise ValueError
+            name = free.pop(0); local[name] = M
+            return " " + name + " "
+        s = _MATBLK.sub(blk, s)
+
+        def det(m):
+            M = _mat_parse(m.group(1), local)
+            if not isinstance(M, sp.MatrixBase) or not M.is_square: raise ValueError("行列式ではない")
+            return "(" + str(sp.nsimplify(M.det())) + ")"
+        s = re.sub(r"\|([^|]+)\|", det, s)
+        r = _mat_parse(s, local)
+        if isinstance(r, sp.MatrixBase):
+            return ("mat", sp.Matrix(r))
+        if isinstance(r, sp.Basic) and not r.free_symbols:
+            return ("num", r)
+        return None
+    except Exception:
+        return None

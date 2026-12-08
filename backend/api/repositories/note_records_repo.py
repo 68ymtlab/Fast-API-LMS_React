@@ -1,0 +1,244 @@
+from __future__ import annotations
+from sqlalchemy import func, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from api.models.note_records_model import NoteJob, NoteRecord
+import api.schemas.note_records as schema
+from datetime import datetime, timedelta
+
+
+class NoteRecordRepository:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def create(self, user_id: int, data: schema.NoteRecordCreate) -> NoteRecord:
+        record = NoteRecord(
+            user_id=user_id,
+            document_id=data.document_id,
+            upload_id=data.upload_id,
+            title=data.title,
+            unit=data.unit,
+            markdown=data.markdown,
+            feedback=data.feedback,
+            blocks=data.blocks,
+            solution_evaluations=data.solution_evaluations,
+            problem_evaluations=data.problem_evaluations,
+            unit_tags=data.unit_tags,
+            error_tags=data.error_tags,
+            image_url=data.image_url,
+        )
+        self.db.add(record)
+        await self.db.commit()
+        await self.db.refresh(record)
+        return record
+
+    async def list_by_user(self, user_id: int) -> list[NoteRecord]:
+        result = await self.db.execute(
+            select(NoteRecord)
+            .where(NoteRecord.user_id == user_id)
+            .order_by(NoteRecord.created_at.desc())
+        )
+        return list(result.scalars().all())
+
+    async def get_by_id(self, record_id: int, user_id: int) -> NoteRecord | None:
+        result = await self.db.execute(
+            select(NoteRecord)
+            .where(NoteRecord.id == record_id, NoteRecord.user_id == user_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_by_document_id(self, document_id: str, user_id: int) -> NoteRecord | None:
+        """文書番号から、そのユーザー自身の記録を探す(他人の記録は見つからない扱い)"""
+        result = await self.db.execute(
+            select(NoteRecord).where(
+                NoteRecord.document_id == document_id,
+                NoteRecord.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def update_blocks_by_document_id(
+        self,
+        document_id: str,
+        user_id: int,
+        blocks: list[dict],
+    ) -> None:
+        result = await self.db.execute(
+            select(NoteRecord).where(
+                NoteRecord.document_id == document_id,
+                NoteRecord.user_id == user_id,
+            )
+        )
+        record = result.scalar_one_or_none()
+        if record:
+            record.blocks = blocks
+            record.updated_at = datetime.utcnow()
+            self.db.add(record)
+            await self.db.commit()
+
+    async def delete(self, record_id: int, user_id: int) -> bool:
+        record = await self.get_by_id(record_id, user_id)
+        if not record:
+            return False
+        await self.db.delete(record)
+        await self.db.commit()
+        return True
+
+    async def update_evaluations_by_document_id(
+        self,
+        document_id: str,
+        user_id: int,
+        blocks: list[dict],
+        solution_evaluations: list[dict],
+        problem_evaluations: list[dict],
+        feedback: str | None = None,
+        unit_tags: list[str] | None = None,
+        error_tags: list[str] | None = None,
+    ) -> None:
+        result = await self.db.execute(
+            select(NoteRecord).where(
+                NoteRecord.document_id == document_id,
+                NoteRecord.user_id == user_id,
+            )
+        )
+        record = result.scalar_one_or_none()
+        if record:
+            record.blocks = blocks
+            record.solution_evaluations = solution_evaluations
+            record.problem_evaluations = problem_evaluations
+            # 再評価ではフィードバックも作り直す。作れなかったとき(None)は、古い文を残さず空にする
+            record.feedback = feedback
+            # タグは、返ってきたときだけ入れ替える(返ってこなければ今のタグを残す)
+            if unit_tags is not None:
+                record.unit_tags = unit_tags
+            if error_tags is not None:
+                record.error_tags = error_tags
+            record.updated_at = datetime.utcnow()
+            self.db.add(record)
+            await self.db.commit()
+
+
+# ============================================================
+# ノートの処理待ちの列(note_jobs)
+# ============================================================
+ACTIVE_STATUSES = ("queued", "processing")
+_CLAIM_LOCK_KEY = 7340021          # 取り出しを1か所ずつにするための、DBのロックの番号(何でもよい固定値)
+STALE_AFTER = timedelta(minutes=20) # 処理中のまま、これより長いものは、中断されたとみなす
+
+
+class NoteJobRepository:
+    def __init__(self, db: AsyncSession) -> None:
+        self.db = db
+
+    async def count_active(self, user_id: int) -> int:
+        result = await self.db.execute(
+            select(func.count()).select_from(NoteJob)
+            .where(NoteJob.user_id == user_id, NoteJob.status.in_(ACTIVE_STATUSES))
+        )
+        return int(result.scalar_one())
+
+    async def create(self, user_id: int, upload_id: str, filename: str | None) -> NoteJob:
+        now = datetime.utcnow()
+        job = NoteJob(user_id=user_id, upload_id=upload_id, filename=filename,
+                      status="queued", queued_at=now, created_at=now)
+        self.db.add(job)
+        await self.db.commit()
+        await self.db.refresh(job)
+        return job
+
+    async def get(self, job_id: int, user_id: int) -> NoteJob | None:
+        result = await self.db.execute(
+            select(NoteJob).where(NoteJob.id == job_id, NoteJob.user_id == user_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def list_recent(self, user_id: int, hours: int = 24, limit: int = 20) -> list[NoteJob]:
+        """待機中・処理中はすべて、完了・失敗は最近のものだけ"""
+        since = datetime.utcnow() - timedelta(hours=hours)
+        result = await self.db.execute(
+            select(NoteJob)
+            .where(NoteJob.user_id == user_id)
+            .where((NoteJob.status.in_(ACTIVE_STATUSES)) | (NoteJob.queued_at >= since))
+            .order_by(NoteJob.queued_at.desc(), NoteJob.id.desc())
+            .limit(limit)
+        )
+        return list(result.scalars().all())
+
+    async def queue_order(self) -> tuple[list[int], bool]:
+        """待機中の番号を並ぶ順に、と、いま処理中があるか"""
+        queued = await self.db.execute(
+            select(NoteJob.id).where(NoteJob.status == "queued")
+            .order_by(NoteJob.queued_at, NoteJob.id)
+        )
+        processing = await self.db.execute(
+            select(func.count()).select_from(NoteJob).where(NoteJob.status == "processing")
+        )
+        return [r[0] for r in queued.all()], int(processing.scalar_one()) > 0
+
+    async def average_seconds(self, last: int = 10, default: float = 150.0) -> float:
+        """最近の完了分から、1件あたりの処理時間の目安(秒)"""
+        result = await self.db.execute(
+            select(NoteJob.started_at, NoteJob.finished_at)
+            .where(NoteJob.status == "done", NoteJob.started_at.is_not(None), NoteJob.finished_at.is_not(None))
+            .order_by(NoteJob.finished_at.desc())
+            .limit(last)
+        )
+        secs = [(f - s).total_seconds() for s, f in result.all() if f and s and f > s]
+        return sum(secs) / len(secs) if secs else default
+
+    async def claim_next(self) -> NoteJob | None:
+        """次に処理する1件を「処理中」にして返す。すでに処理中があれば None(同時に1件だけ)。
+        LMS が複数のプロセスで動いても、DBのロックで、取り出しは1か所ずつになる。"""
+        now = datetime.utcnow()
+        await self.db.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": _CLAIM_LOCK_KEY})
+        # 処理中のまま長く止まっているもの(LMSの再起動などで中断)は、失敗にする
+        await self.db.execute(
+            update(NoteJob)
+            .where(NoteJob.status == "processing", NoteJob.started_at < now - STALE_AFTER)
+            .values(status="failed", finished_at=now,
+                    error="処理が中断されました。もう一度お試しください。")
+        )
+        busy = await self.db.execute(
+            select(func.count()).select_from(NoteJob).where(NoteJob.status == "processing")
+        )
+        if int(busy.scalar_one()) > 0:
+            await self.db.commit()
+            return None
+        result = await self.db.execute(
+            select(NoteJob).where(NoteJob.status == "queued")
+            .order_by(NoteJob.queued_at, NoteJob.id)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        job = result.scalar_one_or_none()
+        if job is None:
+            await self.db.commit()
+            return None
+        job.status = "processing"
+        job.started_at = now
+        job.error = None
+        await self.db.commit()   # ここでロックも外れる
+        await self.db.refresh(job)
+        return job
+
+    async def finish(self, job_id: int, status: str, error: str | None = None,
+                     note_record_id: int | None = None) -> None:
+        await self.db.execute(
+            update(NoteJob).where(NoteJob.id == job_id)
+            .values(status=status, error=error, note_record_id=note_record_id,
+                    finished_at=datetime.utcnow())
+        )
+        await self.db.commit()
+
+    async def requeue(self, job: NoteJob) -> None:
+        """失敗したものを、列の最後に並び直させる"""
+        job.status = "queued"
+        job.error = None
+        job.queued_at = datetime.utcnow()
+        job.started_at = None
+        job.finished_at = None
+        self.db.add(job)
+        await self.db.commit()
+
+    async def delete(self, job: NoteJob) -> None:
+        await self.db.delete(job)
+        await self.db.commit()
