@@ -7,6 +7,7 @@ LLM_EXTRA_BODY（enable_thinking=False）、構造が必要な呼び出しは re
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from typing import Any
@@ -39,6 +40,11 @@ def _extra_body(response_format: dict | None, thinking: bool = False) -> dict[st
     extra.setdefault("chat_template_kwargs", {"enable_thinking": False})
     if thinking:  # 考える設定（誤りの確認など、時間をかけてよい仕事だけ）
         extra["chat_template_kwargs"] = {**extra["chat_template_kwargs"], "enable_thinking": True}
+        # 考える量（Qwen3.8 系の reasoning_effort：low / medium / xhigh）。ゲートウェイは OpenAI の reasoning_effort 引数を
+        # 通さない（400）ので、テンプレートの引数で渡す。未設定ならモデルの既定
+        effort = os.environ.get("TUTOR_REASONING_EFFORT", "").strip()
+        if effort:
+            extra["chat_template_kwargs"]["reasoning_effort"] = effort
     if response_format is not None:
         extra["response_format"] = response_format
     return extra
@@ -73,6 +79,11 @@ class LLM:
              thinking: bool = False, think_deadline_s: float | None = None) -> str:
         """on_delta: 書いている途中の本文（思考の部分を除いた、その時点までの全文）を受け取る関数。0.25 秒ごとに呼ぶ。
         think_deadline_s: 考えさせるとき、この秒数を過ぎても本文が始まらなければ打ち切って "" を返す（呼ぶ側が考えさせずに書き直す）。"""
+        # 測定用：指定した呼び出し（"all" ならすべて）でも考えさせる（問いの分解・確かめなど、説明以外の呼び出しの誤りを調べるため）
+        think_tasks = os.environ.get("TUTOR_THINK_TASKS", "").strip()
+        if think_tasks and not thinking and (think_tasks == "all" or task in {t.strip() for t in think_tasks.split(",")}):
+            thinking = True
+            max_tokens = max(max_tokens, 8000)
         t0 = time.monotonic()
         stream = self.client.chat.completions.create(
             model=self.model,
@@ -85,8 +96,10 @@ class LLM:
         )
         parts: list[str] = []
         last_emit = 0.0
+        reasoning_seen = False  # 思考を別の欄（reasoning_content）で返すサーバーか（このとき本文の欄は回答だけ）
         for chunk in stream:
-            if think_deadline_s and time.monotonic() - t0 > think_deadline_s and not _answer_started("".join(parts), thinking):
+            if think_deadline_s and time.monotonic() - t0 > think_deadline_s and not (
+                    (reasoning_seen and "".join(parts).strip()) or _answer_started("".join(parts), thinking)):
                 try:
                     stream.close()
                 except Exception:  # noqa: BLE001
@@ -96,6 +109,8 @@ class LLM:
             if not getattr(chunk, "choices", None):
                 continue
             delta = chunk.choices[0].delta
+            if delta is not None and not reasoning_seen and _reasoning_text(delta):
+                reasoning_seen = True
             if delta is not None and getattr(delta, "content", None):
                 parts.append(delta.content)
                 if on_delta is not None and time.monotonic() - last_emit >= 0.25:
@@ -113,6 +128,14 @@ class LLM:
         if data is None:
             return {"_parse_error": "no_json", "_raw": raw[:300]}
         return data
+
+
+def _reasoning_text(delta) -> str:
+    """思考の欄（vLLM の reasoning parser が有効なとき）。Qwen3.8-Flash-Next のサーバーは思考をここに返し、本文に </think> を入れない
+    （本文の </think> だけで回答の始まりを見ていたため、回答を書いている途中でも 90 秒で打ち切っていた）。"""
+    extra = getattr(delta, "model_extra", None) or {}
+    return (getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+            or extra.get("reasoning_content") or extra.get("reasoning") or "")
 
 
 def _answer_started(text: str, thinking: bool = False) -> bool:

@@ -39,7 +39,9 @@ def search(searcher, query: str, *, top_k: int = 5, decompose: bool = False, ext
     res = searcher.search(query, top_k=top_k, generate_answer=False, allow_fail_decompose=decompose, **kw)
     results = list(res.get("results") or [])[:top_k + 2]  # 例題に添えた定義・定理の分だけ多くてよい
     return {"query": query, "results": results, "context": res.get("context") or "",
-            "knowledge_mode": res.get("knowledge_mode")}
+            "knowledge_mode": res.get("knowledge_mode"),
+            # 検索器が返す全体の並び（塊の番号）。qa の流れが、最初の検索の上位の塊を答えの材料に必ず入れるのに使う
+            "ranking": list(res.get("ranking") or [])}
 
 
 def build_context(hit: dict, max_chars: int = 9000, per_item: int = 1800) -> str:

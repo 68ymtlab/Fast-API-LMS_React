@@ -60,6 +60,21 @@ VLLM_MANAGER_URL=http://hinton.kanazawa-it.ac.jp:18000 ANTHROPIC_AUTH_TOKEN=... 
 
 すべて `X-Student-Id` ヘッダ必須（LMS backend が JWT から `users.id` を入れる）。`TUTOR_SERVICE_TOKEN` を設定した場合は `X-Tutor-Token` も必須。
 
+### 聞かれたことだけに答える回答（`TUTOR_STRICT_ANSWER`、既定は止める）の応答の項目
+
+`core/v2/strict_answer.py`。`TUTOR_STRICT_ANSWER=1` で、教科書の原文の引用・計算・判定を「確かめた段」、モデルの説明を
+「AIによる説明（教科書・計算では確かめていません）」に分けた本文（`text_md`）になり、説明の回答（`kind: answer`）に次の項目が付く。
+
+| 項目 | 中身 |
+|---|---|
+| `tier` | `textbook`（教科書の原文で答えた）／ `computed`（教科書の原文は無いが、計算・コードの判定で答えた）／ `outside`（教科書に無く、確かめられるものも無い）／ `unverified`（教科書にあると判定したが、確かめた段に置けるものが無い） |
+| `blocks` | 本文の部品の並び。各部品は `{kind, md, verified, uid?, where?, errata?}`。`kind`：`quote`（教科書の原文、正誤表を当てたもの）・`calc`（コードの計算）・`verdict_code`（コードが決めた「いいえ」：反例・符号の表）・`connective`（つなぎの言葉だけの文）・`figure`・`system`（定型の文）・`model`（モデルが書いた説明、`verified: false`）・`reference`（関連する教科書の箇所。答えとしては示さない） |
+| `unverified_explanation` | 教科書外（`tier` が `outside`、または教科書外で計算だけがある `computed`）のときのモデルの説明。本文には入れない |
+| `unverified_hidden` | `true` なら、画面は「それでも説明を見る」を押したときだけ `unverified_explanation` を出す |
+
+確かめた段には、モデルが書いた数学の文を入れない（つなぎの言葉だけの文を除く）。引用は、問いに選ばれ、定義・定理なら番号か要の言葉が
+問いと重なるときだけ確かめた段に置く（重ならなければ `reference`）。
+
 ## 外部依存
 
 | 種類 | 既定 | 環境変数 |

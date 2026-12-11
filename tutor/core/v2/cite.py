@@ -85,15 +85,25 @@ def _key(loc: dict) -> tuple:
 _REFS_LINE = re.compile(r"(?m)^[ \t]*[（(]?\s*根拠\s*[:：]\s*((?:\[\s*\d+\s*\][\s,、]*)+)[)）]?[ \t]*$\n?")
 
 
-def split_refs(text: str) -> tuple[str, list[int]]:
-    """本文から根拠の行を取り除き、番号（1始まり）を返す。行が無ければ []。"""
+def split_refs(text: str, keep_tags: bool = False) -> tuple[str, list[int]]:
+    """本文から根拠の行を取り除き、番号（1始まり）を返す。行が無ければ []。
+    keep_tags：聞かれたことだけに答える回答（strict_answer）のつなぎの文の根拠（「〔根拠: [1]〕」「根拠: [1, 2]」の行）を残す。
+    つなぎの段落（[[bridge]]）の後の根拠の行も、その段落の根拠として読むので消さない（PoC g1h の i275 で、根拠の行が消えて
+    つなぎの文 6 つが「根拠なし」として消えた）。"""
     nums: list[int] = []
     for m in _REFS_LINE.finditer(text or ""):
         nums += [int(n) for n in re.findall(r"\d+", m.group(1))]
-    cleaned = _REFS_LINE.sub("", text or "").rstrip()
+    cleaned = (text or "").rstrip() if (keep_tags and "[[bridge]]" in (text or "")) else _REFS_LINE.sub("", text or "").rstrip()
     # 本文中に残った [1] などの番号も消す（学生には意味がない）。数式の中（\sqrt[3]{8} など）は触らない
     parts = re.split(r"(\$\$.*?\$\$|\$[^$\n]*?\$|\\\[.*?\\\]|\\\(.*?\\\))", cleaned, flags=re.S)
-    cleaned = "".join(p if i % 2 else re.sub(r"\s?\[(\d{1,2})\](?!\()", "", p) for i, p in enumerate(parts))
+
+    def strip_nums(p: str) -> str:
+        if not keep_tags:
+            return re.sub(r"\s?\[(\d{1,2})\](?!\()", "", p)
+        # 「根拠」の直後の [n] は残す
+        return re.sub(r"\s?\[(\d{1,2})\](?!\()", lambda m: m.group(0) if "根拠" in p[max(0, m.start() - 12):m.start()] else "", p)
+
+    cleaned = "".join(p if i % 2 else strip_nums(p) for i, p in enumerate(parts))
     seen: list[int] = []
     for n in nums:
         if n not in seen:

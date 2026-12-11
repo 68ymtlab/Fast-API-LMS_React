@@ -17,3 +17,12 @@ data/
   `./tutor/scripts/sync_from_agents.sh` で取り込み、**コミットして push**、本番で `git pull` → `./scripts/deploy.sh`。
   （過去の会話は壊れない。新しい `kb_version` として記録される）
 - ファイルを大きくしすぎない（GitHub は 50MB で警告、100MB でエラー。今は最大 21MB）。
+
+## errata.json（教科書の式の正誤表）
+
+- 聞かれたことだけに答える回答（`TUTOR_STRICT_ANSWER`、`core/v2/strict_answer.py`）は教科書の原文を引用するので、教科書（またはその Markdown 化）の
+  式の誤りもそのまま出る（PoC の h062：定理3.4 の証明の ᵗD のブロックの位置）。ここに訂正を書くと、引用にだけ当てて
+  「（教科書の式を訂正して表示しています）」と添える。
+- 教科書の文は書かない。項目は塊の `uid`、塊の中で何番目の数式か（`math_index`、0 から）、訂正後の式 `latex`（私たちが書いたもの）、
+  元の式の指紋 `orig_sha1`（塊の本文が変わったら当てない）、`status`。**`status` が `approved` の項目だけ当てる**（先生が確かめてから）。
+

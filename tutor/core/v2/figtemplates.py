@@ -485,10 +485,12 @@ def linmap(A, variant: str = "minimal") -> dict:
         c = _apply(M, (1, 1))  # 平行四辺形の外側の角に置く（中の F の字と重ならないように）
         p.text(c, f"面積 {_num(abs(Fraction(str(d)).limit_denominator(1000)))}", BLUE, 13, "start", "bold", dx=8, dy=4)
         body = []
-        _panel_title(body, W / 2, 22, f"{a_txt}：正方形（面積 1）→ 平行四辺形")
+        # |A| = 0 なら平行四辺形にはならない（線分か点につぶれる）。決まった言い方は、計算した |A| に合わせる
+        _panel_title(body, W / 2, 22, f"{a_txt}：正方形（面積 1）→ " + ("平行四辺形" if d != 0 else "線分か点（つぶれる）"))
         _panel_title(body, W / 2, 40, f"面積の倍率 = |det A| = {_num(abs(d))}", GRAY, 12, "normal")
         body += p.items
-        alt = f"{a_txt}。単位正方形が平行四辺形に移り、面積は |det A| = {_num(abs(d))} 倍になる。"
+        alt = (f"{a_txt}。単位正方形が平行四辺形に移り、面積は |det A| = {_num(abs(d))} 倍になる。" if d != 0
+               else f"{a_txt}。|det A| = 0 なので、単位正方形はつぶれて線分か点に移り、面積は 0 になる。")
         return _fig("linmap", variant, svg(W, H, body, alt), alt, alt)
 
     if variant == "grid":

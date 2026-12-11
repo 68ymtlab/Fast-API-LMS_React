@@ -227,7 +227,7 @@ def _det_steps(A, rec: Recorder, hint: str | None, name: str = "A"):
         return v, "expand", note
     if hint in ("row_reduction", "triangular") or n > TEXTBOOK_DET_MAX:
         return det_row_reduction(A, rec), "row_reduction", note
-    value, _ = det_textbook(A, rec)
+    value, _ = det_textbook(A, rec, name)
     return value, "textbook", note
 
 
@@ -297,7 +297,7 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
         c, dd = A[1]
         _, txt = det2_text(A)
         inv = [[simp(dd / d), simp(-b / d)], [simp(-c / d), simp(a / d)]]
-        rec.add("2次の公式 A⁻¹ = 1/(ad − bc) × (d, −b ; −c, a) で求める",
+        rec.add(f"2次の公式 {name}⁻¹ = 1/(ad − bc) × (d, −b ; −c, a) で求める",
                 [f"ad − bc = {txt}",
                  f"{name}⁻¹ = 1/{paren(d)} × {disp_mat([[dd, -b], [-c, a]])}"],
                 before=A, after=inv, value=fmt(d))
@@ -306,12 +306,12 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
     if p.method_hint == "cofactor" and n <= 4:
         Mx = sp.Matrix(A)
         cof = [[simp((-1) ** (i + j) * Mx.minor_submatrix(i, j).det()) for j in range(n)] for i in range(n)]
-        rec.add("行列式 |A| を計算する（0 でないので逆行列がある）", before=A, value=fmt(d), ops=[f"|A| = {disp(d)}"])
+        rec.add(f"行列式 |{name}| を計算する（0 でないので逆行列がある）", before=A, value=fmt(d), ops=[f"|{name}| = {disp(d)}"])
         rec.add("すべての余因子 ã_ij を計算する", ops=[f"ã_{i + 1}{j + 1} = {disp(cof[i][j])}" for i in range(n) for j in range(n)])
         adj = [[cof[j][i] for j in range(n)] for i in range(n)]
         rec.add("余因子を転置の位置に並べる（(i, j) 成分に ã_ji）", after=adj)
         inv = [[simp(x / d) for x in row] for row in adj]
-        rec.add("|A| で割る：A⁻¹ = (1/|A|)(ã_ji)", after=inv)
+        rec.add(f"|{name}| で割る：{name}⁻¹ = (1/|{name}|)(ã_ji)", after=inv)
         ok = _mat_eq(sp.Matrix(A) * sp.Matrix(inv), sp.eye(n))
         return CalcResult(
             operation="inverse", answer=f"{name}⁻¹ = {disp_mat(inv)}（|{name}| = {disp(d)}）",
@@ -387,8 +387,9 @@ def _solve_by_method(A, b, method: str) -> CalcResult | None:
             Aj = [[b[i] if k == j else A[i][k] for k in range(n)] for i in range(n)]
             dj = simp(sp.Matrix(Aj).det())
             sol.append(simp(dj / d))
+            # 分子が式のときは括弧を付ける（「a − 2 / (a² − 1)」は a − 2/(a² − 1) と読める：h071 の確認で見つけた）
             rec.add(f"{j + 1}列目を右辺に置きかえた行列式 |A_{j + 1}|", before=Aj, value=fmt(dj),
-                    ops=[f"|A_{j + 1}| = {disp(dj)}", f"{names[j]} = |A_{j + 1}| / |A| = {disp(dj)} / {paren(d)} = {disp(sol[-1])}"])
+                    ops=[f"|A_{j + 1}| = {disp(dj)}", f"{names[j]} = |A_{j + 1}| / |A| = {paren(dj)} / {paren(d)} = {disp(sol[-1])}"])
     else:
         inv = (M.inv()).applyfunc(simp)
         rec.add("係数行列の逆行列 A⁻¹ を求める（|A| ≠ 0 なので逆行列がある）", before=A, after=inv.tolist(), ops=[f"|A| = {disp(d)}"])
@@ -562,10 +563,10 @@ def _op_rank(p: ExtractedProblem, rref: bool = False) -> CalcResult:
 # 固有値・固有ベクトル・対角化
 # ---------------------------------------------------------------------------
 
-def _eigen_core(A, rec: Recorder):
+def _eigen_core(A, rec: Recorder, name: str = "A"):
     n = len(A)
     AL = [[simp(A[i][j] - (LAM if i == j else 0)) for j in range(n)] for i in range(n)]
-    rec.add("A − λE をつくる", before=A, after=AL)
+    rec.add(f"{name} − λE をつくる", before=A, after=AL)
     pol = sp.expand(sp.Matrix(AL).det(method="berkowitz"))
     if n == 2:
         ops = [f"{paren(AL[0][0])}{paren(AL[1][1])} − {paren(AL[0][1])}×{paren(AL[1][0])} = {disp(pol)}"]
@@ -573,7 +574,7 @@ def _eigen_core(A, rec: Recorder):
         ops = [f"サラスの方法（または余因子展開）で展開すると {disp(pol)}"]
     else:
         ops = [f"展開すると {disp(pol)}"]
-    rec.add("固有多項式 |A − λE| を計算する", ops, value=fmt(pol), latex=sp.latex(pol))
+    rec.add(f"固有多項式 |{name} − λE| を計算する", ops, value=fmt(pol), latex=sp.latex(pol))
 
     _, factors = sp.factor_list(pol)
     exact: Counter = Counter()
@@ -628,7 +629,7 @@ def _eigen_core(A, rec: Recorder):
         # 変形後の行列だけでは固有ベクトルの読み取り方が分からない（比較 4 回目の指摘）：式と読み取った結果も段に残す
         eqs = _rref_equations(R, n)
         read = ([f"式にすると {'、'.join(eqs)}"] if eqs else []) + [f"よって {vtxt}"]
-        rec.add(f"λ = {disp(r)} のとき ({_a_minus(r)})x = 0 を解く",
+        rec.add(f"λ = {disp(r)} のとき ({_a_minus(r, name)})x = 0 を解く",
                 [op for st in sub.steps for op in st.ops] + read, before=M0, after=R, value=vtxt)
         entries.append({"value": r, "mult": int(exact[r]), "basis": basis})
     return {"poly": pol, "factored": factored, "entries": entries, "numeric": numeric, "special": special}
@@ -698,7 +699,7 @@ def _op_eigen(p: ExtractedProblem) -> CalcResult:
     if _shape(A)[0] != _shape(A)[1]:
         return _not_square(name, A, "固有値")
     rec = Recorder()
-    core = _eigen_core(A, rec)
+    core = _eigen_core(A, rec, name)
     parts = []
     for e in core["entries"]:
         vs = " と ".join(disp_vec(v) for v in e["basis"])
@@ -727,7 +728,7 @@ def _op_diagonalize(p: ExtractedProblem) -> CalcResult:
     if n != m:
         return _not_square(name, A, "対角化")
     rec = Recorder()
-    core = _eigen_core(A, rec)
+    core = _eigen_core(A, rec, name)
     st = _eigen_structured(core)
     if core["numeric"]:
         distinct = len(core["numeric"]) + len(core["entries"]) == n
@@ -1327,7 +1328,7 @@ def _op_jordan(p: ExtractedProblem) -> CalcResult:
         return _over_limit("jordan", "ジョルダン標準形", f"{name} は {n}×{n} 行列", f"{JORDAN_MAX}×{JORDAN_MAX}",
                            {"shape": [n, n], "limit": JORDAN_MAX})
     rec = Recorder()
-    core = _eigen_core(A, rec)
+    core = _eigen_core(A, rec, name)
     st = _eigen_structured(core)
     vals = ", ".join([*(disp(e["value"]) for e in core["entries"]), *(f"{_approx(r)}（近似）" for r, _, _ in core["numeric"])])
     if core["special"] == "complex_eigen":
