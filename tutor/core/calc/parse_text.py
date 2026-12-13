@@ -412,8 +412,19 @@ _SUBSUMES: list[tuple[Operation, Operation]] = [
 ]
 
 
+# 数の空間の右肩（ℝ³・ℝⁿ・\mathbb{R}^3・x ∈ R^3）は累乗ではない。正規化（NFKC）で ℝ が R に、³ が ^3 になる前に外す。
+# hv の i296「W={x∈ℝ³ | …} の基底と次元を、係数行列 [[1,1,2],[2,1,3]] の掃き出し法で」を、2×3 の行列の 3 乗にしていた
+_SPACE_POW = re.compile(r"(?:[ℝℂ]|\\mathbb\s*\{\s*[RCK]\s*\}|(?<=∈)\s*[RCK]|(?<=∈ )[RCK]|(?<=\\in )[RCK])"
+                        r"\s*(?:\^\s*\{?\s*[0-9nm]+\s*\}?|[²³ⁿ])")
+
+
+def strip_space_powers(text: str) -> str:
+    return _SPACE_POW.sub(" ", text or "")
+
+
 def detect_operations(text: str) -> list[Operation]:
     """当てはまる操作を、包含関係で整理して返す（1つなら判定がはっきりしている）。"""
+    text = strip_space_powers(text)
     norm = normalize_text(text)
     low = norm.lower()
     # LaTeX の \begin{array}{cc|c} などの中のキーワード誤検出を避ける
@@ -449,6 +460,11 @@ def detect_method_hint(text: str) -> str | None:
         return "cramer"
     if re.search(r"逆行列\s*(?:を|で)?\s*(?:使|用|利用)|逆行列\s*で\s*解", norm):  # 「逆行列を使って解いて」
         return "inverse_method"
+    # 「くくり出しと基本変形で」「余因子展開と基本変形を組み合わせて」は、教科書の計算法（共通因子をくくり出し、
+    # 基本変形で 1 列目に 0 を作り、余因子展開で次数を下げる）。余因子だけ・掃き出しだけに読むと、指定の方法を使わなかった（4 つ目の 60 問）
+    if re.search(r"くくり出|くくりだ|括り出|次数を?下げ", norm) or (
+            re.search(r"余因子|cofactor", norm, re.I) and re.search(r"基本変形|掃き?出|組み?合わ", norm)):
+        return "textbook"
     if re.search(r"余因子|cofactor", norm, re.I):
         return "cofactor"
     if re.search(r"三角|triangular", norm, re.I):          # 「上三角にして」→ 上三角にして対角成分を掛ける方法
@@ -461,7 +477,7 @@ def detect_method_hint(text: str) -> str | None:
 
 
 def detect_power_n(text: str) -> str | None:
-    norm = normalize_text(text)
+    norm = normalize_text(strip_space_powers(text))
     ms = set(re.findall(r"\^\s*\{?\s*(\d+|n)\s*\}?", norm)) | set(re.findall(r"(\d+|n)\s*乗", norm))
     return ms.pop() if len(ms) == 1 else None
 
@@ -511,6 +527,8 @@ def try_parse(text: str) -> ExtractedProblem | None:
             n = detect_power_n(text)
             if n is None:
                 return None
+            if len(mats[0].matrix) != len(mats[0].matrix[0]):
+                return None  # 累乗は正方行列だけ（2×3 の行列の 3 乗を「読み取りの確認」に回していた：hv の i296）
             params["n"] = n
         if sc.leftover_numbers and op != "power":
             return None   # 行列の外に数がある（別の行列の一部かもしれない）

@@ -1,0 +1,15 @@
+{
+ "_note": "教科書の式の正誤表。status が approved の項目だけを、strict の回答の引用に当てる（strict_answer.apply_errata）。教科書の文は書かない：塊の uid、塊の中で何番目の数式か（math_index、0 から）、訂正後の式（私たちが書いたもの）、元の式の指紋（sha1）だけ。先生が確かめたら status を approved に、approved_by に名前を書く。",
+ "entries": [
+  {
+   "uid": "V0129",
+   "math_index": 1,
+   "latex": "$$\\begin{vmatrix}D\\end{vmatrix} = \\begin{vmatrix}{}^tD\\end{vmatrix} = \\begin{vmatrix}{}^tA & {}^tO \\\\\\\\{}^tC & {}^tB\\end{vmatrix} = \\begin{vmatrix}{}^tA\\end{vmatrix}・\\begin{vmatrix}{}^tB\\end{vmatrix} = \\begin{vmatrix}A\\end{vmatrix}・\\begin{vmatrix}B\\end{vmatrix}$$",
+   "orig_sha1": "4be4f4583c8f75f4caf369af114b58694f8fa18a",
+   "status": "pending",
+   "reason": "ブロック行列 D の転置では右上と左下のブロックが入れ替わる（ᵗD の右上が ᵗO、左下が ᵗC）。PoC g1c の h062 の監査で指摘（2026-12-06）",
+   "added_by": "G1（チューターの開発）",
+   "approved_by": null
+  }
+ ]
+}

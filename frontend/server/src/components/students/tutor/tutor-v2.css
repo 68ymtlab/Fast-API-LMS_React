@@ -12,6 +12,7 @@
 }
 .tv2-fig img {
 	display: block;
+	background: #fff; /* 背景が透明な教科書の図がある */
 	max-width: 100%;
 	max-height: 320px;
 	height: auto;

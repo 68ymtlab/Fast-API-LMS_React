@@ -399,23 +399,33 @@ def _think_for(mode: str) -> bool:
     return opt == "all" or (opt == "nonfull" and mode in ("none", "partial")) or (opt == "none" and mode == "none")
 
 
+REVISE_NOTE = ("\n\n前に書いた下書き（考えて書いたもの）:\n{draft}\n\n"
+               "この下書きを、上の指示のうち確かめで見つかった点（数を書かない・用語・図の使い方 など）だけ直して、回答全体を出力する。"
+               "下書きの説明の内容・結論・順序は変えない。")
+
+
 def answer_text(llm, route: str, question: str, context: str, sections: list[str], *,
-                extra: str = "", mode: str = "full", missing: str = "", on_delta=None) -> tuple[str, dict]:
-    """mode は教科書に答えがあるかの判定（full / partial / none）。温度は 0（同じ抜粋で回ごとに方法が変わるのを防ぐ）。"""
+                extra: str = "", mode: str = "full", missing: str = "", on_delta=None,
+                previous: str | None = None, no_think: bool = False, strict=None) -> tuple[str, dict]:
+    """strict：聞かれたことだけに答える回答の部分（strict_answer.parts()、空なら従来どおり）。mode は教科書に答えがあるかの判定（full / partial / none）。温度は 0（同じ抜粋で回ごとに方法が変わるのを防ぐ）。
+    previous：考えて書いた下書きを、確かめの指摘だけ直す（書き直しでもう一度考えさせると、1 回答が 2〜3 分かかった）。"""
     from .cite import split_refs
 
-    think = _think_for(mode)
-    system, user = P.answer_system(route, mode, missing), P.answer_user(question, context, sections, extra, mode=mode)
+    think = _think_for(mode) and not previous and not no_think
+    system, user = P.answer_system(route, mode, missing, strict), P.answer_user(question, context, sections, extra, mode=mode)
+    if previous:
+        user += REVISE_NOTE.format(draft=previous)
     raw = llm.text(f"answer_{route}", system, user, max_tokens=8000 if think else 1600, temperature=0.0, on_delta=on_delta,
                    thinking=think, think_deadline_s=THINK_DEADLINE_S if think else None)
     think_timeout = think and not raw.strip()
     if think_timeout:
         # 考えるのに時間がかかりすぎた（4 つ目の 60 問で最長 404 秒）：考えさせずに書き直す
         raw = llm.text(f"answer_{route}", system, user, max_tokens=1600, temperature=0.0, on_delta=on_delta)
-    raw, refs = split_refs(raw)
+    keep = bool(strict)  # strict：つなぎの文の根拠の印を残す（strict_answer.bridge が読む）
+    raw, refs = split_refs(raw, keep_tags=keep)
     cleaned, forbidden = remove_forbidden(raw)
     text, length = enforce_length(llm, cleaned, context=context)
-    text, _ = split_refs(text)
+    text, _ = split_refs(text, keep_tags=keep)
     return text, {"forbidden_removed": forbidden, "length": length, "refs": refs, "thinking": think, "think_timeout": think_timeout,
                   "numbers_logged": numbers_in_text(text)[:40], "char_count": char_count(text)}
 

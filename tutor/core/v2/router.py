@@ -55,6 +55,10 @@ def rule_route(text: str) -> dict | None:
             (COMPUTE_VERB_RE.search(t) or re.search(r"クラメル|逆行列を(?:使|用)", t)):
         # 「x+y+z=6, … で、クラメルの公式で z だけ出して」：操作の言葉が無くても、式と解き方があれば連立方程式を解く
         return {"route": "calc", "reason": "equations_with_method", "operations": ["solve"]}
+    if (has_matrix or equations) and re.search(r"基底|次元", t) and set(ops) <= {"rref", "rank", "solve", "power"}:
+        # 解の空間・部分空間の基底と次元は、行列の計算エンジンの 1 つの操作（掃き出し・階数・累乗）では答えにならない。
+        # 問いの分解（subspace_basis・kernel_image の道具）と説明の回答に任せる（hv の i296）
+        return None
     if has_matrix or (ops and equations):
         if ops:
             return {"route": "calc", "reason": "matrix_and_operation", "operations": ops}

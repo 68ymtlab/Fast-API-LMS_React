@@ -49,14 +49,23 @@ def excerpts(results: list[dict], max_chars: int = MAX_CHARS_PER_UNIT) -> str:
     return "\n\n".join(lines)
 
 
-def judge(llm, question: str, results: list[dict]) -> dict:
-    """{"verdict", "support"(results の添字), "missing", "gated"}。"""
+# 聞かれたことだけに答える回答（strict_answer、TUTOR_STRICT_ANSWER）の判定。教科書に無いと判定すると説明しないので、
+# 判定の none が回答の拒否になる。PoC の 43 問で、教科書の記述を組み合わせれば答えられる質問を none にして答えなかった
+# （h062：定理3.4 の証明が転置そのもの、h053：2.2 の AB = (ad−bc)E）。組み合わせて言える答えは書かれているとみなす
+STRICT_NOTE = """
+- 抜粋のいくつかの記述（定義・定理・証明・注・例題の解答）を組み合わせれば答えが言えるときも、書かれているとみなす
+  （組み合わせで質問の全部に答えられるなら full、一部なら partial）。あなたの一般知識を足さないと言えないことだけを「書かれていない」とする。
+- 「なぜ」を聞く質問で、その事実の証明や導出が抜粋にあれば、理由が書かれているとみなす。"""
+
+
+def judge(llm, question: str, results: list[dict], strict: bool = False) -> dict:
+    """{"verdict", "support"(results の添字), "missing", "gated"}。strict：組み合わせで答えられれば書かれているとみなす。"""
     if not results:
         return {"verdict": "none", "support": [], "missing": "", "gated": "no_results"}
     top = max(float(r.get("rerank_score") or 0.0) for r in results)
     if r0_has_score(results) and top <= SCORE_GATE:
         return {"verdict": "none", "support": [], "missing": "", "gated": f"score<={SCORE_GATE}", "top_score": top}
-    d = llm.json("answerable", SYSTEM, f"質問: {question}\n\n教科書の抜粋:\n{excerpts(results)}",
+    d = llm.json("answerable", SYSTEM + (STRICT_NOTE if strict else ""), f"質問: {question}\n\n教科書の抜粋:\n{excerpts(results)}",
                  schema_name="answerable", schema=SCHEMA, max_tokens=200, temperature=0.0)
     if not isinstance(d, dict) or d.get("verdict") not in ("full", "partial", "none"):
         # 判定できなかったときは、教科書の抜粋を使う側（partial）に倒す（教科書にあるのに「無い」と言うより安全）

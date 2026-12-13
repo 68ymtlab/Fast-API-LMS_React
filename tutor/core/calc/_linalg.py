@@ -385,7 +385,7 @@ def _pick_one(M):
     return ("factor", a11)                                  # 最後の手段：a₁₁ をくくり出す（分数になる）
 
 
-def det_textbook(M, rec: Recorder | None):
+def det_textbook(M, rec: Recorder | None, name: str = "A"):
     """教科書の計算法で行列式を求める。戻り値：(値, [(それまでの係数, 次数を下げた後の行列), ...])。
 
     係数 F はくくり出した数・入れかえの符号・a₁₁ の積で、|A| = F × |今の行列| が常に成り立つ。
@@ -497,7 +497,8 @@ def det_textbook(M, rec: Recorder | None):
         lead = ("(1,1) 成分が1なので、1行目と1列目を除いた行列式になる" if a11 == 1
                 else f"(1,1) 成分 {disp(a11)} を前に出し、1行目と1列目を除いた行列式にする")
         # ã₁₁ は教科書では (1,1) 余因子（数）。1 行目と 1 列目を除いた行列を ã と書かない（監査で表記の食い違いと指摘）
-        add("a₁₁ã₁₁ で次数を下げる（定理3.4）", [lead, f"|A| = {paren(F)} ×（1行目と1列目を除いた行列式）"],
+        # 行列の名前は渡されたものを使う（小行列 M₃₂ や Ã の行列式を「|A| = …」と書くと、問題の行列 A と取り違える：h113）
+        add("a₁₁ã₁₁ で次数を下げる（定理3.4）", [lead, f"|{name}| = {paren(F)} ×（1行目と1列目を除いた行列式）"],
             before=cur, after=sub, value=fmt(F))
         lowered.append((F, copy_m(sub)))
         cur = sub

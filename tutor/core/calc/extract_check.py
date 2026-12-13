@@ -103,8 +103,10 @@ def _entry_numbers(s: str) -> list[str]:
         v = parse_entry(s)
     except ValueError:
         return []
-    if not is_symbolic(v):
+    if not is_symbolic(v) and v.is_Rational:
         return [fmt(v)]
+    # √3 のような無理数の成分は、文の数と同じく書かれた数字（3）で比べる。「−√3」を 1 つの数 −sqrt(3) として数え、
+    # 文の「3」と合わずに、正しく写した行列の確認を求めていた（E1 の確認、h116 の 2 回とも）
     return _tokens(_prep(s))
 
 

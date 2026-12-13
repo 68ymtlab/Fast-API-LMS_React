@@ -36,6 +36,12 @@ const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$[^$\n]+?\
 
 function katexHtml(tex, display) {
   if (!window.katex) return esc(display ? `$$${tex}$$` : `$${tex}$`);
+  // 教科書の原文にある \unicode{x1D569}（𝕩）などは KaTeX に無いので、その文字にして表示する（原文の文字は変えない）
+  tex = tex.replace(/\\unicode\s*\{\s*x([0-9A-Fa-f]{2,6})\s*\}/g, (_m, h) => `\\text{${String.fromCodePoint(parseInt(h, 16))}}`);
+  // LMS（MathJax）では描ける書き方を、KaTeX でも描けるようにする（画面の確認で赤い生の式になっていた：eqnarray・&emsp;・$ の中の align）
+  tex = tex.replace(/\\begin\{eqnarray\*?\}/g, "\\begin{array}{rcl}").replace(/\\end\{eqnarray\*?\}/g, "\\end{array}")
+    .replace(/\\begin\{align\*?\}/g, "\\begin{aligned}").replace(/\\end\{align\*?\}/g, "\\end{aligned}")
+    .replace(/&emsp;|&ensp;|&nbsp;/g, "\\quad ");
   try {
     return window.katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: "ignore", trust: false });
   } catch (e) {
@@ -51,6 +57,8 @@ function splitMath(src) {
     else if (m.startsWith("\\[")) { tex = m.slice(2, -2); display = true; }
     else if (m.startsWith("\\(")) { tex = m.slice(2, -2); display = false; }
     else { tex = m.slice(1, -1); display = false; }
+    // 引用（> で始まる行）の中の複数行の式：Markdown より先に式を抜き出すので、行頭の > が式に残る（LMS では残らない）
+    tex = tex.replace(/\n[ \t]*>[ \t]?/g, "\n");
     parts.push(katexHtml(tex.trim(), display));
     return `KXPH${parts.length - 1}XK`;
   });
@@ -118,7 +126,7 @@ function figureEl(f, where) {
   img.alt = f.caption || "教科書の図";
   img.loading = "lazy";
   fig.appendChild(img);
-  const cap = el("figcaption", "", `${esc(f.caption || "")}${where ? `<span class="tfig-where">（教科書 ${esc(where)}）</span>` : ""}`);
+  const cap = el("figcaption", "", `${esc(f.caption || "")}${where ? `<span class="tfig-where">（教科書${where.startsWith("「") ? "" : " "}${esc(where)}）</span>` : ""}`);
   const hide = el("button", "tfig-hide", "この図はいらない");
   hide.type = "button";
   hide.title = "この図を今後は出しません（サイドバーで元に戻せます）";
@@ -289,7 +297,13 @@ function addThinking() {
   const draftLabel = el("div", "draft-label", "下書き（まだ確かめていません）");
   const draftBody = el("div", "draft-body md");
   draftBox.append(draftLabel, draftBody);
-  box.append(t, done, draftBox);
+  // 先に届く確かめ済みの部分（計算・教科書の該当箇所・教科書の図）。説明はこのあと最終の回答で出る
+  const partBox = el("div", "partial-box");
+  partBox.hidden = true;
+  const partLabel = el("div", "partial-label", "先に、計算と教科書の該当箇所を表示しています（説明は作成中）");
+  const partBody = el("div", "partial-body");
+  partBox.append(partLabel, partBody);
+  box.append(t, done, partBox, draftBox);
   row.appendChild(box);
   $("messages").appendChild(row);
   scrollToBottom();
@@ -322,12 +336,23 @@ function addThinking() {
       draftBody.innerHTML = renderMd(ev.text);
       scrollToBottom();
     },
+    partial(ev) {
+      if (!ev || typeof ev.text_md !== "string" || !ev.text_md.trim()) return;
+      partBox.hidden = false;
+      // 計算が無い答えに「計算と…」と出ていた（画面の確認 i080）
+      partLabel.textContent = ev.has_calc === false
+        ? "先に、教科書の該当箇所を表示しています（説明は作成中）"
+        : "先に、計算と教科書の該当箇所を表示しています（説明は作成中）";
+      partBody.innerHTML = "";
+      partBody.appendChild(renderAnswerMd(ev.text_md, ev.figures || []));
+      scrollToBottom();
+    },
     remove() { clearInterval(timer); row.remove(); },
   };
 }
 
 // 1ターンを送る。進み具合つき（/api/turn_stream の NDJSON）。使えなければ /api/turn にもどる
-async function postTurn(payload, onStage, onDraft) {
+async function postTurn(payload, onStage, onDraft, onPartial) {
   let r;
   try {
     r = await fetch("/api/turn_stream", {
@@ -357,6 +382,7 @@ async function postTurn(payload, onStage, onDraft) {
       if (ev.type === "done") return ev.response;
       if (ev.type === "stage") onStage(ev);
       else if (ev.type === "draft" && onDraft) onDraft(ev);
+      else if (ev.type === "partial" && onPartial) onPartial(ev);
     }
     if (done) break;
   }
@@ -580,7 +606,8 @@ async function sendTurn(req, display) {
   let resp;
   try {
     resp = await postTurn({ ...request, session_id: sessionId,
-      prefs: { inline_figures: figPrefs.inline, hidden_figures: [...figPrefs.hidden] } }, (ev) => thinking.stage(ev), (ev) => thinking.draft(ev));
+      prefs: { inline_figures: figPrefs.inline, hidden_figures: [...figPrefs.hidden] } }, (ev) => thinking.stage(ev), (ev) => thinking.draft(ev),
+      (ev) => thinking.partial(ev));
   } catch (e) {
     resp = { kind: "error", text_md: `サーバに届きませんでした: \`${e}\``, debug: {} };
   }

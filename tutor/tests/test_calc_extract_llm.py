@@ -197,6 +197,14 @@ class FindJsonTests(unittest.TestCase):
     def test_none(self):
         self.assertIsNone(find_json_object("no braces"))
 
+    def test_broken_escape_returns_outer_object_not_inner_item(self):
+        # \o は JSON で不正なエスケープ。直して読めた外側を返す（中の要素 1 つを返すと answers が消えた）
+        raw = '{"answers": [{"id": "Q1", "answer": "$\\overrightarrow{AB}$ の外積"}, {"id": "Q2", "answer": "式"}]}'
+        self.assertEqual([a["id"] for a in find_json_object(raw)["answers"]], ["Q1", "Q2"])
+
+    def test_last_top_level_object_still_wins(self):
+        self.assertEqual(find_json_object('下書き {"a": 1} 清書 {"b": {"c": 2}}'), {"b": {"c": 2}})
+
 
 class PromptTests(unittest.TestCase):
     def test_few_shots_cover_required_kinds_and_validate(self):

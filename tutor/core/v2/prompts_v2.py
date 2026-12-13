@@ -244,12 +244,87 @@ TEMPLATE_N = """テンプレート N（教科書外）。目安 350〜550 字。
 
 TEMPLATES = {"concept": TEMPLATE_A, "procedure": TEMPLATE_B, "reason": TEMPLATE_C}
 
+# ---------------------------------------------------------------------------
+# 聞かれたことだけに答える回答（G1、strict_answer.py、TUTOR_STRICT_ANSWER）
+# 重大な誤り 38 件中 18 件が、聞かれていない部分（よくある誤解・補足・確かめ方・うまくいかない場合・一般化）にあった
+# （reports/tutor_eval/origin_out.json）。その節を求めるテンプレートの段とルールを外す
+# ---------------------------------------------------------------------------
 
-def answer_system(route: str, mode: str = "full", missing: str = "") -> str:
-    rules = MODE_RULES.get(mode, MODE_RULES["full"]).replace("{missing}", missing or "質問の一部")
-    template = TEMPLATE_N if mode == "none" else TEMPLATES.get(route, TEMPLATE_A)
+STRICT_ASKS_RULE = ("- 聞かれたことだけに答える：質問の問い（「この質問の問い」があればその一覧）に、問いの順に答え、それ以外は書かない。"
+                    "「よくある誤解」「間違えやすい点」「補足」「確かめ方」「うまくいかない場合」「一般化」「応用」「ほかの概念との比較」"
+                    "「教科書との関係」の段落は、問いがそれを聞いているときだけ書く。質問に無い場合分け・別の方法・発展の話を足さない。\n"
+                    "- 学生の問題（行列・式・結果）が質問に書かれていないときは、教科書の例題を学生の問題とみなさない（学生が例題の番号を"
+                    "書いたときだけ、その例題の話をする）。一般の判断のしかただけを説明し、学生の結果が合っていた・間違っていたとは言わない。"
+                    "例題の番号は、学生が書いたものだけを使う。")
+_MISCONCEPTION_RULE = ("- 「よくある誤解」を書くときは、誤った考え（〜と思いがち）を示してから正しい形を書く。正しい事実を誤解として紹介しない。"
+                       "確かな誤解が思いつかなければ書かない。")
+STRICT_COMMON_RULES = COMMON_RULES.replace(_MISCONCEPTION_RULE, STRICT_ASKS_RULE).replace(
+    "本文（数式を除く）は 400〜700 字を目安にし、800 字を上限とする。", "本文（数式を除く）は 200〜500 字を目安にし、800 字を上限とする。")
+
+STRICT_TEMPLATE_A = """テンプレート（意味・定義）。目安 200〜450 字:
+1. 最初の 1 文で、問いに直接答える（一言の言い換え）。
+2. 教科書の定義・定理を示す（引用の印 [[quote:n]] が使えるならそれを使う。使えないときは抜粋のとおりに 1〜2 文）。
+3. その定義・定理が問いにどう答えるかを 1〜3 文で説明する。
+4. 「計算済みの例」や図が与えられたときだけ、それに触れる。"""
+
+STRICT_TEMPLATE_B = """テンプレート（手順・求め方）。目安 250〜550 字:
+1. 方針を 1 文。
+2. 教科書の手順を示す（抜粋に手順が書かれていれば [[quote:n]] で示し、番号つきで書き直さない）。手順が例題の解答にしか無いときは、
+   その解答の手順の順に、番号つきの段で短く書く（各段 1 文、数は書かない）。
+3. 質問の場合にどう当てはめるかを短く（数は書かず「下の計算」と触れる）。"""
+
+STRICT_TEMPLATE_C = """テンプレート（理由・なぜ）。目安 250〜550 字:
+1. 核心を 1〜2 文。
+2. 根拠になる教科書の定理・定義・説明を示す（[[quote:n]] が使えるならそれを使う）。
+3. そこから問いの結論までの論理を一段ずつ書く（抜粋の証明・説明の順に。抜粋に無い論理を足さない）。"""
+
+STRICT_TEMPLATE_N = """テンプレート N（教科書外）。目安 200〜400 字:
+1. 定義か要点を 1〜2 文
+2. 手順を聞かれたときは、番号つきの段を 2〜4 個（各段は 1 文）
+3. 確かでない式や細部は書かない"""
+
+# 理由を聞く質問：引用だけでは理由が言えていない回答が「不足」になった（PoC g1b の h016・h021・h053）。根拠つきのつなぎの文で理由を書かせる
+STRICT_WHY_BRIDGE = ("この質問は理由を聞いている。引用した教科書の記述だけでは理由が言い切れないときは、単独の行「[[bridge]]」のあとに、"
+                     "引用した記述とシステムの計算から理由を導くつなぎの文（1〜4 文）を書く。つなぎの文は、どれも文末に根拠を"
+                     "「〔根拠: 抜粋n〕」（n は使った抜粋の番号）か「〔根拠: 計算〕」の形で書く（根拠の無い文はシステムが消す）。")
+
+# すべての文に根拠（strict の cite_all）：教科書に答えがあると判定された回答でも、モデルのつなぎの文の一般化が誤った（PoC g1d の h113）
+STRICT_CITE_ALL = ("この回答の決まり（根拠）：本文のすべての文（引用の印 [[quote:n]] の行・見出し・別行の数式を除く）の文末に、その文の根拠を"
+                   "「〔根拠: 抜粋n〕」（n は使った抜粋の番号。複数なら「〔根拠: 抜粋1、抜粋3〕」）か「〔根拠: 計算〕」の形で書く。"
+                   "根拠の抜粋・計算だけから言えることだけを書く。抜粋に無い一般化や「〜なら」「〜でなければ」「必ず」「常に」の言い切りは、"
+                   "抜粋にそのとおり書かれているときだけ書く。根拠を書けない文は書かない（システムが消し、根拠から言えるかも確かめる）。"
+                   "つなぎの言葉だけの文（「下の計算のとおりです」「教科書では次のように述べられています」）は根拠なしでよい。")
+
+STRICT_TEMPLATES = {"concept": STRICT_TEMPLATE_A, "procedure": STRICT_TEMPLATE_B, "reason": STRICT_TEMPLATE_C}
+
+STRICT_FULL_RULES = MODE_RULES["full"].replace("抜粋で足りない言い換えや補足は短く添えてよい。", "抜粋に無い補足・一般化・別の方法は書かない。")
+STRICT_PARTIAL_RULES = """この質問の答えは、教科書に一部だけ書かれている（「主な根拠」の抜粋）。教科書に書かれていないのは「{missing}」。
+- 主な根拠の抜粋に書かれている部分だけを、抜粋のとおりに答える（定義・手順は抜粋のものをそのまま使う）。
+- 教科書に書かれていない部分は、一般的な知識で補わない（補足の段落を書かない）。システムが「その部分は教科書で見つからなかった」と表示する。
+- ただし、抜粋の記述（定義・定理・証明・注）と「システムが質問の数で計算した結果」を組み合わせるだけで言えることは、
+  単独の行「[[bridge]]」のあとに、短いつなぎの文（1〜4 文）で書いてよい。つなぎの文は、どれも文末に根拠を「〔根拠: 抜粋n〕」
+  （n は使った抜粋の番号。複数なら「〔根拠: 抜粋1、抜粋3〕」）か「〔根拠: 計算〕」の形で書く。根拠を書けない文は書かない（システムが消す）。
+- 最初の文の結論は、抜粋から言えることだけにする。
+- 最後の行に、本文で実際に使った抜粋の番号を「根拠: [1]」の形で 1〜2 個書く（システムが消して出典として表示する）。"""
+
+
+def answer_system(route: str, mode: str = "full", missing: str = "", strict=None) -> str:
+    """strict：聞かれたことだけに答える回答の部分（strict_answer.parts()）。空なら従来どおり。"""
+    strict = strict or ()
+    rules = MODE_RULES.get(mode, MODE_RULES["full"])
+    if "asks" in strict and mode == "full":
+        rules = STRICT_FULL_RULES
+    if "outside" in strict and mode == "partial":
+        rules = STRICT_PARTIAL_RULES
+    rules = rules.replace("{missing}", missing or "質問の一部")
+    if "asks" in strict:
+        template = STRICT_TEMPLATE_N if mode == "none" else STRICT_TEMPLATES.get(route, STRICT_TEMPLATE_A)
+        common = STRICT_COMMON_RULES
+    else:
+        template = TEMPLATE_N if mode == "none" else TEMPLATES.get(route, TEMPLATE_A)
+        common = COMMON_RULES
     return ("あなたは線形代数ができない工学系1年生に教えるチューターです。\n"
-            + COMMON_RULES + "\n\n" + rules + "\n\n" + template)
+            + common + "\n\n" + rules + "\n\n" + template)
 
 
 def answer_user(question: str, context: str, sections: list[str], extra: str = "", mode: str = "full") -> str:

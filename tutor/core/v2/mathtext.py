@@ -85,7 +85,23 @@ def _fmt(x) -> str:
     return ("-" if x < 0 else "") + f"\\frac{{{abs(x.numerator)}}}{{{x.denominator}}}"
 
 
-def fix_products(text: str, log: list | None = None) -> str:
+# 積の名前・行列の前にこれがあれば、その積は左辺の全体（「AB = …」「$AB = …$」）。それ以外（「P^{-1}AP = …」の AP、
+# 3 つの行列の積の後ろ 2 つ）は、もっと長い式の一部なので、その部分だけを計算し直して置きかえてはいけない
+# （5 つ目の 60 問の再実行 g046：本文の正しい P⁻¹AP = [[0,0],[0,2]] を「AP」の積と読み、[[0,2],[0,2]] に書きかえた。
+# この書きかえは数の防火壁の後に動くので、どの網も通らずに画面に出た）
+_LHS_START = set("$=,，、:：(（\n")
+
+
+def _whole_lhs(seg: str, start: int) -> bool:
+    """seg[start:] から始まる積が、式の左辺の全体か（直前が式の始まり・「=」・区切りか）。"""
+    before = seg[:start].rstrip(" \t")
+    if before.endswith(("\\[", "\\(")):
+        return True
+    return not before or before[-1] in _LHS_START
+
+
+def fix_products(text: str, log: list | None = None, keep=None) -> str:
+    """keep(行列の中身) が真の行列は書きかえない（コードの計算結果・質問の行列と同じ：確かめ済みの値）。"""
     def seg_fix(seg: str) -> str:
         ms = list(_PMAT.finditer(seg))
         repl = {}
@@ -93,6 +109,8 @@ def fix_products(text: str, log: list | None = None) -> str:
             a, b = ms[i], ms[i + 1]
             if seg[a.end():b.start()].strip(" \\cdot") != "":
                 continue  # 2 つの行列が並んでいる（積）ときだけ
+            if not _whole_lhs(seg, a.start()):
+                continue  # 3 つ以上の積の一部・P^{-1} の後ろなど：この 2 つの積は左辺の全体ではない
             A, B = _num_matrix(a.group(2)), _num_matrix(b.group(2))
             if not A or not B or len(A[0]) != len(B):
                 continue
@@ -106,6 +124,8 @@ def fix_products(text: str, log: list | None = None) -> str:
                 C = _num_matrix(c.group(2))
                 if C is None:
                     continue
+                if keep is not None and keep(c.group(2)):
+                    break  # 確かめ済みの行列（コードの結果と同じ）は、読み取りの誤りで書きかえない
                 P = [[sum(A[r][k] * B[k][q] for k in range(len(B))) for q in range(len(B[0]))] for r in range(len(A))]
                 if len(C) == len(P) and len(C[0]) == len(P[0]) and C != P:
                     kind = c.group(1)
@@ -205,22 +225,25 @@ def _inv(M):
     return [row[n:] for row in aug]
 
 
-_CODE_BLOCK = re.compile(r"\n\n\*\*(?:計算の例|比べてみる|この問題の計算)\*\*")
+# 計算が 2 つ以上のときの見出し「この問題の計算（1）」も含める。含めていなかったので、h113 で 3×3 の Ã の行列式の欄
+# 「|A| = −9」を、上の欄の A（2×2）の行列式 1 に書きかえていた（hold6_fnthink ほか 4 回すべて、debug の fixed_products）
+_CODE_BLOCK = re.compile(r"\n\n\*\*(?:計算の例|比べてみる|この問題の計算)(?:（\d+）)?\*\*")
 _CONDITIONAL = re.compile(r"なら|のとき|とき|場合|もし|ならば|≠|\\neq|でない|ではない|かどうか")
 
 
-def fix_named(text: str, log: list | None = None) -> str:
+def fix_named(text: str, log: list | None = None, keep=None) -> str:
     """モデルが書いた部分だけを見る。コードが付けた「計算の例」「比べてみる」の行列は名前の定義に使わない
-    （「|A| = 0 なら…」の 0 を、計算の例の A の行列式で上書きしていた：新しい 60 問 2 回目の答え直し）。"""
+    （「|A| = 0 なら…」の 0 を、計算の例の A の行列式で上書きしていた：新しい 60 問 2 回目の答え直し）。
+    keep(行列の中身) が真の行列（確かめ済みの値）は書きかえない。"""
     if not text or "matrix" not in text:
         return text
     m = _CODE_BLOCK.search(text)
     if m:
-        return _fix_named_part(text[:m.start()], log) + text[m.start():]
-    return _fix_named_part(text, log)
+        return _fix_named_part(text[:m.start()], log, keep) + text[m.start():]
+    return _fix_named_part(text, log, keep)
 
 
-def _fix_named_part(text: str, log: list | None = None) -> str:
+def _fix_named_part(text: str, log: list | None = None, keep=None) -> str:
     if not text or "matrix" not in text:
         return text
     defs: dict = {}
@@ -241,6 +264,8 @@ def _fix_named_part(text: str, log: list | None = None) -> str:
     for m in _PROD_CLAIM.finditer(text):
         X, Y = m.group(1), m.group(2)
         C = _num_matrix(m.group(4))
+        if not _whole_lhs(text, m.start()) or (keep is not None and keep(m.group(4))):
+            continue  # 「P^{-1}AP = …」の AP は積 AP の主張ではない（g046）。確かめ済みの行列も書きかえない
         if X in defs and Y in defs and C is not None and len(defs[X][0]) == len(defs[Y]):
             P = _mul(defs[X], defs[Y])
             if [len(P), len(P[0])] == [len(C), len(C[0])] and P != C:
@@ -251,6 +276,8 @@ def _fix_named_part(text: str, log: list | None = None) -> str:
     for m in _INV_CLAIM.finditer(text):
         X = m.group(1)
         C = _num_matrix(m.group(3))
+        if not _whole_lhs(text, m.start()) or (keep is not None and keep(m.group(3))):
+            continue  # 「BA^{-1} = …」「(AB)^{-1}」の一部の A^{-1} ではない
         if X in defs and C is not None and len(defs[X]) == len(defs[X][0]):
             P = _inv(defs[X])
             if P is not None and [len(P), len(P[0])] == [len(C), len(C[0])] and P != C:
