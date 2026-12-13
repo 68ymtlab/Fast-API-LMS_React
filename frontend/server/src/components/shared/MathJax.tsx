@@ -20,9 +20,12 @@ type Props = {
 	children: ReactNode;
 };
 
+// 使う拡張は最初に読み込んでおく。必要になったときの読み込み（autoload）に任せると、チューターの回答で
+// \boldsymbol が赤い未定義の命令のまま表示された（2026-12-13 の画面の確認）。html も packages に書くだけでは読み込まれない
 const mathJaxConfig = {
+	loader: { load: ["[tex]/html", "[tex]/boldsymbol"] },
 	tex: {
-		packages: { "[+]": ["html"] },
+		packages: { "[+]": ["html", "boldsymbol"] },
 		inlineMath: [
 			["$", "$"],
 			["\\(", "\\)"],

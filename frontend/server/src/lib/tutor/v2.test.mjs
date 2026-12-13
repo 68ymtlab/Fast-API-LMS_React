@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	bookMd,
+	bookSummary,
 	choiceLabel,
 	citationLabel,
 	citationQuery,
@@ -13,6 +15,7 @@ import {
 	protectMath,
 	refAsCitation,
 	refsNotCited,
+	splitAnswerSections,
 	splitAnswerSegments,
 	splitAtStepsMark,
 	splitSourceFigures,
@@ -199,7 +202,10 @@ test("数式の中のバックスラッシュだけを二重にする", () => {
 });
 
 test("数式の中の _ * ~ < は Markdown に読まれないようにエスケープする（式の外はそのまま）", () => {
-	assert.equal(protectMath("_a_ $a_{1}\\tilde{a}_{1}$"), "_a_ $a\\_{1}\\\\tilde{a}\\_{1}$");
+	assert.equal(
+		protectMath("_a_ $a_{1}\\tilde{a}_{1}$"),
+		"_a_ $a\\_{1}\\\\tilde{a}\\_{1}$",
+	);
 	assert.equal(protectMath("$x<y, a*b$"), "$x\\<y, a\\*b$");
 });
 
@@ -217,4 +223,43 @@ test("本文の参照は、出典にある塊を除いて出す", () => {
 		label: "例題2.4",
 		example: "例題2.4",
 	});
+});
+
+test("回答の本文を出どころ（説明・図・計算・教科書）ごとに分ける", () => {
+	const md = [
+		"説明の文。",
+		"**システムが描いた図**",
+		"見るポイント\n\n[[fig:T1]]",
+		"**✓ システムが計算して確かめた結果**",
+		"計算の結果",
+		"**教科書の該当箇所**",
+		"> **教科書の原文**（9.1「テストの節」）\n>\n> 原文 A\n\n> **教科書の原文**（9.2「別の節」）\n>\n> 原文 B",
+	].join("\n\n");
+	const secs = splitAnswerSections(md);
+	assert.deepEqual(
+		secs.map((s) => s.kind),
+		["text", "figure", "calc", "book"],
+	);
+	assert.equal(secs[0].md, "説明の文。");
+	assert.ok(!secs[3].md.includes("教科書の該当箇所"));
+	assert.deepEqual(bookSummary(secs[3].md), {
+		first: "9.1「テストの節」",
+		more: 1,
+	});
+	// 見出しが無い回答はそのまま 1 つ
+	assert.deepEqual(splitAnswerSections("ただの文"), [
+		{ kind: "text", md: "ただの文" },
+	]);
+});
+
+test("教科書の原文の引用は、教科書ページと同じく数式の Markdown のエスケープを戻す", () => {
+	// 元データの \\\\（行区切り）・\\{（集合の括弧）は Markdown が \\・\{ に戻す前提
+	const src =
+		"$\\begin{pmatrix}1&2 \\\\\\\\3&4\\end{pmatrix}$ と $W = \\\\{ x \\mid Ax = 0 \\\\}$";
+	assert.equal(
+		bookMd(src),
+		"$\\begin{pmatrix}1&2 \\\\3&4\\end{pmatrix}$ と $W = \\{ x \\mid Ax = 0 \\}$",
+	);
+	// 閉じていない ** の段落は記号を外す。閉じている段落はそのまま
+	assert.equal(bookMd("**例.\n\n**定理** です"), "例.\n\n**定理** です");
 });

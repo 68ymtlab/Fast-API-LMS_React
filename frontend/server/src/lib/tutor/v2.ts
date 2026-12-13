@@ -140,6 +140,25 @@ export function protectMath(text: string): string {
 	);
 }
 
+// 教科書の原文の引用（「教科書の原文」の枠）。教科書の元データは Markdown にそのまま通す前提で書かれている
+// （LMS の教科書ページは protectMath を通さない）ので、数式の中の `\\\\`（行区切り）・`\\{`（集合の括弧）は
+// Markdown が `\\`・`\{` に戻す。protectMath の前に、数式の中だけ Markdown と同じ戻し方（\ + 記号 → 記号）をする
+// （LMS の確認：引用の行列の行の間が空き、ker f = {x | …} の { } が消えた）。文の途中で切った引用に閉じていない
+// `**` が残った段落は、記号を外す（「**例.」がそのまま出た）。
+export function bookMd(md: string): string {
+	const math = md.replace(MATH_RE, (m) =>
+		m.replace(/\\([!-/:-@[-`{-~])/g, "$1"),
+	);
+	return math
+		.split(/(\n[ \t]*\n)/)
+		.map((para) =>
+			(para.match(/\*\*/g) || []).length % 2 === 1
+				? para.replace(/\*\*/g, "")
+				: para,
+		)
+		.join("");
+}
+
 // ------------------------------------------------------------ 図
 
 export const FIG_TOKEN_RE = /\[\[\s*fig\s*:\s*(F\d{2,3}|T\d+)\s*\]\]/g;
@@ -209,6 +228,46 @@ export function stripFigTokens(md: string | null | undefined): string {
 
 // 本文の中の「手順をここに置く」印（<!-- steps --> か {{steps}}）
 const STEPS_MARK_RE = /<!--\s*steps\s*-->|\{\{steps\}\}/;
+// 回答の本文を出どころごとに分ける（チューターが付ける見出しで切る）。見出しの行そのものは画面が付ける札に置き換える。
+//   text：AI の説明 / figure：システムが描いた図 / calc：システムの計算 / book：教科書の原文
+// 全部が同じ見た目でつながり、どこからが教科書か分からなかった（2026-12-13 の LMS の画面の確認）
+export type AnswerSection = {
+	kind: "text" | "figure" | "calc" | "book";
+	md: string;
+};
+const SECTION_HEAD_RE =
+	/^\*\*(✓ システムが計算して確かめた結果|システムが描いた図|教科書の該当箇所)\*\*[ \t]*$/gm;
+const SECTION_KIND: Record<string, AnswerSection["kind"]> = {
+	"✓ システムが計算して確かめた結果": "calc",
+	システムが描いた図: "figure",
+	教科書の該当箇所: "book",
+};
+export function splitAnswerSections(
+	md: string | null | undefined,
+): AnswerSection[] {
+	const src = String(md ?? "");
+	const out: AnswerSection[] = [];
+	let kind: AnswerSection["kind"] = "text";
+	let last = 0;
+	for (const m of src.matchAll(SECTION_HEAD_RE)) {
+		const body = src.slice(last, m.index).trim();
+		if (body) out.push({ kind, md: body });
+		kind = SECTION_KIND[m[1]] ?? "text";
+		last = (m.index ?? 0) + m[0].length;
+	}
+	const rest = src.slice(last).trim();
+	if (rest) out.push({ kind, md: rest });
+	return out;
+}
+
+// 教科書の原文の段を閉じているときの見出し：最初の場所と、ほかに何か所あるか
+export function bookSummary(md: string): { first: string; more: number } {
+	const places = [...md.matchAll(/\*\*教科書の原文\*\*（([^）\n]*)）/g)].map(
+		(m) => m[1],
+	);
+	return { first: places[0] ?? "", more: Math.max(0, places.length - 1) };
+}
+
 export function splitAtStepsMark(md: string | null | undefined): {
 	before: string;
 	after: string | null;

@@ -264,3 +264,61 @@
 .tv2-source .tv2-fig {
 	max-width: 100%;
 }
+
+/* 回答の出どころごとの見た目（AI の説明・システムの計算・システムの図・教科書の原文） */
+.tv2-calc,
+.tv2-sysfig {
+	margin: 12px 0;
+	padding: 10px 12px;
+	border: 1px solid var(--border, #e3e3e6);
+	border-radius: 10px;
+}
+.tv2-calc {
+	background: color-mix(in srgb, var(--muted, #f4f4f5) 55%, transparent);
+}
+.tv2-sysfig .tv2-fig {
+	margin: 8px 0;
+}
+/* 教科書の原文は紙の色の枠（明るい地に固定。教科書の図と同じく、暗い表示でも白地で読む） */
+.tv2-book {
+	margin: 12px 0;
+	border: 1px solid #ddd5c4;
+	border-radius: 10px;
+	background: #fbf9f4;
+	color: #26241f;
+}
+.tv2-book-head {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 12px;
+	font-size: 13px;
+	line-height: 1.5;
+	color: #5c5546;
+	text-align: left;
+	background: transparent;
+	border: 0;
+	border-radius: 10px;
+	cursor: pointer;
+}
+.tv2-book-head:hover {
+	color: #26241f;
+}
+.tv2-book-head:focus-visible {
+	outline: 2px solid #8a7a55;
+	outline-offset: -2px;
+}
+.tv2-book-body {
+	padding: 0 14px 10px;
+	border-top: 1px solid #ebe4d4;
+	font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+}
+.tv2-book-body .prose {
+	color: #26241f;
+}
+.tv2-book-body .prose strong {
+	font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+	font-size: 12.5px;
+	color: #5c5546;
+}

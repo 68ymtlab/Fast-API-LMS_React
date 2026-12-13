@@ -1,4 +1,4 @@
-// チューターへの1ターンの送信。進み具合（stage）と下書き（draft）を受け取りながら待つ。
+// チューターへの1ターンの送信。進み具合（stage）・下書き（draft）・先に届く確かめ済みの部分（partial）を受け取りながら待つ。
 //   POST /api/tutor/message_stream（NDJSON）。ブラウザの axios はストリームを読めないので fetch で読む。
 //   ストリームが使えない（何も届く前に 404 など）ときは POST /api/tutor/message にもどる。
 //   失敗は axios と同じ形（error.response = {status, data: {detail, code, retry_after_sec}}）で投げるので、
@@ -7,6 +7,7 @@ import axios, { getAccessTokenCached } from "@/lib/axios";
 import {
 	createNdjsonParser,
 	type TutorDraftEvent,
+	type TutorPartialEvent,
 	type TutorStageEvent,
 	type TutorStreamEvent,
 } from "@/lib/tutor/ndjson";
@@ -15,6 +16,7 @@ import config from "@/lib/utils/config";
 export type StreamHandlers = {
 	onStage?: (ev: TutorStageEvent) => void;
 	onDraft?: (ev: TutorDraftEvent) => void;
+	onPartial?: (ev: TutorPartialEvent) => void;
 };
 
 type ErrorData = {
@@ -97,6 +99,7 @@ export async function postTutorMessage<R>(
 		}
 		if (ev.type === "stage") handlers.onStage?.(ev);
 		else if (ev.type === "draft") handlers.onDraft?.(ev);
+		else if (ev.type === "partial") handlers.onPartial?.(ev);
 		return undefined;
 	};
 	try {

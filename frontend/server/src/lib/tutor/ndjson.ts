@@ -54,6 +54,14 @@ export type TutorDraftEvent = {
 	attempt?: number;
 	text?: string;
 };
+// 先に届く確かめ済みの部分（計算・教科書の該当箇所・教科書の図）。説明はこのあと done で届く
+export type TutorPartialEvent = {
+	type: "partial";
+	text_md?: string;
+	figures?: unknown[];
+	has_calc?: boolean;
+	elapsed_ms?: number;
+};
 export type TutorDoneEvent<R> = { type: "done"; response: R };
 export type TutorErrorEvent = {
 	type: "error";
@@ -66,6 +74,7 @@ export type TutorErrorEvent = {
 export type TutorStreamEvent<R> =
 	| TutorStageEvent
 	| TutorDraftEvent
+	| TutorPartialEvent
 	| TutorDoneEvent<R>
 	| TutorErrorEvent;
 

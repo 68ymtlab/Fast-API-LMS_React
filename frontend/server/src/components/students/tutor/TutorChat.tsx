@@ -60,6 +60,7 @@ import {
 	protectMath,
 	type TutorV2,
 	type V2Citation,
+	type V2Figure,
 	type V2Option,
 } from "@/lib/tutor/v2";
 import { MatrixGrid } from "./MatrixGrid";
@@ -72,7 +73,11 @@ import {
 import { SafeMathJax } from "./SafeMathJax";
 import { TextbookPageView } from "./TextbookPageView";
 import { TutorSourcePanel } from "./TutorSourcePanel";
-import { TutorV2Answer, type V2SendRequest } from "./TutorV2Answer";
+import {
+	TutorPartialAnswer,
+	TutorV2Answer,
+	type V2SendRequest,
+} from "./TutorV2Answer";
 import { TutorViz, type VizSpec } from "./TutorViz";
 import { logTutorEvent, postTutorMessage } from "./tutorStream";
 
@@ -554,6 +559,11 @@ export function TutorChat({
 	// 本文から選んだ文字をパネルにドラッグしているところ
 	const [dragOver, setDragOver] = useState(false);
 	const [sending, setSending] = useState(false);
+	// 回答を待つ間に先に届く確かめ済みの部分（計算・教科書の該当箇所・教科書の図）。説明が届くと消して本物の回答を出す
+	const [partial, setPartial] = useState<{
+		md: string;
+		figures: V2Figure[];
+	} | null>(null);
 	const [opening, setOpening] = useState(true);
 	const [choices, setChoices] = useState<{
 		kind: "diagnosis" | "clarify";
@@ -728,6 +738,7 @@ export function TutorChat({
 		) => {
 			if (sending) return;
 			setSending(true);
+			setPartial(null);
 			setError(null);
 			push({ role: "student", text: echo, ...display });
 			const controller = new AbortController();
@@ -744,7 +755,17 @@ export function TutorChat({
 						// 図の設定（本文に図を出すか・隠した図）。送信のたびに送る
 						prefs: toRequestPrefs(figPrefsStore.get()),
 					},
-					{},
+					{
+						onPartial: (ev) => {
+							if (typeof ev.text_md === "string" && ev.text_md.trim())
+								setPartial({
+									md: ev.text_md,
+									figures: (Array.isArray(ev.figures)
+										? ev.figures
+										: []) as V2Figure[],
+								});
+						},
+					},
 					controller.signal,
 				);
 				if (data.v2 && typeof data.v2 === "object") {
@@ -819,6 +840,7 @@ export function TutorChat({
 			} finally {
 				abortRef.current = null;
 				setSending(false);
+				setPartial(null);
 			}
 		},
 		[push, sending, answerLength, currentId, compact, refreshConversations],
@@ -1489,13 +1511,19 @@ export function TutorChat({
 									</p>
 								) : null}
 								{messageList}
+								{sending && partial ? (
+									<TutorPartialAnswer
+										md={partial.md}
+										figures={partial.figures}
+									/>
+								) : null}
 								{sending ? (
 									<div className="flex items-center gap-2 text-sm text-muted-foreground">
 										<span
 											aria-hidden="true"
 											className="h-2 w-2 animate-pulse rounded-full bg-primary"
 										/>
-										教科書を調べています…
+										{partial ? "説明を書いています…" : "教科書を調べています…"}
 									</div>
 								) : null}
 							</div>

@@ -6,15 +6,19 @@
 //   次の一手（チップ）は、回答の下の操作の行（TutorChat）に出す。読みやすさを優先し、本文以外は控えめにする
 //   画面は何も計算しない。応答を描画し、押されたものを送るだけ（送るのは TutorChat）。
 //   選択肢・チップ・確認問題は、いちばん新しい回答のものだけ押せる（状態が進んだ後に古い選択肢を押させない）
-import { BookOpen, Sparkles } from "lucide-react";
+import { BookOpen, ChevronRight, Sparkles } from "lucide-react";
 import { useState } from "react";
 import {
+	type AnswerSection,
 	type AnswerSegment,
+	bookMd,
+	bookSummary,
 	CONFIRM_MATRIX_DEFAULT,
 	citationLabel,
 	protectMath,
 	refAsCitation,
 	refsNotCited,
+	splitAnswerSections,
 	splitAnswerSegments,
 	splitAtStepsMark,
 	type TutorV2,
@@ -69,8 +73,8 @@ function DisplayMath({ latex }: { latex: string }) {
 	);
 }
 
-// 本文（文と図の並び）
-function AnswerBody({
+// 文と図の並び（[[fig:…]] の位置に図を置く）
+function MdWithFigures({
 	md,
 	figures,
 	turnId,
@@ -90,6 +94,135 @@ function AnswerBody({
 				),
 			)}
 		</>
+	);
+}
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+	return (
+		<div className="mb-1 text-[11.5px] leading-5 text-muted-foreground">
+			{children}
+		</div>
+	);
+}
+
+// 教科書の原文の段。最初は閉じておき、押すと開く（途中表示では開いておく：待つ間に読めるものがそれしかない）
+function BookSection({
+	md,
+	figures,
+	turnId,
+	defaultOpen,
+}: {
+	md: string;
+	figures?: V2Figure[];
+	turnId?: number | null;
+	defaultOpen: boolean;
+}) {
+	const [open, setOpen] = useState(defaultOpen);
+	const { first, more } = bookSummary(md);
+	const body = bookMd(md.replace(/^>[ \t]?/gm, "")); // 引用の印は外し、枠で示す
+	return (
+		<div className="tv2-book">
+			<button
+				type="button"
+				className="tv2-book-head"
+				aria-expanded={open}
+				onClick={() => setOpen((v) => !v)}
+			>
+				<ChevronRight
+					className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
+					aria-hidden="true"
+				/>
+				<BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+				<span className="min-w-0">
+					教科書の原文
+					{first ? `（${first}${more ? ` ほか ${more} か所` : ""}）` : ""}
+				</span>
+			</button>
+			{open ? (
+				<div className="tv2-book-body">
+					<MdWithFigures md={body} figures={figures} turnId={turnId} />
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+// 本文：出どころ（AI の説明・システムの図・システムの計算・教科書の原文）ごとに見た目を分ける
+function AnswerBody({
+	md,
+	figures,
+	turnId,
+	bookOpen = false,
+}: {
+	md: string;
+	figures?: V2Figure[];
+	turnId?: number | null;
+	bookOpen?: boolean;
+}) {
+	const secs: AnswerSection[] = splitAnswerSections(md);
+	const mixed = secs.some((x) => x.kind !== "text");
+	if (!mixed)
+		return <MdWithFigures md={md} figures={figures} turnId={turnId} />;
+	let labeled = false;
+	return (
+		<>
+			{secs.map((x, i) => {
+				const key = `${x.kind}-${i}`;
+				if (x.kind === "book")
+					return (
+						<BookSection
+							key={key}
+							md={x.md}
+							figures={figures}
+							turnId={turnId}
+							defaultOpen={bookOpen}
+						/>
+					);
+				if (x.kind === "calc")
+					return (
+						<div key={key} className="tv2-calc">
+							<SectionLabel>
+								システムの計算（数はシステムが計算して確かめた）
+							</SectionLabel>
+							<MdWithFigures md={x.md} figures={figures} turnId={turnId} />
+						</div>
+					);
+				if (x.kind === "figure")
+					return (
+						<div key={key} className="tv2-sysfig">
+							<SectionLabel>システムが描いた図</SectionLabel>
+							<MdWithFigures md={x.md} figures={figures} turnId={turnId} />
+						</div>
+					);
+				const label = labeled ? null : (
+					<SectionLabel>
+						AI の説明（教科書の箇所と計算から組み立てたもの）
+					</SectionLabel>
+				);
+				labeled = true;
+				return (
+					<div key={key}>
+						{label}
+						<MdWithFigures md={x.md} figures={figures} turnId={turnId} />
+					</div>
+				);
+			})}
+		</>
+	);
+}
+
+// 回答を待つ間に先に届く確かめ済みの部分（計算・教科書の該当箇所・教科書の図）。説明が届くと本物の回答に置き換わる
+export function TutorPartialAnswer({
+	md,
+	figures,
+}: {
+	md: string;
+	figures?: V2Figure[];
+}) {
+	return (
+		<div className="space-y-1">
+			<AnswerBody md={md} figures={figures} bookOpen />
+		</div>
 	);
 }
 
@@ -259,7 +392,12 @@ function SourceLine({
 }) {
 	const seen = new Set<string>();
 	const items = citations
-		.map((c, i) => ({ c, i, label: citationLabel(c) }))
+		// 行の頭に「教科書」と出すので、名前の頭の「教科書 」は落とす（「教科書 教科書 3.1…」にしない）
+		.map((c, i) => ({
+			c,
+			i,
+			label: citationLabel(c).replace(/^教科書\s*(?=\S)/, ""),
+		}))
 		.filter(({ label }) => {
 			if (!label || seen.has(label)) return false;
 			seen.add(label);
@@ -331,6 +469,7 @@ export function TutorV2Answer({
 	const citations = Array.isArray(v2.citations) ? v2.citations : [];
 	const refs = refsNotCited(v2.refs, citations);
 	const grounding = v2.grounding ?? null;
+	const askingConsent = (v2.options ?? []).some((o) => o.id === "outside_yes");
 
 	let body: React.ReactNode;
 	if (kind === "error") {
@@ -371,7 +510,7 @@ export function TutorV2Answer({
 			{v2.echo?.latex ? (
 				<div className="mb-3 rounded-lg border bg-muted/20 px-3.5 pt-1.5 pb-1">
 					<div className="text-[11px] leading-5 text-muted-foreground">
-						解く行列
+						{/matrix\}/.test(v2.echo.latex) ? "解く行列" : "解く問題"}
 						{v2.echo.operation_ja ? (
 							<>
 								　・　操作:{" "}
@@ -385,7 +524,8 @@ export function TutorV2Answer({
 				</div>
 			) : null}
 			{/* 教科書外のときだけ、本文の上に小さく 1 行（教科書にもとづく回答には何も付けない） */}
-			{grounding === "none" || grounding === "partial" ? (
+			{/* AI の知識で答えるか聞いている間は出さない（まだ AI は答えていない。理由は下の注意書きに出る） */}
+			{(grounding === "none" || grounding === "partial") && !askingConsent ? (
 				<p className="mb-1.5 flex items-center gap-1.5 text-[12.5px] leading-5 text-amber-800 dark:text-amber-300">
 					<Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
 					{grounding === "none"
