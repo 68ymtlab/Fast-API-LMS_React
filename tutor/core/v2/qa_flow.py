@@ -230,8 +230,59 @@ def compose(llm, question: str, answers: list[dict], facts: str, eff: str | None
 # 5. 画面の並び
 # ---------------------------------------------------------------------------
 
-def reference_md(answers: list[dict], sents: list[tuple[str, str, dict]], premise_bad: dict | None = None) -> tuple[str, list[dict]]:
-    """答えに使った教科書の文だけを、塊ごとに場所を付けて並べる（原文のまま）。前提が成り立たない塊には注意を添える。"""
+MAX_BOOK_FIGS = 2  # 教科書の該当箇所に添える教科書の図の上限（回答全体で）
+_IMG_REF = re.compile(r"!\[[^\]]*\]\(([^)]*)\)|\(?(images/[^)\s]+)\)?")
+
+
+def _unit_figures(r: dict, unit_sents: list[str], cited_idx: list[int], hidden: set | frozenset) -> list[dict]:
+    """使った文、またはその前後 1 文の中で参照されている教科書の図（回答に入れてよいものだけ、出てくる順）。"""
+    near = {j for i in cited_idx for j in (i - 1, i, i + 1) if 0 <= j < len(unit_sents)}
+    text = "\n".join(unit_sents[j] for j in sorted(near))
+    out = []
+    for f in r.get("figures") or []:
+        if f.get("inline_ok") and f["id"] not in hidden and f.get("path") and f["path"] in text:
+            out.append(f)
+    return out
+
+
+def _clean_img_refs(text: str, shown: dict[str, str]) -> str:
+    """原文の図の参照（images/…）を、表示する図なら「（下の図）」、そうでなければ「（教科書の図）」にする。"""
+    def repl(m: re.Match) -> str:
+        path = m.group(1) or m.group(2) or ""
+        return "（下の図）" if path in shown else "（教科書の図）"
+    return _IMG_REF.sub(repl, text or "")
+
+
+QUOTE_GAP = "（中略）"
+# 文の終わりが「…平面の方程式は」のように前置きで、続きの式が次の文になっているもの
+_LEAD_IN = re.compile(r"(は|が|を|に|で|と|の|，|,|：|:)\s*$")
+
+
+def _with_continuations(all_sents: list[str], idx: list[int], limit: int = 2) -> list[int]:
+    """使った文の番号に、前置きで終わる文の続き（次の文、最大 limit 文）と、使った文の直前の前置きの文を足す。
+    続きを落として離れた文をつなぐと、教科書に無い主張になった：「(p,q,r) を通り (a,b,c) を法線ベクトルとする平面の方程式は」
+    のあとに、原点を通る場合の式 ax+by+cz=0 が続いて表示された（画面の確認 i295）。"""
+    out = set(idx)
+    for i in idx:
+        if i > 0 and _LEAD_IN.search(_strip_md(all_sents[i - 1])):
+            out.add(i - 1)  # 式だけを使ったときは、その式の前置きの文も出す（何の式かが分かるように）
+        j = i
+        while j + 1 < len(all_sents) and j - i < limit and _LEAD_IN.search(_strip_md(all_sents[j])):
+            j += 1
+            out.add(j)
+    return sorted(out)
+
+
+def _strip_md(s: str) -> str:
+    return re.sub(r"[*_>\s]+$", "", s or "")
+
+
+def reference_md(answers: list[dict], sents: list[tuple[str, str, dict]], premise_bad: dict | None = None, *,
+                 figures: bool = False, hidden: set | frozenset = frozenset(),
+                 fig_out: list | None = None) -> tuple[str, list[dict]]:
+    """答えに使った教科書の文だけを、塊ごとに場所を付けて並べる（原文のまま）。前提が成り立たない塊には注意を添える。
+    figures=True なら、使った文（と前後 1 文）が参照している教科書の図を、その塊の引用の直後に [[fig:F..]] で添え、
+    fig_out に画面に渡す形で足す（図はコードが選ぶ。モデルには選ばせない）。原文の図の参照（images/…）は文にする。"""
     from . import cite
 
     used = []
@@ -241,26 +292,106 @@ def reference_md(answers: list[dict], sents: list[tuple[str, str, dict]], premis
                 used.append(c)
     by_unit: dict[str, list[str]] = {}
     unit_of: dict[str, dict] = {}
+    unit_all: dict[str, list[str]] = {}
+    unit_idx: dict[str, list[int]] = {}
     for sid, s, r in sents:
+        uid = sid.rsplit("-", 1)[0]
+        unit_all.setdefault(uid, []).append(s)
         if sid in used:
-            uid = sid.rsplit("-", 1)[0]
             by_unit.setdefault(uid, []).append(s)
+            unit_idx.setdefault(uid, []).append(len(unit_all[uid]) - 1)
             unit_of[uid] = r
+    for uid in by_unit:  # 前置きで終わる文は続きの文（式）まで、離れた文の間には（中略）を入れる
+        idx = _with_continuations(unit_all[uid], unit_idx[uid])
+        unit_idx[uid] = idx
+        ss = []
+        for k, i in enumerate(idx):
+            if k and i > idx[k - 1] + 1:
+                ss.append(QUOTE_GAP)
+            ss.append(unit_all[uid][i])
+        by_unit[uid] = ss
     parts, blocks = [], []
+    n_figs = 0
     for uid, ss in by_unit.items():
         r = unit_of[uid]
         where = cite.place(cite.locate(r)) or ""
         note = (premise_bad or {}).get(uid)
-        lines = [f"**教科書の原文**（{where}）" if where else "**教科書の原文**", ""] + "\n\n".join(ss).split("\n")
+        figs = []
+        if figures:
+            figs = _unit_figures(r, unit_all[uid], unit_idx[uid], hidden)[:max(0, MAX_BOOK_FIGS - n_figs)]
+            n_figs += len(figs)
+        shown = {f["path"]: f["id"] for f in figs}
+        body = _clean_img_refs("\n\n".join(ss), shown)
+        lines = [f"**教科書の原文**（{where}）" if where else "**教科書の原文**", ""] + body.split("\n")
         if r.get("errata"):
             lines += ["", SA.MSG_ERRATA]
         md = "\n".join(("> " + ln) if ln.strip() else ">" for ln in lines)
         if note:
             md = f"（この行列には当てはまりません：{note}）\n\n" + md
+        if figs:
+            md += "\n\n" + "\n\n".join(f"[[fig:{f['id']}]]" for f in figs)
+            if fig_out is not None:
+                fig_out += [{"id": f["id"], "src": f["path"], "caption": f["caption"], "uid": uid,
+                             "where": cite.place(cite.locate(r), with_label=True)} for f in figs]
         parts.append(md)
         blocks.append({"kind": "reference", "md": md, "uid": uid, "where": where, "verified": True,
-                       **({"note": note} if note else {})})
+                       **({"note": note} if note else {}), **({"figures": [f["id"] for f in figs]} if figs else {})})
     return "\n\n".join(parts), blocks
+
+
+# ---------------------------------------------------------------------------
+# システムが描く図（figplan）と、次の質問の候補。どちらもコードが決め、モデルの文は使わない
+# ---------------------------------------------------------------------------
+
+HEAD_FIG = "**システムが描いた図**"
+
+
+def figure_md(plan: dict) -> str:
+    """テンプレートの図の段（見出し → 見るポイント → 図 → 分かること）。前後の文は図のデータからコードが作った定型文。"""
+    return f"{HEAD_FIG}\n\n{plan['default_before']}\n\n[[fig:{plan['id']}]]\n\n{plan['default_after']}"
+
+
+def _sub_name(name: str) -> str:
+    return re.sub(r"\s*[（(][^）)]*[A-Za-z][^）)]*[）)]\s*$", "", name or "").strip()
+
+
+def next_steps(uids: list[str]) -> list[dict]:
+    """答えに使った最初の塊の前後の項目（教科書の並び、同じ章の中）を、次の質問の候補にする。
+    [{"id": "ask:prev"|"ask:next", "label", "text"}]。塊の一覧が無ければ []。"""
+    from . import units as UN
+
+    if not uids:
+        return []
+    try:
+        d = UN.data()
+    except Exception:  # noqa: BLE001
+        return []
+    order = list(d["order"])
+    if uids[0] not in d["loc"] or uids[0] not in order:
+        return []
+
+    def key(uid: str):
+        loc = d["loc"][uid]
+        name = _sub_name(loc.get("sub") or loc.get("sec_title") or "")
+        if name.startswith(("（", "(")):  # 「（2.2の導入）」のような見出しの無い塊は、節の題名で示す（ボタンに番号だけが出ていた）
+            name = _sub_name(loc.get("sec_title") or "")
+        return (loc.get("sec_no"), name)
+
+    i = order.index(uids[0])
+    here = key(uids[0])
+    out = []
+    for step, cid, head in ((-1, "ask:prev", "前の項目"), (1, "ask:next", "次の項目")):
+        j = i
+        while 0 <= j + step < len(order):
+            j += step
+            if d["loc"][order[j]].get("chapter") != d["loc"][uids[0]].get("chapter"):
+                break  # 章をまたがない（別の章の話題は、次に学ぶ内容とは限らない）
+            k = key(order[j])
+            if k != here and k[1]:
+                name = k[1]
+                out.append({"id": cid, "label": f"{head}：{name}", "text": f"「{name}」について教えてください。"})
+                break
+    return out
 
 
 def unit_premise_failures(sents: list[tuple[str, str, dict]], question: str) -> dict[str, str]:

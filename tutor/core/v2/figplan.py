@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from fractions import Fraction
 
+from calc import parse_text as PT
 from calc.engine import compute_direct
 from calc.schema import ExtractedProblem
 
@@ -29,6 +30,7 @@ DEFAULTS = {
     "linmap": ([["2", "1"], ["1", "2"]], "例の行列"),
     "linmap_neg": ([["1", "2"], ["2", "1"]], "例の行列（det が負）"),
     "linmap_zero": ([["1", "2"], ["2", "4"]], "例の行列（det が 0）"),
+    "linmap_rot": ([["0", "-1"], ["1", "0"]], "例の行列（90° の回転）"),
     "solve": ([["1", "1", "3"], ["1", "-1", "1"]], "例の連立方程式"),
     "solve_none": ([["1", "1", "1"], ["2", "2", "3"]], "例の連立方程式（解なし）"),
     "solve_inf": ([["1", "1", "1"], ["2", "2", "2"]], "例の連立方程式（解が無数）"),
@@ -40,7 +42,8 @@ _EIGEN_NO = re.compile(r"展開|因数分解|固有多項式の(計算|求め)|3
 _DET = re.compile(r"行列式|det")
 _DET_MEANING = re.compile(r"意味|符号|負|マイナス|ゼロ|[=＝]\s*0|0\s*に(なる|なっ)|0だと|0の|面積|向き|裏返|つぶ|なぜ|どういう|何を表")
 # 「零行列って」「単位行列とは」などの名前の質問は除く（名前の前に漢字が付くもの）
-_LINMAP = re.compile(r"1\s*次変換|一次変換|線形変換|線形写像|(?<![零単位対称転置正方逆拡大係数三角対角])行列(って|とは|の意味|は何|が表|で何|をかけ)|"
+_ROTATE = re.compile(r"回転(行列|移動|変換|の行列|させる行列|を表す)")
+_LINMAP = re.compile(r"1\s*次変換|一次変換|線形変換|線形写像|回転(行列|移動|変換|の行列|させる行列|を表す)|(?<![零単位対称転置正方逆拡大係数三角対角])行列(って(?!こと)|とは|の意味|は何|が表|で何|をかけ)|"
                      r"行列の列|変換(って|とは)")
 _DET_PROC = re.compile(r"計算|求め方|求める|サラス|余因子|展開|手順|やり方")
 _SOLVE = re.compile(r"連立|解(なし|が?ない|が無い|が?無数|が?無限|の個数|がいくつ|が1つ|が一つ|がただ)|一意|平行|掃き出し法(って|で|は)|"
@@ -51,6 +54,8 @@ _SOLVE_NO = re.compile(r"3\s*元|３元|未知数が?3|3\s*つの未知数|逆�
 def _topic(question: str, results: list[dict] | None) -> str | None:
     q = question or ""
     secs = {(r.get("sec_no") or "") for r in (results or [])[:3]}
+    if _EIGEN.search(q) and _ROTATE.search(q):  # 回転の固有値（実数の固有ベクトルがない）に例の行列の図は合わない
+        return None
     if _EIGEN.search(q) and not _EIGEN_NO.search(q):
         return "eigen"
     if _SOLVE.search(q) and not _SOLVE_NO.search(q):
@@ -100,7 +105,7 @@ def eigen_plan(A: list[list[str]], where: str) -> dict | None:
             "default_after": f"{learn}です。"}
 
 
-def linmap_plan(A: list[list[str]], where: str) -> dict | None:
+def linmap_plan(A: list[list[str]], where: str, rot_deg: int | None = None) -> dict | None:
     if len(A) != 2 or len(A[0]) != 2:
         return None
     r = compute_direct(ExtractedProblem(operation="det", matrices={"A": A}))
@@ -118,10 +123,20 @@ def linmap_plan(A: list[list[str]], where: str) -> dict | None:
     else:
         look = f"E から{M}へ変わるとき、正方形が最後に線につぶれるところ"
         learn = f"{M}の行列式は 0 で、図形は線につぶれ、面積が 0 になる（もとに戻せないので逆行列がない）"
+    if rot_deg is not None:  # 回転の行列（DEFAULTS の値だけ。cos・sin の値はここで確かめる）
+        import math
+        c, s_ = round(math.cos(math.radians(rot_deg))), round(math.sin(math.radians(rot_deg)))
+        if [[Fraction(x) for x in row] for row in A] != [[c, -s_], [s_, c]] or d != 1:
+            return None
+        look = f"{M}で、正方形と F の字が原点のまわりに左回りに {rot_deg}° 回るところ"
+        learn = f"{M}は原点のまわりの {rot_deg}° の回転を表す行列で、回しても形と面積は変わらず、行列式は 1"
     fig = FT.linmap(A, "minimal")
     nums = [x for row in A for x in row] + [str(d), str(abs(d))]
     cap = f"{_mtext(A)}、det A = {_num(d)}。E から A へ少しずつ変えて、正方形の形と det（面積の倍率）の変化を見る図。"
-    return {"template": "linmap", "data": {"A": A, "det": str(d)}, "svg": fig["svg"], "caption": cap,
+    if rot_deg is not None:
+        cap = f"{_mtext(A)}、det A = 1。回す角度を 0° から {rot_deg}° まで少しずつ増やして、正方形と F の字が回る様子を見る図。"
+    data = {"A": A, "det": str(d)} | ({"rot_deg": rot_deg} if rot_deg is not None else {})
+    return {"template": "linmap", "data": data, "svg": fig["svg"], "caption": cap,
             "look": look, "learn": learn, "where": f"システムが描いた図（{where}）",
             "keys_look": ["面積", "変形", "裏返", "つぶ", "F"], "keys_learn": ["det", "行列式", "面積"], "nums": nums,
             "default_before": f"下の図では、{look}を見てください。",
@@ -187,6 +202,31 @@ def _from_example(topic: str, ex: dict | None):
     return None
 
 
+# 質問に具体的な式・数がある（「2x+3y=0」「1+i」「c1a1+…=0」「[[2,5],[…]]」）。例の行列の図は、学生の式と別物になる
+_CONCRETE = re.compile(r"\d\s*[a-zA-Z]\s*[+\-−=]|[a-zA-Z\d]\s*=\s*[−\-]?\d|\[\[|\d\s*[+\-−]\s*\d*\s*i(?![a-zA-Z])")
+# 「x=y=0 以外に解がない」は解が1つの話（「解がない」で解なしの図を出していた：hv60 の i134）
+_ONLY_SOL = re.compile(r"以外(に|の)解(が|は)?(ない|無い|存在しない|をもたない|を持たない)")
+
+
+def _own_example(topic: str, question: str):
+    """質問に書かれた式・行列で描く（2×2 の行列、未知数 x・y の式 2 本のときだけ）。描けなければ None。"""
+    q = question or ""
+    if topic == "solve":
+        norm = PT.normalize_text(q)
+        ms = list(PT._EQ_RE.finditer(norm))
+        if len(ms) < 2 or norm[ms[0].end():ms[1].start()].strip(" ,，、と及びおよび　") != "":
+            return None
+        got = PT.parse_equations(norm[ms[0].start():ms[1].end()])
+        if not got or got[2] != ["x", "y"]:
+            return None
+        A, b, _v = got
+        return solve_plan([row + [bb] for row, bb in zip(A, b)], "質問の連立方程式")
+    mats = PT.parse_matrices(q)
+    if len(mats) == 1 and len(mats[0]) == 2 and all(len(r) == 2 for r in mats[0]):
+        return eigen_plan(mats[0], "質問の行列") if topic == "eigen" else linmap_plan(mats[0], "質問の行列")
+    return None
+
+
 def _is_exercise(plan: dict) -> bool:
     from . import exercise_hint as EH
 
@@ -204,17 +244,23 @@ def select(question: str, results: list[dict] | None, ex: dict | None = None,
     if not topic or f"T:{topic}" in hidden:
         return None
     plan = _from_example(topic, ex)
+    if plan is None and ex is None:
+        plan = _own_example(topic, question)
+        if plan is None and _CONCRETE.search(re.sub(r"(?<![\w.])0\s*[=＝]\s*[01](?![\w.])", " ", question or "")):  # 「0 = 0」「0 = 1」は話題の言葉
+            return None  # 学生の式と別の例で描くと、取り違える
     if plan is None:
         q = question or ""
         if topic == "eigen":
             plan = eigen_plan(*DEFAULTS["eigen"])
         elif topic == "linmap":
-            key = "linmap_neg" if re.search(r"負|マイナス|裏返|向き", q) else (
+            key = "linmap_rot" if _ROTATE.search(q) else "linmap_neg" if re.search(r"負|マイナス|裏返|向き", q) else (
                 "linmap_zero" if re.search(r"ゼロ|[=＝]\s*0|0\s*に|0だと|0の|つぶ|逆行列が?(ない|無い)", q) else "linmap")
-            plan = linmap_plan(*DEFAULTS[key])
+            plan = linmap_plan(*DEFAULTS[key], rot_deg=90 if key == "linmap_rot" else None)
         elif topic == "solve":
-            key = "solve_none" if re.search(r"解(なし|が?ない|が無い)|平行", q) else (
-                "solve_inf" if re.search(r"無数|無限|重な", q) else "solve")
+            # 学生の言葉（「解なしだよね？」）より、式の形（0 = 0）と「〜以外に解がない」を先に見る
+            key = ("solve_inf" if re.search(r"0\s*[=＝]\s*0|無数|無限|重な", q) else
+                   "solve" if _ONLY_SOL.search(q) else
+                   "solve_none" if re.search(r"解(なし|が?ない|が無い)|平行", q) else "solve")
             plan = solve_plan(*DEFAULTS[key])
     if plan and _is_exercise(plan):  # 演習の行列の図は出さない（固有値などが見えてしまう）
         plan = None

@@ -512,3 +512,143 @@ class FirstTopTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# 図と次の質問の候補（qa の流れに戻した機能）。作り物の塊と図（教科書の文・図ではない）
+UF = [
+    {"uid": "Q1", "kind": "説明", "chapter": "第9章", "section": "9.1　テストの節", "subsection": "前の項目名（previous）",
+     "text": "前の項目の文 PPP．"},
+    {"uid": "Q2", "kind": "定理", "chapter": "第9章", "section": "9.1　テストの節", "subsection": "固有値の項目",
+     "text": "一つ目の文 AAA．\n\n(images/test/fig_a.png)\n\n二つ目の文 BBB．三つ目の文 CCC．四つ目の文 DDD．\n\n(images/test/fig_b.png)"},
+    {"uid": "Q3", "kind": "説明", "chapter": "第9章", "section": "9.1　テストの節", "subsection": "次の項目名", "text": "次の項目の文 NNN．"},
+    {"uid": "Q4", "kind": "説明", "chapter": "第10章", "section": "10.1　別の章", "subsection": "別の章の項目", "text": "別の章 XXX．"},
+]
+FIGS = [{"id": "F90", "uid": "Q2", "path": "images/test/fig_a.png", "caption": "図 A の説明", "inline_ok": True},
+        {"id": "F91", "uid": "Q2", "path": "images/test/fig_b.png", "caption": "図 B の説明", "inline_ok": True}]
+ANS_F = {"answers": [{"id": "Q1", "answer": "BBB です。", "cite": ["Q2-3"], "calc": False, "silent": False}]}
+
+
+class FigureChipUnitTests(unittest.TestCase):
+    def setUp(self):
+        units.set_data(UF, FIGS)
+        cite.set_index({"entities": {}, "labels": []})
+
+    def tearDown(self):
+        units.set_data(None)
+        cite.set_index(None)
+
+    def test_reference_adds_only_figures_next_to_used_sentences(self):
+        sents = QA.sentences([units.result("Q2", 0.9)])
+        figs: list = []
+        md, blocks = QA.reference_md(ANS_F["answers"], sents, figures=True, fig_out=figs)
+        # 使った文（Q2-3：BBB）の前の文が図 A の参照。図 B は離れているので添えない
+        self.assertEqual([f["id"] for f in figs], ["F90"])
+        self.assertIn("[[fig:F90]]", md)
+        self.assertNotIn("F91", md)
+        self.assertNotIn("images/", md)
+        self.assertEqual(blocks[0]["figures"], ["F90"])
+        # 設定で図を入れないとき・隠した図は添えない。原文の図の参照も文にする
+        md2, _ = QA.reference_md(ANS_F["answers"], sents, figures=False)
+        self.assertNotIn("[[fig:", md2)
+        self.assertNotIn("images/", md2)
+        md3, _ = QA.reference_md(ANS_F["answers"], sents, figures=True, hidden={"F90"})
+        self.assertNotIn("[[fig:", md3)
+
+    def test_cited_figure_sentence_is_replaced(self):
+        sents = QA.sentences([units.result("Q2", 0.9)])
+        ans = [{"cite": ["Q2-2", "Q2-3"]}]  # 図の参照そのものの文も使った
+        figs: list = []
+        md, _ = QA.reference_md(ans, sents, figures=True, fig_out=figs)
+        self.assertIn("（下の図）", md)
+        self.assertNotIn("images/", md)
+
+    def test_next_steps_stay_in_chapter(self):
+        self.assertEqual([(c["id"], c["label"]) for c in QA.next_steps(["Q2"])],
+                         [("ask:prev", "前の項目：前の項目名"), ("ask:next", "次の項目：次の項目名")])
+        self.assertEqual([c["id"] for c in QA.next_steps(["Q3"])], ["ask:prev"])  # 次は別の章なので出さない
+        self.assertEqual(QA.next_steps([]), [])
+        self.assertEqual(QA.next_steps(["NOPE"]), [])
+
+    def test_intro_unit_chip_uses_section_title(self):
+        # 「（9.1の導入）」のような見出しの無い塊は、節の題名で示す（ボタンに「（2.2の導入）」と出ていた）
+        uf = [dict(UF[0], subsection="（9.1の導入）")] + UF[1:]
+        units.set_data(uf, FIGS)
+        labels = [c["label"] for c in QA.next_steps(["Q2"])]
+        self.assertEqual(labels[0], "前の項目：テストの節")
+
+
+@mock.patch.dict(os.environ, {"TUTOR_FLOW": "qa", "TUTOR_PLAN": "0", "TUTOR_VERIFY": "0", "TUTOR_VERDICT": "0",
+                              "TUTOR_CONTRAST": "0", "TUTOR_STRICT_ANSWER": "0"})
+class FigureChipFlowTests(unittest.TestCase):
+    def setUp(self):
+        units.set_data(UF, FIGS)
+        cite.set_index({"entities": {}, "labels": []})
+
+    def tearDown(self):
+        units.set_data(None)
+        cite.set_index(None)
+
+    class S:
+        def search(self, query, top_k=5, **kw):
+            return {"results": [units.result("Q2", 0.9)], "context": ""}
+
+    def _run(self, text, state=None, req=None):
+        llm = FakeLLM(classify=classify_json(goal="concept", search_query="テスト"), answerable=_aj("full"),
+                      qa_subs=json.dumps({"subs": [{"ask": 1, "q": "小問1"}]}, ensure_ascii=False),
+                      concept_terms='{"terms": []}')
+        events: list = []
+        with mock.patch("v2.thinkcall.json_obj", return_value=ANS_F), mock.patch("v2.thinkcall.text", return_value="BBB です。"):
+            resp, st = handle_turn(state or {}, req or {"text": text}, deps(llm, self.S()), on_progress=events.append)
+        return resp, st, events
+
+    def test_template_figure_book_figure_and_chips(self):
+        resp, st, events = self._run("固有ベクトルってどういう意味？")
+        t = resp["text_md"]
+        # 説明 → システムが描いた図（定型の前後の文）→ 教科書の該当箇所（教科書の図つき）
+        self.assertLess(t.index("BBB です。"), t.index(QA.HEAD_FIG))
+        self.assertLess(t.index(QA.HEAD_FIG), t.index(QA.HEAD_REF))
+        self.assertIn("[[fig:T1]]", t)
+        self.assertIn("[[fig:F90]]", t.split(QA.HEAD_REF)[1])
+        ids = [f["id"] for f in resp["figures"]]
+        self.assertEqual(ids, ["F90", "T1"])
+        self.assertEqual(resp["figures"][1]["template"], "eigen")
+        self.assertIn("figure", [b["kind"] for b in resp["blocks"]])
+        part = next(e for e in events if e.get("type") == "partial")
+        self.assertEqual([f["id"] for f in part["figures"]], ["F90"])
+        self.assertEqual([c["id"] for c in resp["chips"]], ["ask:prev", "ask:next"])
+        # 候補を押すと、その文を質問として同じ流れで答える
+        resp2, st2, _ = self._run("", state=st, req={"choice_id": "ask:next"})
+        self.assertEqual(resp2.get("flow"), "qa")
+        self.assertIn("「次の項目名」について教えてください。", st2["history"][-2]["text"])
+
+    def test_no_figures_when_turned_off(self):
+        resp, _, _ = self._run_prefs()
+        self.assertNotIn("[[fig:", resp["text_md"])
+        self.assertEqual(resp["figures"], [])
+
+    def _run_prefs(self):
+        return self._run("", req={"text": "固有ベクトルってどういう意味？", "prefs": {"inline_figures": False}})
+
+    def test_no_template_figure_for_other_topics(self):
+        resp, _, _ = self._run("定理の条件は何？")
+        self.assertNotIn(QA.HEAD_FIG, resp["text_md"])
+
+
+class QuoteContinuationTests(unittest.TestCase):
+    """引用で、前置きで終わる文の続きの式を落とさない・離れた文の間に（中略）を入れる（作り物の文。教科書の文ではない）。"""
+
+    def test_lead_in_sentence_keeps_its_formula_and_formula_keeps_its_lead_in(self):
+        ss = ["条件 X をみたす式は", "$f = 1$ (9.7)", "特に，別の場合の式は", "$g = 0$", "となる．", "関係のない文 ZZZ．"]
+        self.assertEqual(QA._with_continuations(ss, [0, 3]), [0, 1, 2, 3])
+        self.assertEqual(QA._with_continuations(ss, [5]), [5])
+
+    def test_gap_marker_between_distant_sentences(self):
+        units.set_data([{"uid": "Q9", "kind": "説明", "chapter": "第9章", "section": "9.1　テストの節", "subsection": "項目",
+                         "text": "一つ目の文 AAA．二つ目の文 BBB．三つ目の文 CCC．"}], [])
+        cite.set_index({"entities": {}, "labels": []})
+        sents = QA.sentences([units.result("Q9", 0.9)])
+        ids = [sid for sid, _s, _r in sents]
+        md, _ = QA.reference_md([{"cite": [ids[0], ids[-1]]}], sents)
+        self.assertIn(QA.QUOTE_GAP, md)
+        self.assertIn("AAA", md)
+        self.assertNotIn("BBB", md)

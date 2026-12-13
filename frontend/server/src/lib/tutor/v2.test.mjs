@@ -198,6 +198,11 @@ test("数式の中のバックスラッシュだけを二重にする", () => {
 	assert.equal(protectMath("a \\ b $x \\\\ y$"), "a \\ b $x \\\\\\\\ y$");
 });
 
+test("数式の中の _ * ~ < は Markdown に読まれないようにエスケープする（式の外はそのまま）", () => {
+	assert.equal(protectMath("_a_ $a_{1}\\tilde{a}_{1}$"), "_a_ $a\\_{1}\\\\tilde{a}\\_{1}$");
+	assert.equal(protectMath("$x<y, a*b$"), "$x\\<y, a\\*b$");
+});
+
 test("本文の参照は、出典にある塊を除いて出す", () => {
 	const refs = [
 		{ label: "例題2.4", uid: "V0068" },

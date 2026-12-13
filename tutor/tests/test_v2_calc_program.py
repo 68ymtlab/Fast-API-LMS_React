@@ -245,3 +245,32 @@ class DisplayTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CheckLineTests(unittest.TestCase):
+    def test_compound_answer_is_not_printed_in_the_check_line(self):
+        # (除く値, 逆行列) を並べると「a=−1 のときの逆行列」と読めた（画面の確認 i178）
+        show = C._display({"steps": [], "env": {}, "final": (sp.Integer(-1), sp.Matrix([[1, 0], [0, 1]]))})
+        self.assertTrue(show["final_compound"])
+        self.assertEqual(C._check_text(show), "別の組み立ての計算でも同じ答えになる")
+
+    def test_simple_answer_keeps_the_value(self):
+        show = C._display({"steps": [], "env": {}, "final": sp.Integer(5)})
+        self.assertIn("$5$", C._check_text(show))
+
+
+class MixedAnswerTests(unittest.TestCase):
+    def test_value_and_matrix_pair_is_not_printed_as_the_answer(self):
+        # (−1, 逆行列) を「条件と逆行列は (−1, …)」と出すと、a=−1 で逆行列をもつと読めた（画面の確認 i178）
+        a = sp.Symbol("a")
+        M = sp.Matrix([[1, a], [0, 1]])
+        run = {"steps": [{"label": "行列式", "name": "D", "expr": "a + 1"}, {"label": "まとめ", "name": "R", "expr": "(-1, Minv)"}],
+               "env": {"D": a + 1, "R": (sp.Integer(-1), M)}, "final": (sp.Integer(-1), M)}
+        show = C._display(run)
+        self.assertTrue(show["final_mixed"])
+        self.assertEqual([s["name"] for s in show["steps"]], ["D"])
+        tool = C._tool({"quantity": "逆行列"}, show, "A の逆行列", {})
+        self.assertNotIn("-1", tool.answer)
+        self.assertEqual(tool.check, "別の組み立ての計算でも同じ答えになる")
+        self.assertTrue(C._mixed(([sp.Integer(-1)], M)))  # 解の一覧と行列の組
+        self.assertFalse(C._mixed((sp.Integer(1), sp.Integer(2))))

@@ -316,7 +316,8 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
     st = ctx.state
     st["turn"] = int(st.get("turn", 0)) + 1
     st["last_kind"] = resp["kind"]
-    user_txt = req.get("text") or req.get("answer") or req.get("choice_id") or ("[matrix]" if req.get("matrix") else "")
+    user_txt = (getattr(ctx, "chip_text", None) or req.get("text") or req.get("answer") or req.get("choice_id")
+                or ("[matrix]" if req.get("matrix") else ""))
     hist = list(st.get("history") or [])
     hist.append({"role": "user", "text": str(user_txt)[:300]})
     hist.append({"role": "assistant", "kind": resp["kind"], "text": resp.get("text_md", "")[:300]})
@@ -403,6 +404,12 @@ def _handle_choice(ctx: Ctx, choice: str, text: str) -> dict:
             return _clarify_choice(ctx, lc, opt, omakase=False)
     if choice in ("outside_yes", "outside_no"):
         return _consent_choice(ctx, choice == "outside_yes")
+    if choice.startswith("ask:"):  # qa の回答の「前の項目／次の項目」：書かれた質問として同じ流れで答える
+        q = (st.get("qa_next") or {}).get(choice)
+        if q:
+            st["pending"] = None
+            ctx.chip_text = q
+            return _route_text(ctx, q)
     if choice in ("more_detail", "shorter"):
         return _regenerate(ctx, "detail" if choice == "more_detail" else "shorter")
     if choice == "figure":
@@ -1220,12 +1227,16 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         retry_info["ms"] = int((time.monotonic() - t0) * 1000)
         info["retry"] = retry_info
     info["answers"] = [{k: a.get(k) for k in ("ask", "q", "answer", "cite", "silent")} for a in answers]
-    ref_md, ref_blocks = QA.reference_md(answers, sents)
+    # 教科書の図：使った文（と前後 1 文）が参照している図を、その引用の直後に添える（コードが選ぶ。学生の「図を入れない」設定に従う）
+    book_figs: list[dict] = []
+    ref_md, ref_blocks = QA.reference_md(answers, sents, figures=ctx.inline_figures(), hidden=ctx.hidden_figures(),
+                                         fig_out=book_figs)
     verified_parts = [x for x in [(QA.HEAD_CALC + "\n\n" + calc_md) if calc_md else "", code_md, premise_md] if x]
     tail = "\n\n".join(verified_parts + ([QA.HEAD_REF + "\n\n" + ref_md] if ref_md else []))
     if ctx.on_progress and tail:  # 計算と教科書の該当箇所を先に見せる（説明はこのあと）
         try:
-            ctx.on_progress({"type": "partial", "text_md": tail, "elapsed_ms": int((time.monotonic() - ctx.t0) * 1000)})
+            ctx.on_progress({"type": "partial", "text_md": tail, "figures": book_figs, "has_calc": bool(calc_md or code_md),
+                             "elapsed_ms": int((time.monotonic() - ctx.t0) * 1000)})
         except Exception:  # noqa: BLE001
             pass
     with ctx.timer("qa_compose"):
@@ -1297,7 +1308,19 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     if ask_data:
         expl = (expl.rstrip() + "\n\n" + QA.MSG_ASK_DATA).strip()
         info["asked_for_data"] = True
+    # システムが描く図（固有ベクトル・1次変換・連立方程式）：使うかどうか、行列、前後の文はすべてコードが決める（モデルの文は使わない）。
+    # 学生の問題の計算を付けるときは出さない（前の流れと同じ：別の例の図と計算が並ぶと混ざる）
+    fplan = None
+    if ctx.inline_figures() and route in ("concept", "procedure", "reason") and not (tools or support):
+        try:
+            fplan = FP.select(question, results, None, ctx.hidden_figures())
+        except Exception as exc:  # noqa: BLE001 - 図が作れなくても回答は返す
+            ctx.debug.setdefault("warnings", []).append(f"figure plan failed: {type(exc).__name__}: {exc}"[:200])
+    fig_md = QA.figure_md(fplan) if fplan else ""
+    info["figures"] = {"book": [f["id"] for f in book_figs], "template": fplan["template"] if fplan else None}
     blocks = [{"kind": "explanation", "md": expl, "verified": False, "source": "textbook_subanswers"}]
+    if fig_md:
+        blocks.append({"kind": "figure", "md": fig_md, "verified": True, "source": "code"})
     if infer:
         blocks.append({"kind": "inferred", "md": infer, "verified": False})
         info["inferred"] = True
@@ -1323,7 +1346,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
             ctx.state["pending"] = {"type": "outside_consent", "question": question}
     blocks += ref_blocks
     text = "\n\n".join(x for x in [expl, (QA.INFER_HEAD + "\n\n" + infer) if infer else "",
-                                   (QA.LABEL_OUTSIDE + "\n\n" + outside_md) if outside_md else "", tail] if x)
+                                   (QA.LABEL_OUTSIDE + "\n\n" + outside_md) if outside_md else "", fig_md, tail] if x)
     tier = "textbook" if any(a.get("cite") for a in answers) else ("computed" if calc_md or code_md else "unverified")
     used_uids = list(dict.fromkeys(b["uid"] for b in ref_blocks))
     used_refs = [i + 1 for i, r in enumerate(results) if (r.get("uid") or r.get("entity_id")) in used_uids]
@@ -1333,7 +1356,12 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     if mode == "partial" and not notice:
         notice = MSG_PARTIAL_GENERIC
     ctx.state["last_answer"] = None  # 書き直し（もっと詳しく）は、小問の答えの外に出るので使わない
-    resp = ctx.response("answer", text, citations=cites, notice=notice, options=options, chips=[],
+    # 次の質問の候補：答えに使った教科書の項目の前後（押すと、その文を新しい質問として同じ流れで答える）
+    steps = QA.next_steps(used_uids) if not options else []
+    ctx.state["qa_next"] = {c["id"]: c["text"] for c in steps}
+    figs = book_figs + ([FP.public(fplan)] if fplan else [])
+    resp = ctx.response("answer", text, citations=cites, notice=notice, options=options,
+                        chips=[{"id": c["id"], "label": c["label"]} for c in steps], figures=figs,
                         grounding={"full": "textbook", "partial": "partial", "none": "none"}[mode])
     resp.update(tier=tier, blocks=blocks, flow="qa")
     return resp

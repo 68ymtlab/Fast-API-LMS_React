@@ -427,7 +427,11 @@
     const detStr = data && data.det != null && Number.isFinite(detGiven) ? disp(data.det) : fmt(detA, 4);
     const singular = Math.abs(detA) < 1e-9;
     const reduce = reducedMotion();
-    const Mt = (t) => [1 + (A[0] - 1) * t, A[1] * t, A[2] * t, 1 + (A[3] - 1) * t];
+    // 回転の図（data.rot_deg）は角度を少しずつ増やす。E と A を直線でつなぐと途中で縮んで見える
+    const rot = data && data.rot_deg != null && Number.isFinite(+data.rot_deg) ? (+data.rot_deg * Math.PI) / 180 : null;
+    const Mt = rot != null
+      ? (t) => [Math.cos(rot * t), -Math.sin(rot * t), Math.sin(rot * t), Math.cos(rot * t)]
+      : (t) => [1 + (A[0] - 1) * t, A[1] * t, A[2] * t, 1 + (A[3] - 1) * t];
     const detAt = (t) => { const M = Mt(t); return M[0] * M[3] - M[1] * M[2]; };
     // det(M(t)) = 1 + q t + p t²。0 < t < 1 の根で止まる（det A < 0 なら必ず1つある）
     const p2 = (A[0] - 1) * (A[3] - 1) - A[1] * A[2], q1 = A[0] + A[3] - 2;
@@ -438,6 +442,7 @@
       if (D >= -1e-12) { const sD = Math.sqrt(Math.max(0, D)); roots = [(-q1 - sD) / (2 * p2), (-q1 + sD) / (2 * p2)]; }
     }
     roots = [...new Set(roots.filter((t) => t > 1e-6 && t < 1 - 1e-6).map((t) => +t.toFixed(9)))].sort((a, b) => a - b);
+    if (rot != null) roots = [];
     const flipsAt = (r) => detAt(Math.max(0, r - 0.01)) * detAt(Math.min(1, r + 0.01)) < 0;
     // 動いている間ずっと枠に収まる大きさ（途中の形も含めて）
     let m = 1;
@@ -458,7 +463,7 @@
       <input type="range" class="fa-range" min="0" max="1000" value="1000" aria-label="E から A への進み具合">
       <div class="fa-read"></div>
       <div class="fa-end"></div>
-      <p class="fa-note">${esc(matText(data.A))}、det A = ${esc(detStr)}。単位行列 E から A まで少しずつ変える。薄い点線の正方形ともとの F が変える前の形。<span class="fa-blue">Ae₁</span>・<span class="fa-green">Ae₂</span> は A の1列目・2列目、原点の矢印は Ae₁ から Ae₂ への回る向き。下のグラフは各時点の det。</p>
+      <p class="fa-note">${esc(matText(data.A))}、det A = ${esc(detStr)}。${rot != null ? `原点のまわりに回す角度を 0° から ${esc(String(data.rot_deg))}° まで少しずつ増やす。` : "単位行列 E から A まで少しずつ変える。"}薄い点線の正方形ともとの F が変える前の形。<span class="fa-blue">Ae₁</span>・<span class="fa-green">Ae₂</span> は A の1列目・2列目、原点の矢印は Ae₁ から Ae₂ への回る向き。下のグラフは各時点の det。</p>
     </div></div>`;
     const svg = newSvg("単位正方形が A によって平行四辺形に変形する。面積の倍率が det で、負のときは F の字が裏返る");
     const graph = newSvg("E から A へ変える間の det の変化。0 を通る所で図形がつぶれ、符号が変わると裏返る", GH);
@@ -528,7 +533,7 @@
       labelIn(svg, T, a2, "Ae₂", GREEN, 14, near ? -18 : 8);
       // 面積の数（平行四辺形が十分大きいときだけ中に書く）
       const areaPx = Math.abs(det) * T.s * T.s;
-      if (areaPx > 2200) {
+      if (areaPx > 2200 && rot == null) { // 回転では F の字と重なる（面積 1 は下の det で読める）
         const cx = quad.reduce((s, p) => s + p[0], 0) / 4, cy = quad.reduce((s, p) => s + p[1], 0) / 4;
         textAt(svg, cx, cy + 22, `面積 ${fmt(Math.abs(det))}`, c, "middle", 13);
       }

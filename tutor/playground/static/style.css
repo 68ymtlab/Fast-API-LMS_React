@@ -292,7 +292,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 
 /* ---------- 教科書の図 ---------- */
 figure.tfig { margin: 12px 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; max-width: 520px; }
-figure.tfig img { display: block; max-width: 100%; max-height: 320px; height: auto; margin: 0 auto; }
+figure.tfig img { display: block; max-width: 100%; max-height: 320px; height: auto; margin: 0 auto; background: #fff; } /* 背景が透明な教科書の図がある */
 figure.tfig figcaption { font-size: 12px; line-height: 18px; color: var(--fg-soft); margin-top: 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .tfig-where { color: var(--fg-muted); }
 .tfig-hide { margin-left: auto; border: 0; background: none; color: var(--fg-muted); font-size: 11px; cursor: pointer; text-decoration: underline; padding: 0; }
@@ -363,6 +363,9 @@ figure.tfig-template.animating { max-width: 720px; }
 .katex .text { font-family: "Hiragino Sans", "Noto Sans CJK JP", sans-serif; }
 
 /* 書いている途中の下書き（確かめる前） */
+.partial-box { margin-top: 8px; border-left: 3px solid var(--border); padding: 4px 0 4px 10px; }
+.partial-label { font-size: 11px; color: var(--fg-muted); margin-bottom: 4px; }
+.partial-body { font-size: 14px; }
 .draft-box { margin-top: 8px; border-left: 3px solid var(--border); padding: 4px 0 4px 10px; }
 .draft-label { font-size: 11px; color: var(--fg-muted); margin-bottom: 2px; }
 .draft-body { color: var(--fg-muted); opacity: .75; font-size: 14px; }

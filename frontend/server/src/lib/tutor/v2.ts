@@ -125,10 +125,14 @@ export const GROUNDING_LABEL: Record<V2Grounding, string> = {
 
 // 回答は Markdown として描画するため、数式内の `\\`（行区切り）や `\{` が Markdown のエスケープで
 // 消えてしまう。$...$ / $$...$$ / \(...\) / \[...\] の内側だけバックスラッシュを二重化して MathJax に無傷で渡す。
+// `_` `*` `~` `<` もエスケープする：`}\tilde{a}_{i1} + a_{i2}` の `_..._` が強調と読まれ、式が <em> で切れて
+// 生の LaTeX のまま表示された（開発用 60 問の 8 問。Markdown が `\_` を `_` に戻すので式は変わらない）。
 const MATH_RE =
 	/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/g;
 export function protectMath(text: string): string {
-	return text.replace(MATH_RE, (m) => m.replace(/\\/g, "\\\\"));
+	return text.replace(MATH_RE, (m) =>
+		m.replace(/\\/g, "\\\\").replace(/[_*~<]/g, (c) => `\\${c}`),
+	);
 }
 
 // ------------------------------------------------------------ 図

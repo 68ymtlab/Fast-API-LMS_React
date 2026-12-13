@@ -488,7 +488,18 @@ def _display(run: dict) -> dict:
             continue
         short = _short_text(v)
         steps.append({"label": st["label"], "name": st["name"], "text": short, "tex": None if short else _tex(v)})
-    return {"steps": steps, "echo": echo, "final_tex": _tex(run["final"])}
+    if _mixed(run["final"]):  # 値と行列の組の「まとめ」の段は出さない（何の値かが書けず、条件と読めた）
+        steps = [x for x in steps if not (x["tex"] and x["name"] == run["steps"][-1]["name"])] or steps
+    return {"steps": steps, "echo": echo, "final_tex": _tex(run["final"]),
+            "final_compound": isinstance(run["final"], (list, tuple, sp.Tuple)), "final_mixed": _mixed(run["final"])}
+
+
+def _mixed(v) -> bool:
+    """数と行列が混ざった組（除く値 −1 と逆行列 など）。組のどこが何を表すかはコードに分からない。"""
+    if not isinstance(v, (list, tuple, sp.Tuple)):
+        return False
+    kinds = {"m" if isinstance(x, sp.MatrixBase) else "o" for x in v}  # 解の一覧 [−1] と行列の組もある（画面の確認 i178）
+    return kinds == {"m", "o"}
 
 
 # ---------------------------------------------------------------------------
@@ -661,6 +672,13 @@ def solve_question(llm, question: str, ask: str | None = None, timeout: float = 
     return _tool(progs[0], res["show"], question, info)
 
 
+def _check_text(show: dict) -> str:
+    """検算の一文。答えが組（除く値と行列など）のときは値を書かない：(−1, A⁻¹) と並べると「a=−1 のときの逆行列」と読めた（画面の確認 i178）。"""
+    if show.get("final_compound"):
+        return "別の組み立ての計算でも同じ答えになる"
+    return f"別の組み立ての計算でも同じ答え（${show['final_tex']}$）になる"
+
+
 def _tool(prog: dict, show: dict, question: str, info: dict) -> CTL.Tool:
     steps = []
     for st in show["steps"]:
@@ -669,7 +687,9 @@ def _tool(prog: dict, show: dict, question: str, info: dict) -> CTL.Tool:
     qty = str(prog.get("quantity") or "").strip()[:60]
     qty = qty if qty and _plain_ok(qty, question) else "求める値"
     sep = " " if re.search(r"[\x21-\x7e²³⁻¹]$", qty) else ""
-    return CTL.Tool(answer=f"{qty}{sep}は $${show['final_tex']}$$ です。",
+    answer = (f"{qty}{sep}は、下の手順の計算のとおりです。" if show.get("final_mixed")
+              else f"{qty}{sep}は $${show['final_tex']}$$ です。")
+    return CTL.Tool(answer=answer,
                     method="質問の数を使い、次の手順で計算します（値はすべてシステムが計算し、別々に組み立てた 2 つの計算で答えが一致しています）。",
-                    steps=steps, check=f"別の組み立ての計算でも同じ答え（${show['final_tex']}$）になる", ok=True,
+                    steps=steps, check=_check_text(show), ok=True,
                     echo=",\\ ".join(show.get("echo") or []), extra={"why": "agree", **info})

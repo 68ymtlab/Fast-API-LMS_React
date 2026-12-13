@@ -21,7 +21,7 @@ export type FigInstance = {
 };
 
 export type EigenData = { A: Num[][]; eigs?: { lambda: Num; v: Num[] }[] };
-export type LinmapData = { A: Num[][]; det?: Num | null };
+export type LinmapData = { A: Num[][]; det?: Num | null; rot_deg?: Num | null };
 export type SolveData = {
 	steps: { label?: string; text?: string; rows?: Num[][] }[];
 	case?: string;
@@ -864,12 +864,15 @@ export function mountLinmap(root: HTMLElement, data: LinmapData): FigInstance {
 			: fmt(detA, 4);
 	const singular = Math.abs(detA) < 1e-9;
 	const reduce = reducedMotion();
-	const Mt = (t: number): M2 => [
-		1 + (A[0] - 1) * t,
-		A[1] * t,
-		A[2] * t,
-		1 + (A[3] - 1) * t,
-	];
+	// 回転の図（data.rot_deg）は角度を少しずつ増やす。E と A を直線でつなぐと途中で縮んで見える
+	const rot =
+		data && data.rot_deg != null && Number.isFinite(Number(data.rot_deg))
+			? (Number(data.rot_deg) * Math.PI) / 180
+			: null;
+	const Mt = (t: number): M2 =>
+		rot != null
+			? [Math.cos(rot * t), -Math.sin(rot * t), Math.sin(rot * t), Math.cos(rot * t)]
+			: [1 + (A[0] - 1) * t, A[1] * t, A[2] * t, 1 + (A[3] - 1) * t];
 	const detAt = (t: number) => {
 		const M = Mt(t);
 		return M[0] * M[3] - M[1] * M[2];
@@ -892,6 +895,7 @@ export function mountLinmap(root: HTMLElement, data: LinmapData): FigInstance {
 			roots.filter((t) => t > 1e-6 && t < 1 - 1e-6).map((t) => +t.toFixed(9)),
 		),
 	].sort((a, b) => a - b);
+	if (rot != null) roots = [];
 	const flipsAt = (r: number) =>
 		detAt(Math.max(0, r - 0.01)) * detAt(Math.min(1, r + 0.01)) < 0;
 	// 動いている間ずっと枠に収まる大きさ（途中の形も含めて）
@@ -940,7 +944,7 @@ export function mountLinmap(root: HTMLElement, data: LinmapData): FigInstance {
       <input type="range" class="fa-range" min="0" max="1000" value="1000" aria-label="E から A への進み具合">
       <div class="fa-read"></div>
       <div class="fa-end"></div>
-      <p class="fa-note">${esc(matText(data.A))}、det A = ${esc(detStr)}。単位行列 E から A まで少しずつ変える。薄い点線の正方形ともとの F が変える前の形。<span class="fa-blue">Ae₁</span>・<span class="fa-green">Ae₂</span> は A の1列目・2列目、原点の矢印は Ae₁ から Ae₂ への回る向き。下のグラフは各時点の det。</p>
+      <p class="fa-note">${esc(matText(data.A))}、det A = ${esc(detStr)}。${rot != null ? `原点のまわりに回す角度を 0° から ${esc(String(data.rot_deg))}° まで少しずつ増やす。` : "単位行列 E から A まで少しずつ変える。"}薄い点線の正方形ともとの F が変える前の形。<span class="fa-blue">Ae₁</span>・<span class="fa-green">Ae₂</span> は A の1列目・2列目、原点の矢印は Ae₁ から Ae₂ への回る向き。下のグラフは各時点の det。</p>
     </div></div>`;
 	const svg = newSvg(
 		"単位正方形が A によって平行四辺形に変形する。面積の倍率が det で、負のときは F の字が裏返る",
@@ -1129,7 +1133,7 @@ export function mountLinmap(root: HTMLElement, data: LinmapData): FigInstance {
 		labelIn(svg, T, a2, "Ae₂", GREEN, 14, near ? -18 : 8);
 		// 面積の数（平行四辺形が十分大きいときだけ中に書く）
 		const areaPx = Math.abs(det) * T.s * T.s;
-		if (areaPx > 2200) {
+		if (areaPx > 2200 && rot == null) { // 回転では F の字と重なる（面積 1 は下の det で読める）
 			const cx = quad.reduce((s, p) => s + p[0], 0) / 4;
 			const cy = quad.reduce((s, p) => s + p[1], 0) / 4;
 			textAt(svg, cx, cy + 22, `面積 ${fmt(Math.abs(det))}`, c, "middle", 13);

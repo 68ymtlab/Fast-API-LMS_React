@@ -44,6 +44,34 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(FP.select("解が無数にあるってどういうこと？", None)["data"]["case"], "infinite")
         self.assertEqual(FP.select("行列式が負ってどういうこと？", None)["data"]["det"], "-3")
 
+    def test_figure_follows_the_students_own_equations(self):
+        # 「x=y=0 以外に解がない」は解が 1 つ。前は「解がない」で解なしの例の図を出していた（hv60 の i134）
+        p = FP.select("2x+3y=0, x+4y=0 って、x=y=0 以外に解がないらしいけどなんで？", None)
+        self.assertEqual((p["template"], p["data"]["case"]), ("solve", "unique"))
+        self.assertIn("質問の連立方程式", p["where"])
+        self.assertEqual(FP.select("x+y=1, 2x+2y=3 ってなんで解がないの？", None)["data"]["case"], "none")
+        # 学生の言葉（「解なしだよね？」）より 0 = 0 を先に見る
+        self.assertEqual(FP.select("掃き出して 0=0 の行が出たら、解なしってことだよね？", None)["data"]["case"], "infinite")
+
+    def test_no_unrelated_example_when_question_has_its_own_math(self):
+        for q in ("1次独立か調べるために c1a1+c2a2+c3a3=0 を掃き出したら 0=0 になった。解なしだよね？",
+                  "複素数に 1+i をかけるのって、1次変換として見るとどんな行列になるの？",
+                  "E は A とかけ算の順番を入れかえてもいい行列ってことでいいよね？"):
+            self.assertIsNone(FP.select(q, None), q)
+        self.assertIsNotNone(FP.select("なぜ det(A−λE)=0 を解くの？", None))
+
+    def test_rotation_matrix_gets_rotating_figure(self):
+        # 「回転行列」の「転」が「転置行列」を除く条件に当たり、図が出なかった
+        for q in ("回転行列って何？", "回転移動を表す行列は？"):
+            p = FP.select(q, None)
+            self.assertEqual(p["template"], "linmap", q)
+            self.assertEqual(p["data"]["A"], [["0", "-1"], ["1", "0"]])
+            self.assertEqual(p["data"]["rot_deg"], 90)
+            self.assertIn("90° の回転", p["learn"])
+        self.assertIsNone(FP.select("転置行列って何？", None))
+        self.assertIsNone(FP.select("回転行列の固有値は？", None))  # 例の行列の固有値の図は合わない
+        self.assertNotIn("rot_deg", FP.select("1次変換で図形はどう変わるの？", None)["data"])
+
 
 class CheckEnsureTests(unittest.TestCase):
     def setUp(self):

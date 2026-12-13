@@ -101,7 +101,18 @@ def find_json_object(text: str) -> dict[str, Any] | None:
     if not found:
         return None
     with_op = [o for o in found if "operation" in o]
-    return (with_op or found)[-1]
+    if with_op:
+        return with_op[-1]
+    # 壊れたエスケープを直して外側が読めたときも、中の { } を続けて読む（位置がずれるため）。中の要素だけを返すと
+    # 外側の答え（{"answers": [...]}）が消え、qa の小問がすべて「書かれていない」になった（2026-12-12、\overrightarrow）
+    top = [o for o in found if not any(c is not o and _contains(c, o) for c in found)]
+    return (top or found)[-1]
+
+
+def _contains(container: Any, obj: dict) -> bool:
+    """container の中（入れ子を含む）に obj と同じ dict があるか。"""
+    vals = container.values() if isinstance(container, dict) else container if isinstance(container, list) else ()
+    return any(v == obj or _contains(v, obj) for v in vals if isinstance(v, (dict, list)))
 
 
 def _as_entry(v: Any) -> Any:
