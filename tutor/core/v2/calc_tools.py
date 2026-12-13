@@ -937,8 +937,24 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
         try:
             R = _meval(ex, Mu)
         except (sp.ShapeError, TypeError, NonInvertibleMatrixError) as exc:
-            answers.append(f"${_mshow(ex0)}$ は、行列の大きさが合わない（または逆行列が無い）ので計算できません。")
-            steps.append(_step(f"{_mtext(ex0)}：計算できない", [str(exc)[:60]]))
+            # 学生に英語のエラー文を見せない。逆行列が無いのか、大きさが合わないのかを分けて、大きさは行列ごとに書く（LMS の確認：
+            # 2×3 と 2×2 の積に「Matrix size mismatch: (2, 3) * (2, 2).」と「（または逆行列が無い）」が出た）
+            if isinstance(exc, NonInvertibleMatrixError):
+                answers.append(f"${_mshow(ex0)}$ は、逆行列が無い（行列式が 0）ので計算できません。")
+                steps.append(_step(f"{_mtext(ex0)}：計算できない", ["逆行列が無い（行列式が 0）"]))
+                continue
+            used = [k for k in M if re.search(rf"(?<![a-z]){re.escape(k)}(?![a-z])", _mnorm(ex0))]
+            sizes = "、".join(f"{k} は {M[k].rows}×{M[k].cols}" for k in used)
+            why = "行列の大きさが合わない"
+            pm = re.fullmatch(r"\s*([A-Z])\s*\*?\s*([A-Z])\s*", _mnorm(ex0))
+            if pm and pm.group(1) in M and pm.group(2) in M:
+                L_, R_ = M[pm.group(1)], M[pm.group(2)]
+                if L_.cols != R_.rows:
+                    why = (f"積 {pm.group(1)}{pm.group(2)} は {pm.group(1)} の列の数と {pm.group(2)} の行の数が同じときだけ計算できますが、"
+                           f"{pm.group(1)} の列は {L_.cols}、{pm.group(2)} の行は {R_.rows} で合わない")
+            answers.append(f"${_mshow(ex0)}$ は計算できません（{sizes}。{why}）。" if sizes
+                           else f"${_mshow(ex0)}$ は、{why}ので計算できません。")
+            steps.append(_step(f"{_mtext(ex0)}：計算できない", [sizes] if sizes else []))
             continue
         R = sp.Matrix(R) if not isinstance(R, sp.Matrix) else R
         norm_ex = _mnorm(ex0)
@@ -959,9 +975,10 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
         answers.append(f"$${shown} = {_ml(R)}$$".replace("λ", "\\lambda "))
         # 検算：(1,1) 成分を別の順で計算（積は sympy の行列の積と一致を確かめる）
         ok = ok and sp.simplify(R - sp.Matrix(_meval(ex, Mu))).is_zero_matrix
+    done_any = any("計算できません" not in a for a in answers)  # 1 つも計算していなければ検算の行は出さない
     return Tool(answer="\n\n".join(answers),
                 method="和・スカラー倍は同じ位置の成分どうしで、積は「左の行列の i 行目 × 右の行列の j 列目」で計算します（積は順番を入れ替えられません）。",
-                steps=steps, check="同じ式をもう一度計算し直して一致する" if ok else "", ok=ok,
+                steps=steps, check="同じ式をもう一度計算し直して一致する" if ok and done_any else "", ok=ok,
                 echo=",\\ ".join(f"{k} = {_ml(m)}" for k, m in M.items()))
 
 

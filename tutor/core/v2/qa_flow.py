@@ -253,6 +253,14 @@ def _clean_img_refs(text: str, shown: dict[str, str]) -> str:
     return _IMG_REF.sub(repl, text or "")
 
 
+_SENT_ID = re.compile(r"[ \t]*[\[［(（]\s*[A-Z]\d{3,5}-\d+\s*[\]］)）](?:\s*[〜~～－-]\s*[\[［(（]\s*[A-Z]\d{3,5}-\d+\s*[\]］)）])?")
+
+
+def strip_sentence_ids(md: str) -> str:
+    """説明に残った文の番号（[V0186-2]、[V0185-2]〜[V0185-4]）を消す。モデルに渡した文の印で、学生には意味が無い（LMS の画面の確認 i038）。"""
+    return _SENT_ID.sub("", md or "")
+
+
 QUOTE_GAP = "（中略）"
 # 文の終わりが「…平面の方程式は」のように前置きで、続きの式が次の文になっているもの
 _LEAD_IN = re.compile(r"(は|が|を|に|で|と|の|，|,|：|:)\s*$")

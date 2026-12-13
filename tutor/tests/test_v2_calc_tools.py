@@ -225,5 +225,29 @@ class PickGuardTests(unittest.TestCase):
         self.assertEqual(T.numbers_from_question({"expr": "(1+i)^6"}, "(1+i)⁶ を計算して"), [])  # 上付きの数字も質問の数
 
 
+
+class CannotComputeTests(unittest.TestCase):
+    """LMS の確認：2×3 と 2×2 の積に英語のエラー文と「（または逆行列が無い）」、計算していないのに検算の行が出た。
+    複素数の固有ベクトルの手順の行列に、虚数単位が大文字の I で出た。"""
+
+    def test_size_mismatch_in_japanese(self):
+        t = T.matrix_expr({"A": [[1, 2, 3], [4, 5, 6]], "B": [[1, 2], [3, 4]]}, "AB")
+        self.assertIn("A は 2×3、B は 2×2", t.answer)
+        self.assertIn("A の列は 3、B の行は 2", t.answer)
+        self.assertNotIn("逆行列", t.answer)
+        self.assertNotIn("mismatch", str(t.steps))
+        self.assertEqual(t.check, "")
+
+    def test_singular_inverse(self):
+        t = T.matrix_expr({"A": [[1, 2], [2, 4]]}, "A^(-1)")
+        self.assertIn("逆行列が無い（行列式が 0）", t.answer)
+        self.assertNotIn("大きさ", t.answer)
+
+    def test_imaginary_unit_is_lowercase(self):
+        from v2 import generate as G
+
+        self.assertEqual(G.latex_entry("-I"), "- i")
+        self.assertEqual(G.latex_entry("x"), "x")
+
 if __name__ == "__main__":
     unittest.main()

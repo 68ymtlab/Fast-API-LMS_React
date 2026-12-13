@@ -707,15 +707,26 @@ def counterexamples(llm, question: str, claims: list[dict]) -> list[dict]:
     return out
 
 
+def _counter_line(claim: str, counter: dict, setup, tail: str = "この組では成り立ちません。") -> str:
+    """コードが見つけた反例の 1 文。「いいえ。」では始めない（学生の問いが「〜したらダメ？」だと、「いいえ」が逆の意味に読めた：
+    LMS の確認の「行列の積って順番を変えたらダメなの？」）。乱数で作った組でなければ（質問の行列そのものを確かめた）、
+    「反例」とは呼ばない（「A=[[1,1],[0,1]] は対角化できる？」に、その A を反例として出した）。"""
+    vals = [(k, _value_md(v)) for k, v in (counter or {}).items()]
+    vals = [f"${k} = {v}$" for k, v in vals if v is not None]
+    if not vals:
+        return ""
+    if setup and not any("rand" in str(x) for x in setup):
+        return f"「{claim}」は成り立ちません（システムが計算して確かめました）。"
+    return f"「{claim}」は、いつも成り立つとは限りません。反例（システムが計算して確かめた組）：{'、'.join(vals)}。{tail}"
+
+
 def counter_md(rows: list[dict]) -> str:
     parts = []
     for r in rows:
-        vals = [(k, _value_md(v)) for k, v in r["counter"].items()]
-        vals = [f"${k} = {v}$" for k, v in vals if v is not None]
-        if not vals:
-            continue
-        parts.append(f"いいえ。「{r['claim']}」は、いつも成り立つとは限りません。"
-                     f"反例（システムが計算して確かめた組）：{'、'.join(vals)}。この組では前提は成り立ちますが、結論は成り立ちません。")
+        line = _counter_line(r["claim"], r["counter"], (r.get("spec") or {}).get("setup"),
+                             "この組では前提は成り立ちますが、結論は成り立ちません。")
+        if line:
+            parts.append(line)
     return "\n\n".join(parts)
 
 
@@ -1742,6 +1753,10 @@ def verdict_md(rows: list[dict]) -> str:
     out = []
     for r in rows or []:
         if r.get("by") in ("code", "code_table") and r.get("verdict") == "false":
+            line = _counter_line(r["claim"], r.get("counter") or {}, (r.get("test") or {}).get("setup"))
+            if line:
+                out.append(line)
+                continue
             why = r.get("reason") or "具体的な例で成り立たない組がある"
             out.append(f"いいえ。「{r['claim']}」は正しくありません（システムが確かめました：{why.rstrip('。')}）。")
     return "\n\n".join(out)

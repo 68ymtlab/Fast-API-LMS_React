@@ -129,8 +129,12 @@ class VerdictTests(unittest.TestCase):
     def test_default_prefers_model_and_code_is_fallback(self):
         llm = self._llm("false", POWER_WRONG)
         rows = V.decide(llm, "q", V.extract(llm, "q"))
-        self.assertEqual((rows[0]["verdict"], rows[0]["by"]), ("false", "model"))
+        # モデルも「いいえ」でコードが反例を見つけた：反例を画面に出すためにコードの判定にする（LMS の確認の det(A+B)）
+        self.assertEqual((rows[0]["verdict"], rows[0]["by"]), ("false", "code"))
         self.assertIs(rows[0]["code"]["result"], False)  # コードの結果は記録に残す
+        llm = self._llm("true", POWER_WRONG)  # モデルが「はい」なら、既定ではモデルの判定のまま
+        rows = V.decide(llm, "q", V.extract(llm, "q"))
+        self.assertEqual((rows[0]["verdict"], rows[0]["by"]), ("true", "model"))
         llm = self._llm("bogus", POWER_WRONG)  # モデルの判定が読めない：コードの判定を使う
         rows = V.decide(llm, "q", V.extract(llm, "q"))
         self.assertEqual((rows[0]["verdict"], rows[0]["by"]), ("false", "code"))

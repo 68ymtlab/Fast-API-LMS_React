@@ -36,6 +36,7 @@ from . import mathtext as MT
 from . import strict_answer as SA
 from . import qa_flow as QA
 from . import verdict as V
+from . import followup as FU
 from . import verify_claims as VC
 from .llm import LLM
 from .retrieval import build_context, citations, default_searcher, search, sections_for_prompt
@@ -363,7 +364,33 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     if ptype:
         ctx.debug["dropped_pending"] = ptype
     st["pending"] = None
-    return _route_text(ctx, text)
+    asked = _followup_question(ctx, text)
+    resp = _route_text(ctx, asked or text)
+    if asked and resp.get("text_md") and resp.get("kind") in ("answer", "short"):
+        resp["text_md"] = FU.lead_line(asked) + "\n\n" + resp["text_md"]
+        resp["followup_question"] = asked
+    return resp
+
+
+def _followup_question(ctx: Ctx, text: str) -> str | None:
+    """会話の続きの短い発言なら、前のやりとりから 1 つで読める質問に書き直す（followup.py）。書き直さなければ None。"""
+    hist = ctx.state.get("history") or []
+    if not FU.enabled() or not FU.needs(text, hist):
+        return None
+    try:
+        with ctx.timer("followup"):
+            q = FU.rewrite(ctx.llm, text, hist)
+    except LLMDownAbort:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 書き直せなくても、発言のままで答える
+        if is_llm_unavailable(exc):
+            raise
+        ctx.debug.setdefault("warnings", []).append(f"followup failed: {type(exc).__name__}"[:120])
+        return None
+    if not q or normalize(q) == normalize(text):
+        return None
+    ctx.debug["followup"] = {"from": text, "to": q}
+    return q
 
 
 _CONSENT_YES = re.compile(r"^(?:答えて|教えて|お願い|はい|いいよ|いいです|ok|OK|うん)")
@@ -1227,20 +1254,32 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         retry_info["ms"] = int((time.monotonic() - t0) * 1000)
         info["retry"] = retry_info
     info["answers"] = [{k: a.get(k) for k in ("ask", "q", "answer", "cite", "silent")} for a in answers]
+    if all(a["silent"] for a in answers) and not facts.strip() and not calc_md and not premise_md:
+        # 探し直しても小問がすべて教科書に無く、計算も無い：教科書外の質問と同じに出す（「一部は教科書にない」の表示、関係の無い出典、
+        # 材料の無い説明を出さない。LMS の確認の「ジョルダン標準形を教えて」「det(A+B)=det A+det B でいいよね？」）
+        resp = _qa_outside(ctx, route, question, results, plan, plan_job, None, None, code_md=code_md)
+        ctx.debug["qa"] = {**info, **ctx.debug.get("qa", {}), "all_silent": True}
+        return resp
     # 教科書の図：使った文（と前後 1 文）が参照している図を、その引用の直後に添える（コードが選ぶ。学生の「図を入れない」設定に従う）
     book_figs: list[dict] = []
     ref_md, ref_blocks = QA.reference_md(answers, sents, figures=ctx.inline_figures(), hidden=ctx.hidden_figures(),
                                          fig_out=book_figs)
-    verified_parts = [x for x in [(QA.HEAD_CALC + "\n\n" + calc_md) if calc_md else "", code_md, premise_md] if x]
-    tail = "\n\n".join(verified_parts + ([QA.HEAD_REF + "\n\n" + ref_md] if ref_md else []))
+    tail = _qa_tail(calc_md, code_md, premise_md, ref_md)
     if ctx.on_progress and tail:  # 計算と教科書の該当箇所を先に見せる（説明はこのあと）
         try:
             ctx.on_progress({"type": "partial", "text_md": tail, "figures": book_figs, "has_calc": bool(calc_md or code_md),
                              "elapsed_ms": int((time.monotonic() - ctx.t0) * 1000)})
         except Exception:  # noqa: BLE001
             pass
-    with ctx.timer("qa_compose"):
-        expl, listed = QA.split_impl(QA.compose(ctx.llm, wq, answers, facts, sents=sents))
+    if all(a["silent"] for a in answers) and not facts.strip():
+        # 教科書の答えも計算も無い：説明を書かせない（材料の無い説明は「別途ご案内があります」のような中身の無い文になった。
+        # LMS の確認の「det(A+B)=det A+det B でいいよね？」）。見つからなかったことと、AI の知識で答えるかの確認だけを出す
+        expl, listed = "", []
+        info["compose_skipped"] = True
+    else:
+        with ctx.timer("qa_compose"):
+            expl, listed = QA.split_impl(QA.compose(ctx.llm, wq, answers, facts, sents=sents))
+    expl = QA.strip_sentence_ids(expl)
     impls = [x for x in listed if not x.get("attrib") and not x.get("causal")]
     attribs = [x for x in listed if x.get("attrib")]
     # 理由の問いで教科書が理由をはっきり書いていない部分は、AI の推測として分けて出す（TUTOR_QA_WHY=1）。
@@ -1300,8 +1339,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     if req:
         info["requested_added"] = len(req)
         calc_md = "\n\n".join(x for x in [calc_md, "\n\n".join(req)] if x)
-        verified_parts = [x for x in [(QA.HEAD_CALC + "\n\n" + calc_md), code_md, premise_md] if x]
-        tail = "\n\n".join(verified_parts + ([QA.HEAD_REF + "\n\n" + ref_md] if ref_md else []))
+        tail = _qa_tail(calc_md, code_md, premise_md, ref_md)
     if not calc_md:  # 画面に計算が無いのに計算を指す文は消す
         expl, crem = QA.drop_calc_refs(expl)
         info["calc_ref_dropped"] = crem
@@ -1316,6 +1354,16 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
             fplan = FP.select(question, results, None, ctx.hidden_figures())
         except Exception as exc:  # noqa: BLE001 - 図が作れなくても回答は返す
             ctx.debug.setdefault("warnings", []).append(f"figure plan failed: {type(exc).__name__}: {exc}"[:200])
+    if fplan:
+        # 同じ会話でもう出した図（同じ種類・同じ行列）は出さない（LMS の確認：「固有値ってなに？」→「もっと簡単に」→「例を1つ」で
+        # 例題4.1 の同じ図が 3 回出た）
+        fkey = f"{fplan.get('template')}|{fplan.get('caption')}"
+        shown = list(ctx.state.get("shown_figs") or [])
+        if fkey in shown:
+            info["figure_repeat_skipped"] = fplan.get("template")
+            fplan = None
+        else:
+            ctx.state["shown_figs"] = (shown + [fkey])[-20:]
     fig_md = QA.figure_md(fplan) if fplan else ""
     info["figures"] = {"book": [f["id"] for f in book_figs], "template": fplan["template"] if fplan else None}
     blocks = [{"kind": "explanation", "md": expl, "verified": False, "source": "textbook_subanswers"}]
@@ -1367,6 +1415,14 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     return resp
 
 
+def _qa_tail(calc_md: str, code_md: str, premise_md: str, ref_md: str) -> str:
+    """説明のあとに置く部分：システムが確かめたもの（計算・はい/いいえの反例・前提の確かめ）を 1 つの見出しの下に、次に教科書の該当箇所。
+    反例・前提の確かめも見出しの下に置く（見出しが無いと、画面では AI の説明の続きに見えた）。"""
+    checked = "\n\n".join(x for x in [calc_md, code_md, premise_md] if x)
+    return "\n\n".join(x for x in [(QA.HEAD_CALC + "\n\n" + checked) if checked else "",
+                                   (QA.HEAD_REF + "\n\n" + ref_md) if ref_md else ""] if x)
+
+
 OUTSIDE_SYSTEM = ("あなたは線形代数のチューターです。次の問いは教科書の範囲外です。学生が了承したので、一般的な知識で短く答えます。"
                   "確かでないことは断定しない。問いごとに 1〜3 文。見出しは使わない。です・ます調。")
 
@@ -1389,27 +1445,32 @@ def _qa_outside_answer(ctx: Ctx, route: str, question: str, qs: list[str]) -> st
 
 
 def _qa_outside(ctx: Ctx, route: str, question: str, results0: list[dict], plan: dict | None, plan_job, tool_job,
-                verdict_job) -> dict:
-    """教科書に無い質問（判定 none）：この会話で学生が決めたこと（outside_consent）に従う。未定なら聞く。"""
+                verdict_job, code_md: str | None = None) -> dict:
+    """教科書に無い質問（判定 none）：この会話で学生が決めたこと（outside_consent）に従う。未定なら聞く。
+    code_md：呼び出し側がもう確かめたはい・いいえの反例（小問がすべて教科書に無かった _answer_qa から）。"""
     ptools = PL.tools(plan) if plan_job is not None else [t for t in [_take_tool(ctx, tool_job)] if t]
     tools = _qa_calcs(plan, plan_job, ptools)
     calc_md = "\n\n".join(CTL.block(t) for t in tools)
-    code_md = SA.counter_md(_outside_counter(ctx, question, plan, verdict_job))
+    if code_md is None:
+        code_md = SA.counter_md(_outside_counter(ctx, question, plan, verdict_job))
     near = SA.nearest(results0)
     near_md = ("近い内容は、教科書の次の箇所にあります：" + "、".join(near) + "。") if near else ""
-    verified = "\n\n".join(x for x in [(QA.HEAD_CALC + "\n\n" + calc_md) if calc_md else "", code_md] if x)
+    # システムが確かめた「いいえ」（反例）は先頭に置く（後ろに置くと、教科書に無い・AI で答えるかの確認のあとに埋もれた：
+    # LMS の確認の「det(A+B)=det A+det B でいいよね？」）。計算は後ろ
+    head = code_md
+    verified = (QA.HEAD_CALC + "\n\n" + calc_md) if calc_md else ""
     consent = ctx.state.get("outside_consent")
     options, blocks = [], []
     if consent == "yes":
         body, _m = QA.drop_meta(_qa_outside_answer(ctx, route, question, [question]))
-        text = "\n\n".join(x for x in [QA.LABEL_OUTSIDE, body, verified, near_md] if x)
+        text = "\n\n".join(x for x in [head, QA.LABEL_OUTSIDE, body, verified, near_md] if x)
         blocks.append({"kind": "outside_ai", "md": body, "verified": False})
         tier = "outside_ai"
     elif consent == "no":
-        text = "\n\n".join(x for x in [QA.MSG_NO, near_md, verified] if x)
+        text = "\n\n".join(x for x in [head, QA.MSG_NO, near_md, verified] if x)
         tier = "outside"
     else:
-        text = "\n\n".join(x for x in [QA.MSG_CONSENT, near_md, verified] if x)
+        text = "\n\n".join(x for x in [head, QA.MSG_CONSENT, near_md, verified] if x)
         options = list(QA.CONSENT_OPTIONS)
         ctx.state["pending"] = {"type": "outside_consent", "question": question}
         tier = "outside"

@@ -50,6 +50,13 @@ _LAM = sp.Symbol("lambda")
 
 def latex_entry(s) -> str:
     s = str(s)
+    if re.search(r"(?<![A-Za-z])I(?![A-Za-z])", s):
+        # sympy の虚数単位は文字列で「I」。そのまま読むと文字の I になり、画面に大文字の I（単位行列と紛らわしい）が出た
+        # （LMS の確認：[[0,1],[-1,0]] の固有ベクトルの手順の行列）
+        try:
+            return sp.latex(sp.sympify(s.replace("−", "-"), locals={"I": sp.I}))
+        except Exception:  # noqa: BLE001
+            pass
     try:
         return sp.latex(parse_entry(s))
     except Exception:  # noqa: BLE001
