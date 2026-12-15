@@ -79,7 +79,7 @@ services:
   note:
     build:
       context: ./note
-      #network: host
+      network: host
       args:
         HTTP_PROXY: ${HTTP_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
         HTTPS_PROXY: ${HTTPS_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
