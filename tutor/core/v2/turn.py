@@ -481,7 +481,8 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         return ctx.short(MSG_EMPTY if rr["reason"] == "empty" else MSG_GREETING, rr["reason"])
     # 問いの分解（問いの一覧と、質問の数でできる計算）を、分類・検索と同時に始める。
     # 「[[1,2],[3,4]] の行列式」のような計算だけの短い依頼は、前の速い経路（規則で読み取る）に任せる
-    plain = rr is not None and rr["route"] in ("calc", "choose_operation", "request_input") and _plain_request(text)
+    plain = rr is not None and rr["route"] in ("calc", "choose_operation", "request_input") and (
+        _plain_request(text) or rr["reason"] in ("bar_determinant", "bar_determinant_symbolic"))
     plan_job = PL.start(ctx.llm, text, _tool_uses_exercise) if PL.enabled() and not plain else None
     plan = None
     if plan_job is not None and (rr is not None or CTL.has_data(text) or CTL.looks_like(text)):
@@ -524,7 +525,10 @@ def _route_text(ctx: Ctx, text: str) -> dict:
             else:
                 return CF.request_input(ctx, rr["operations"][0])
         if rr is not None and r == "choose_operation" and rr.get("matrix"):
-            tool = _try_tools(ctx, text) if plan is None else None  # 行列の余因子 1 つ・行列で与えた 1 次変換の像 など
+            # |[[a,b],[c,d]]| は行列式と決まっているので、道具をモデルに選ばせない
+            fixed = {"tool": "matrix_expr", "args": {"matrices": {"A": rr["matrix"]}, "expr": "|A|"}} \
+                if rr["reason"] == "bar_determinant_symbolic" else None
+            tool = _try_tools(ctx, text, fixed) if plan is None else None  # 行列の余因子 1 つ・行列で与えた 1 次変換の像 など
             if tool:
                 return tool
             if _wants_input(text):
@@ -633,11 +637,12 @@ def _wants_input(text: str) -> bool:
     return len(t.strip()) <= 18 and not re.search(r"なんで|なぜ|どう|ってなに|って何|とは|確かめ|関係|違い|意味", t)
 
 
-def _try_tools(ctx: Ctx, text: str) -> dict | None:
-    """計算の道具（calc_tools）で答えられれば計算の回答、無理なら None（いつもの経路に戻る）。"""
+def _try_tools(ctx: Ctx, text: str, choice: dict | None = None) -> dict | None:
+    """計算の道具（calc_tools）で答えられれば計算の回答、無理なら None（いつもの経路に戻る）。
+    choice を渡せば、モデルに道具を選ばせずにそれを使う。"""
     with ctx.timer("extract"):
         try:
-            choice = CTL.pick(ctx.llm, text)
+            choice = choice or CTL.pick(ctx.llm, text)
         except LLMDownAbort:
             raise
         except Exception as exc:  # noqa: BLE001

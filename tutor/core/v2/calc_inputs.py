@@ -481,6 +481,24 @@ def check(tool: str, args: dict, text: str) -> list[str]:
         for nm, Mx in inl.items():
             if not matrix_ok(Mx):
                 bad.append(f"matrix_not_in_question:expr.{nm}")
+        # 大きさが合わず「計算できません」になる式に、括弧で書かれたベクトル（(1,2,3)）を 1 行・1 列の行列にしたものが入っている：
+        # 縦か横かは質問の言葉（列ベクトル・行ベクトル）で決まり、行列にしたのはモデルなので、その結論は信用しない
+        # （2026-12-15 の確かめ直しの j069：「列ベクトル (−1,5,2) に行ベクトル (1 4) を右から掛けると？」の列ベクトルを 1×3 と書き、
+        # 「AB は計算できません」と答えた。正しくは 3×2 の行列）
+        guessed = []
+        for nm, Mx in (args.get("matrices") or {}).items():
+            Mm = _mat(Mx) if _is_matrix(Mx) else None
+            if Mm is not None and (Mm.rows == 1 or Mm.cols == 1) and not any(
+                    Mm.shape == Q.shape and _same_matrix(Mm, Q) for _, Q in lit()[0]):
+                guessed.append(nm)
+        if guessed:
+            from .calc_tools import run as _run
+
+            try:
+                if (_run({"tool": tool, "args": args}).extra or {}).get("size_mismatch"):
+                    bad.append("vector_orientation_guessed:" + ",".join(guessed))
+            except Exception:  # noqa: BLE001 - 実行できない式は、いままでどおり実行する側が扱う
+                pass
     if tool == "linear_system" and _system_from_rows(args.get("equations"), text, lit):
         kind_of.pop("equations", None)  # 掃き出した拡大係数行列の行 (1 0 3 | 2) をそのまま式に書いたもの（i081）
     for key, kind in kind_of.items():

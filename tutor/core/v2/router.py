@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from calc.parse_text import detect_operations, parse_equations, scan
+from calc.parse_text import bar_determinant, detect_operations, parse_equations, scan
 
 from . import prompts_v2 as P
 
@@ -44,6 +44,10 @@ def rule_route(text: str) -> dict | None:
         return None
     sc = scan(text)
     ops = detect_operations(text)
+    if not ops and bar_determinant(text, sc):
+        return {"route": "calc", "reason": "bar_determinant", "operations": ["det"]}
+    if not ops and bar_determinant(text, sc, symbols=True):  # 文字を含む：計算エンジンではなく式の計算の道具で
+        return {"route": "choose_operation", "reason": "bar_determinant_symbolic", "matrix": sc.matrices[0].matrix}
     has_matrix = bool(sc.matrices) or (bool(sc.vectors) and bool(ops))
     equations = parse_equations(text) if ("=" in t) else None
     if (has_matrix or (ops and equations)) and CONCEPT_MARK_RE.search(t) and \

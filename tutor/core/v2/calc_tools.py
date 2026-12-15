@@ -697,7 +697,9 @@ def transform(sequence: list[str] | None = None, point=None, matrix=None, preima
     if not mats:
         raise ValueError("no transform")
     steps = [_step(f"{'①②③④⑤'[i] if i < 5 else i + 1} {names[i]} の表現行列", [], _ml(M)) for i, M in enumerate(mats)]
-    total = sp.eye(mats[0].rows)
+    # 合成の最初は、1 つ目の変換が受け取るベクトルの大きさの単位行列（正方でない A: ℝ²→ℝ³、B: ℝ³→ℝ² の合成で、
+    # 行の数の単位行列を置いて大きさが合わず道具が落ち、g∘f の表現行列 BA が回答に載らなかった：2026-12-15 の確かめ直しの j298）
+    total = sp.eye(mats[0].cols)
     for M in mats:
         total = M * total  # 後にする変換を左から掛ける
     order = "".join(f"A_{{{i + 1}}}" for i in reversed(range(len(mats))))  # 後にする変換が左
@@ -705,7 +707,7 @@ def transform(sequence: list[str] | None = None, point=None, matrix=None, preima
         steps.append(_step("合成の表現行列は、後にする変換の行列を左から掛ける", [f"{order.replace('A_{', 'A').replace('}', '')}"], _ml(total)))
     ans_parts, check, ok = [], "", True
     if len(mats) > 1 and point is None:
-        e1 = sp.Matrix([1] + [0] * (mats[0].rows - 1))
+        e1 = sp.Matrix([1] + [0] * (mats[0].cols - 1))
         seq = e1
         for M in mats:
             seq = M * seq
@@ -737,7 +739,7 @@ def _transform_points(sequence, matrix, points) -> Tool:
     base = transform(sequence, matrix=matrix)
     mats = [sp.Matrix(TRANSFORMS[str(x).partition(":")[0].strip()][1](str(x).partition(":")[2] or "0")) for x in (sequence or [])]
     mats += _given_mats(matrix)
-    A = sp.eye(mats[0].rows)
+    A = sp.eye(mats[0].cols)
     for M in mats:
         A = M * A
     xs = [sp.Matrix([_q(c) for c in p]) for p in points]
@@ -765,7 +767,7 @@ def _transform_points(sequence, matrix, points) -> Tool:
 def _preimage(sequence, matrix, target) -> Tool:
     mats = [sp.Matrix(TRANSFORMS[str(x).partition(":")[0]][1](str(x).partition(":")[2] or "0")) for x in (sequence or [])]
     mats += _given_mats(matrix)
-    A = sp.eye(mats[0].rows)
+    A = sp.eye(mats[0].cols)
     for M in mats:
         A = M * A
     # 合成のときは、合成の行列を手順に出す（後にする変換の行列を左から掛ける）
@@ -931,6 +933,7 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
 
     exprs = [x.strip() for x in re.split(r"[,、，]", expr) if x.strip()]
     steps, answers, ok = [], [], True
+    size_mismatch = False  # 大きさが合わず「計算できません」と答えたか（入力の確かめ calc_inputs.check が見る）
     for ex0 in exprs:
         dm = re.fullmatch(r"\s*(?:\|(.+)\||det\s*\((.+)\))\s*", ex0)
         if dm:
@@ -971,6 +974,7 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
                            f"{pm.group(1)} の列は {L_.cols}、{pm.group(2)} の行は {R_.rows} で合わない")
             answers.append(f"${_mshow(ex0)}$ は計算できません（{sizes}。{why}）。" if sizes
                            else f"${_mshow(ex0)}$ は、{why}ので計算できません。")
+            size_mismatch = True
             steps.append(_step(f"{_mtext(ex0)}：計算できない", [sizes] if sizes else []))
             continue
         R = sp.Matrix(R) if not isinstance(R, sp.Matrix) else R
@@ -996,7 +1000,8 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
     return Tool(answer="\n\n".join(answers),
                 method="和・スカラー倍は同じ位置の成分どうしで、積は「左の行列の i 行目 × 右の行列の j 列目」で計算します（積は順番を入れ替えられません）。",
                 steps=steps, check="同じ式をもう一度計算し直して一致する" if ok and done_any else "", ok=ok,
-                echo=",\\ ".join(f"{k} = {_ml(m)}" for k, m in M.items()))
+                echo=",\\ ".join(f"{k} = {_ml(m)}" for k, m in M.items()),
+                extra={"size_mismatch": True} if size_mismatch else {})
 
 
 def matrix_from_images(images, point=None) -> Tool:
@@ -1481,10 +1486,13 @@ def _kind2(p, q, rhs) -> str:
     return "放物線または直線（2 乗の係数の一方が 0）"
 
 
-def conic_from_foci(kind: str, c, value=None, axis: str = "x") -> Tool:
-    """kind: ellipse（焦点 (±c, 0)、距離の和 value）／ hyperbola（距離の差 value）／ parabola（焦点 (c, 0)、準線 x = −c）。"""
+def conic_from_foci(kind: str, c, value=None, axis: str = "x", slope=None) -> Tool:
+    """kind: ellipse（焦点 (±c, 0)、距離の和 value）／ hyperbola（距離の差 value）／ parabola（焦点 (c, 0)、準線 x = −c）。
+    双曲線は、距離の差のかわりに漸近線 y = ±(slope)x の傾きでも決められる。"""
     cv = _q(c)
     u, v = ("x", "y") if axis == "x" else ("y", "x")
+    if kind == "hyperbola" and value is None and slope is not None:
+        return _hyperbola_from_slope(cv, _q(slope), axis)
 
     def pt(on_axis, off_axis):
         """焦点の軸上の座標 on_axis と、もう一方 off_axis から点の表記（焦点が y 軸上なら (off, on)）。
@@ -1525,6 +1533,34 @@ def conic_from_foci(kind: str, c, value=None, axis: str = "x") -> Tool:
            + (f"和は {_t(2 * av)}" if kind == "ellipse" else f"差は {_t(2 * av)}")) if ok else ""
     return Tool(answer=f"{name}の式は $${std}$$ です。", method=f"焦点からの距離の{'和' if kind == 'ellipse' else '差'}が $2a$ であることから $a$ を決め、$b^2$ を求めます。",
                 steps=steps, why=why, check=chk, ok=ok)
+
+
+def _hyperbola_from_slope(cv, m, axis: str) -> Tool:
+    """焦点 (±c, 0)（axis が y なら (0, ±c)）と漸近線 y = ±m x の双曲線。
+    この組は道具に無く、モデルが組み立てた式の計算（calc_program）が、焦点が y 軸上のときの a² と b² を取り違えた式を
+    2 回とも出して「確かめた計算」に載った（予備の 150 問・2026-12-15 の確かめ直しの j277。どちらの監査でも確かめた段の重大）。"""
+    m = sp.Abs(m)
+    if m == 0 or cv == 0:
+        raise ValueError("no hyperbola")
+    # x² の下の数 X と y² の下の数 Y。漸近線は y = ±√(Y/X) x、焦点までの距離は c² = X + Y
+    X = cv ** 2 / (1 + m ** 2)
+    Y = m ** 2 * X
+    if axis == "x":
+        std = f"\\frac{{x^2}}{{{_l(X)}}} - \\frac{{y^2}}{{{_l(Y)}}} = 1"
+        form, foci = "x²/a² − y²/b² = 1", f"(±{_t(cv)}, 0)"
+    else:
+        std = f"\\frac{{x^2}}{{{_l(X)}}} - \\frac{{y^2}}{{{_l(Y)}}} = -1"
+        form, foci = "x²/a² − y²/b² = −1", f"(0, ±{_t(cv)})"
+    k = lambda q: _t(q) if sp.sympify(q).is_Integer else f"({_t(q)})"  # noqa: E731 - 「4/3a」と読めないように (4/3)a
+    steps = [_step("漸近線 y = ±(b/a)x の傾きから b を a で表す", [f"b/a = {_t(m)} なので b = {k(m)}a"]),
+             _step("焦点から c² = a² + b²", [f"{_t(cv ** 2)} = a² + {k(m ** 2)}a² = {k(1 + m ** 2)}a²"]),
+             _step("a² と b² を求める", [f"a² = {_t(X)}", f"b² = {_t(m ** 2)} × {_t(X)} = {_t(Y)}"])]
+    # 検算：できた式から、漸近線の傾きと焦点までの距離を計算し直す
+    ok = sp.simplify(sp.sqrt(Y / X) - m) == 0 and sp.simplify(X + Y - cv ** 2) == 0
+    chk = f"できた式の漸近線の傾きは √({_t(Y)}/{_t(X)}) = {_t(m)}、焦点は c² = {_t(X)} + {_t(Y)} = {_t(cv ** 2)} で、どちらも条件と合う" if ok else ""
+    return Tool(answer=f"双曲線の式は $${std}$$ です。",
+                method="漸近線の傾きから $b$ を $a$ で表し、焦点の $c^2 = a^2 + b^2$ から $a^2$ と $b^2$ を求めます。",
+                steps=steps, why=f"双曲線 {form} の焦点は {foci}（c² = a² + b²）、漸近線は y = ±(b/a)x です。", check=chk, ok=ok)
 
 
 # ---------------------------------------------------------------------------
@@ -2981,7 +3017,7 @@ TOOLS = {
     "minor": (minor, "i 行と j 列を取り除いた行列式（小行列式）。A は質問の行列全体、i, j は取り除く行と列の番号（取り除いた行列を自分で作らない）。args: {\"A\": [[..],[..],[..]], \"i\": 3, \"j\": 2}"),
     "complex_calc": (complex_calc, "複素数の計算（(1+i)^6、(2+3i)(1-i)、1/(1+i)、大きさの 2 乗 |3-i|^2、共役 conj(4-3i)、指数の形 2e^{iπ/3} など。共役や固有値を自分で求めて書かない）。args: {\"expr\": \"(1+i)^6\", \"polar\": false}（極形式・偏角 arg z を聞かれたら polar: true。z, w が与えられたら式に代入して書く）"),
     "conic_equation": (conic_equation, "2 次曲線の式（質問の式の文字列のまま）から、種類と標準形（what: \"classify\"）、行列 Ã・A と |Ã|・|A|・|Ã|/|A|（what: \"matrix\"）、行列 A の対角化（直交行列・固有値・回転の角）で標準形（what: \"diagonalize\"。1 次の項があれば中心へ平行移動も）、中心 (x₀, y₀)（what: \"center\"）、焦点・c の値（what: \"foci\"）。係数や行列を自分で書き出さない。args: {\"equation\": \"5x^2+4xy+2y^2=6\", \"what\": \"diagonalize\"}"),
-    "conic_from_foci": (conic_from_foci, "焦点から 2 次曲線の式。args: {\"kind\": \"ellipse\"|\"hyperbola\"|\"parabola\", \"c\": 3（焦点 (±c, 0)。放物線は焦点 (c, 0)、準線 x = −c）, \"value\": 10（楕円は距離の和、双曲線は距離の差。放物線は null）, \"axis\": \"x\"（焦点が y 軸上なら \"y\"）}"),
+    "conic_from_foci": (conic_from_foci, "焦点から 2 次曲線の式。args: {\"kind\": \"ellipse\"|\"hyperbola\"|\"parabola\", \"c\": 3（焦点 (±c, 0)。放物線は焦点 (c, 0)、準線 x = −c）, \"value\": 10（楕円は距離の和、双曲線は距離の差。放物線は null）, \"axis\": \"x\"（焦点が y 軸上なら \"y\"）, \"slope\": null（双曲線で、距離の差のかわりに漸近線 y = ±(4/3)x が与えられたら \"4/3\"。このとき value は null）}"),
     "unit_vector": (unit_vector, "同じ向きで大きさ 1 のベクトル（単位ベクトル）。args: {\"a\": [3,-4]}"),
     "eigen_param": (eigen_param, "文字を含む行列で、ベクトルが固有ベクトルになる文字の値（vector）、または数が固有値になる文字の値（value）。args: {\"matrix\": [[\"a\",1],[2,3]], \"param\": \"a\", \"vector\": [1,-1], \"value\": null}"),
     "eigenspace": (eigenspace, "固有値 λ（value）の固有ベクトル・固有空間（基底と次元）。A は質問の行列そのまま（A − λE を自分で作らない）。args: {\"A\": [[3,-1,1],[-1,3,-1],[1,-1,3]], \"value\": 2}"),
