@@ -50,6 +50,13 @@ _LAM = sp.Symbol("lambda")
 
 def latex_entry(s) -> str:
     s = str(s)
+    if re.search(r"(?<![A-Za-z])I(?![A-Za-z])", s):
+        # sympy の虚数単位は文字列で「I」。そのまま読むと文字の I になり、画面に大文字の I（単位行列と紛らわしい）が出た
+        # （LMS の確認：[[0,1],[-1,0]] の固有ベクトルの手順の行列）
+        try:
+            return sp.latex(sp.sympify(s.replace("−", "-"), locals={"I": sp.I}))
+        except Exception:  # noqa: BLE001
+            pass
     try:
         return sp.latex(parse_entry(s))
     except Exception:  # noqa: BLE001
@@ -130,7 +137,10 @@ def placeholders(problem: ExtractedProblem, res: CalcResult) -> dict[str, tuple[
         ph["answer"] = (res.answer_latex, "math")
     else:
         ph["answer"] = (res.answer, "text")
-    ph["answer_text"] = (res.answer, "text")
+    if res.answer_latex and "matrix" in res.answer_latex and res.special_case == "none":
+        ph["answer_text"] = (res.answer_latex, "math")  # 行列の答えは「[(1, 0, 0), …]」の文字列にしない（LU 分解：2026-12-15）
+    else:
+        ph["answer_text"] = (res.answer, "text")
     checks = _human_checks(res)
     # 検算は完結した文にする（「答えは −2 です。1行目で余因子展開しても −2。」のように切れた文にならないように）
     def _sent(c: str) -> str:

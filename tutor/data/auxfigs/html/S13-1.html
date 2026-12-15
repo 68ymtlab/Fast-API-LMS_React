@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rθ のあと R-θ で元に戻る</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN",sans-serif;}
+  .wrap{max-width:520px;margin:0 auto;padding:10px 10px 24px;overflow-x:hidden;box-sizing:border-box;}
+  h1{font-size:17px;margin:4px 0 6px;line-height:1.4;}
+  .pt{font-size:13px;margin:0 0 10px;line-height:1.5;}
+  .fig{width:100%;display:block;}
+  .ctrl{margin-top:8px;}
+  .row{display:flex;align-items:center;gap:10px;}
+  label{font-size:15px;white-space:nowrap;min-width:84px;}
+  input[type=range]{flex:1 1 auto;min-width:0;height:44px;-webkit-appearance:none;appearance:none;background:transparent;}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#ccc;border-radius:3px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:40px;height:40px;
+    border-radius:50%;background:#fff;border:2px solid #111;margin-top:-17px;}
+  input[type=range]::-moz-range-track{height:6px;background:#ccc;border-radius:3px;}
+  input[type=range]::-moz-range-thumb{width:36px;height:36px;border-radius:50%;background:#fff;border:2px solid #111;}
+  button{min-height:44px;min-width:180px;font-size:15px;padding:0 18px;margin-top:8px;
+    background:#fff;color:#111;border:2px solid #111;border-radius:6px;}
+  button:disabled{opacity:.4;}
+  .mat{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:12px;font-size:14px;}
+  .mbox{display:flex;align-items:center;gap:4px;}
+  .par{display:inline-flex;align-items:stretch;}
+  .pl,.pr{width:6px;border:0 solid #111;}
+  .pl{border-left-width:2px;border-radius:10px 0 0 10px / 50% 0 0 50%;}
+  .pr{border-right-width:2px;border-radius:0 10px 10px 0 / 0 50% 50% 0;}
+  table{border-collapse:collapse;}
+  td{padding:1px 5px;font-size:14px;text-align:right;font-variant-numeric:tabular-nums;}
+  .msg{margin-top:10px;font-size:16px;min-height:1.5em;color:#c00;font-weight:bold;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>R<sub>θ</sub> のあと R<sub>−θ</sub> で元に戻る</h1>
+<p class="pt">見るポイント：θ 回したあと −θ 回すと、必ず元の点に戻る</p>
+
+<svg class="fig" viewBox="0 0 360 360" role="img" aria-label="回転と逆回転の図">
+  <rect x="0" y="0" width="360" height="360" fill="#fff"/>
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#c00"/>
+    </marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#999"/>
+    </marker>
+  </defs>
+  <g id="grid"></g>
+  <!-- axes -->
+  <line x1="20" y1="180" x2="340" y2="180" stroke="#111" stroke-width="1.4"/>
+  <line x1="180" y1="340" x2="180" y2="20" stroke="#111" stroke-width="1.4"/>
+  <circle id="orb" cx="180" cy="180" r="0" fill="none" stroke="#888" stroke-width="1" stroke-dasharray="2 4"/>
+  <path id="arcF" fill="none" stroke="#999" stroke-width="2.5" marker-end="url(#ag)"/>
+  <path id="arcB" fill="none" stroke="#c00" stroke-width="2.5" marker-end="url(#ah)"/>
+  <g id="ticks" stroke="#fff" stroke-width="3" paint-order="stroke"></g>
+  <line id="lp" stroke="#111" stroke-width="1.6"/>
+  <line id="lq" stroke="#c00" stroke-width="1.6" stroke-dasharray="7 4"/>
+  <circle id="gq" r="6" fill="#fff" stroke="#c00" stroke-width="1.5" stroke-dasharray="3 2" style="display:none"/>
+  <circle id="pp" r="5.5" fill="#111"/>
+  <circle id="qq" r="5.5" fill="#c00"/>
+  <text id="tp" font-size="14" fill="#111" stroke="#fff" stroke-width="3" paint-order="stroke"></text>
+  <text id="tq" font-size="14" fill="#c00" stroke="#fff" stroke-width="3" paint-order="stroke"></text>
+</svg>
+
+<div class="ctrl">
+  <div class="row">
+    <label for="sl">θ = <span id="th">60</span>°</label>
+    <input id="sl" type="range" min="0" max="180" step="1" value="60">
+  </div>
+  <button id="bk">戻す（R<sub>−θ</sub> を施す）</button>
+</div>
+
+<div class="mat">
+  <div class="mbox"><span>R<sub>θ</sub> =</span><span class="par"><span class="pl"></span>
+    <table><tr><td id="a11"></td><td id="a12"></td></tr><tr><td id="a21"></td><td id="a22"></td></tr></table>
+    <span class="pr"></span></span></div>
+  <div class="mbox"><span>R<sub>−θ</sub> = (R<sub>θ</sub>)<sup>−1</sup> =</span><span class="par"><span class="pl"></span>
+    <table><tr><td id="b11"></td><td id="b12"></td></tr><tr><td id="b21"></td><td id="b22"></td></tr></table>
+    <span class="pr"></span></span></div>
+</div>
+<div class="msg" id="msg"></div>
+</div>
+
+<script>
+(function(){
+var S=40, O=180; // 1 unit = 40px, origin at (180,180)
+function X(x){return O+S*x;} function Y(y){return O-S*y;}
+var P=[2,2];
+
+var g=document.getElementById('grid'), s='';
+for(var i=-4;i<=4;i++){
+  s+='<line x1="'+X(i)+'" y1="'+Y(-4)+'" x2="'+X(i)+'" y2="'+Y(4)+'" stroke="#ddd" stroke-width="1"/>';
+  s+='<line x1="'+X(-4)+'" y1="'+Y(i)+'" x2="'+X(4)+'" y2="'+Y(i)+'" stroke="#ddd" stroke-width="1"/>';
+}
+g.innerHTML=s;
+var t=document.getElementById('ticks'), s2='';
+[-4,-2,2,4].forEach(function(i){
+  if(i!==4) s2+='<text x="'+X(i)+'" y="196" font-size="13" fill="#111" text-anchor="middle">'+i+'</text>';
+  s2+='<text x="'+(O-7)+'" y="'+(Y(i)+5)+'" font-size="13" fill="#111" text-anchor="end">'+i+'</text>';
+});
+s2+='<text x="'+(X(4)-4)+'" y="196" font-size="13" fill="#111" text-anchor="end">4</text>';
+s2+='<text x="'+(X(4)-4)+'" y="173" font-size="14" fill="#111" text-anchor="end">x</text>';
+s2+='<text x="'+(O+7)+'" y="'+(Y(4)+15)+'" font-size="14" fill="#111">y</text>';
+s2+='<text x="'+(O-6)+'" y="196" font-size="13" fill="#111" text-anchor="end">O</text>';
+t.innerHTML=s2;
+
+var sl=document.getElementById('sl'), bk=document.getElementById('bk'),
+    msg=document.getElementById('msg'), ths=document.getElementById('th');
+var arcF=document.getElementById('arcF'), arcB=document.getElementById('arcB'),
+    lp=document.getElementById('lp'), lq=document.getElementById('lq'),
+    pp=document.getElementById('pp'), qq=document.getElementById('qq'),
+    gq=document.getElementById('gq'),
+    tp=document.getElementById('tp'), tq=document.getElementById('tq'),
+    orb=document.getElementById('orb');
+var E=function(id){return document.getElementById(id);};
+
+// 行列 M を点 p に掛ける
+function mul(M,p){return [M[0][0]*p[0]+M[0][1]*p[1], M[1][0]*p[0]+M[1][1]*p[1]];}
+function Rmat(a){var c=Math.cos(a),si=Math.sin(a); return [[c,-si],[si,c]];}
+function f(v){var r=Math.round(v*100)/100; if(Math.abs(r)<0.005)r=0; return r.toFixed(2).replace('-','−');}
+
+var Rr=Math.sqrt(P[0]*P[0]+P[1]*P[1])*S;
+function arcPath(a0,a1){
+  var n=Math.max(2,Math.ceil(Math.abs(a1-a0)/0.05)), d='';
+  for(var i=0;i<=n;i++){
+    var a=a0+(a1-a0)*i/n;
+    var x=O+Rr*Math.cos(a), y=O-Rr*Math.sin(a);
+    d+=(i?' L':'M')+x.toFixed(2)+' '+y.toFixed(2);
+  }
+  return d;
+}
+var base=Math.atan2(P[1],P[0]);
+orb.setAttribute('r', Rr.toFixed(2));
+lp.setAttribute('x1',X(0));lp.setAttribute('y1',Y(0));
+lp.setAttribute('x2',X(P[0]));lp.setAttribute('y2',Y(P[1]));
+pp.setAttribute('cx',X(P[0]));pp.setAttribute('cy',Y(P[1]));
+tp.setAttribute('x',X(P[0])+9);tp.setAttribute('y',Y(P[1])+18);
+tp.textContent='P(2, 2)';
+
+var theta=Math.PI/3, Q=mul(Rmat(theta),P), anim=null;
+
+function placePoint(M, label, returned){
+  lq.setAttribute('x1',X(0));lq.setAttribute('y1',Y(0));
+  lq.setAttribute('x2',X(M[0]));lq.setAttribute('y2',Y(M[1]));
+  qq.setAttribute('cx',X(M[0]));qq.setAttribute('cy',Y(M[1]));
+  var L=Math.sqrt(M[0]*M[0]+M[1]*M[1])||1, ux=M[0]/L, uy=M[1]/L, lx, ly, anc;
+  if(returned){ lx=X(M[0])+10; ly=Y(M[1])-12; anc='start'; }
+  else{
+    lx=X(M[0])+ux*16; ly=Y(M[1])-uy*16+5;
+    anc=ux<-0.25?'end':(ux>0.25?'start':'middle');
+    lx=Math.min(Math.max(lx,34),326); ly=Math.min(Math.max(ly,22),352);
+  }
+  tq.setAttribute('x',lx);tq.setAttribute('y',ly);tq.setAttribute('text-anchor',anc);
+  tq.textContent=label;
+}
+
+function showMats(){
+  var c=Math.cos(theta), si=Math.sin(theta);
+  E('a11').textContent=f(c); E('a12').textContent=f(-si);
+  E('a21').textContent=f(si); E('a22').textContent=f(c);
+  // R_{-θ} = (cosθ, sinθ ; −sinθ, cosθ)
+  E('b11').textContent=f(c); E('b12').textContent=f(si);
+  E('b21').textContent=f(-si); E('b22').textContent=f(c);
+}
+
+function setTheta(deg){
+  if(anim){cancelAnimationFrame(anim);anim=null;}
+  theta=deg*Math.PI/180;
+  Q=mul(Rmat(theta),P);           // 1段目の像 Q = R_θ P
+  ths.textContent=deg;
+  msg.innerHTML='';
+  bk.disabled=false;
+  gq.style.display='none';
+  arcF.setAttribute('d', deg<1?'':arcPath(base,base+theta));
+  arcF.setAttribute('stroke','#c00'); arcF.setAttribute('marker-end','url(#ah)');
+  arcB.setAttribute('d','');
+  placePoint(Q,'Q('+f(Q[0])+', '+f(Q[1])+')',false);
+  showMats();
+}
+
+sl.addEventListener('input',function(){setTheta(+sl.value);});
+
+bk.addEventListener('click',function(){
+  if(anim)return;
+  if(theta<1e-9){ setTheta(0); }
+  bk.disabled=true; msg.innerHTML='';
+  // Q の位置を薄く残す
+  arcF.setAttribute('d','');   // 戻りの弧が同じ円周をなぞるので、行きの弧は消す
+  gq.setAttribute('cx',X(Q[0])); gq.setAttribute('cy',Y(Q[1])); gq.style.display='';
+  var t0=null, dur=1100;
+  function step(ts){
+    if(t0===null)t0=ts;
+    var u=Math.min(1,(ts-t0)/dur);
+    var e=u<0.5?2*u*u:1-2*(1-u)*(1-u);
+    var phi=-theta*e;                 // ここまでに戻した角
+    var M=mul(Rmat(phi),Q);           // R_φ Q
+    // 戻りの弧：Q の角から今の点の角まで（時計回り）
+    if(e>0.01) arcB.setAttribute('d',arcPath(base+theta, base+theta+phi)); else arcB.setAttribute('d','');
+    if(u<1){
+      placePoint(M,'',false);
+      anim=requestAnimationFrame(step);
+    } else {
+      anim=null;
+      var c=Math.cos(theta), si=Math.sin(theta);
+      var Rinv=[[c,si],[-si,c]];      // 表示している R_{-θ}
+      var back=mul(Rinv,Q);           // R_{-θ}(R_θ P)
+      placePoint(back,'',true);
+      var same=(f(back[0])===f(P[0])&&f(back[1])===f(P[1]));
+      msg.innerHTML='R<sub>−θ</sub>Q = ('+f(back[0])+', '+f(back[1])+')'+(same?' = P':'')+
+        '<br>R<sub>−θ</sub>R<sub>θ</sub> = E';
+      bk.disabled=false;
+    }
+  }
+  anim=requestAnimationFrame(step);
+});
+
+setTheta(60);
+})();
+</script>
+</body>
+</html>

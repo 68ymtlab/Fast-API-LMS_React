@@ -238,11 +238,16 @@ def _unit_figures(r: dict, unit_sents: list[str], cited_idx: list[int], hidden: 
     """使った文、またはその前後 1 文の中で参照されている教科書の図（回答に入れてよいものだけ、出てくる順）。"""
     near = {j for i in cited_idx for j in (i - 1, i, i + 1) if 0 <= j < len(unit_sents)}
     text = "\n".join(unit_sents[j] for j in sorted(near))
-    out = []
-    for f in r.get("figures") or []:
-        if f.get("inline_ok") and f["id"] not in hidden and f.get("path") and f["path"] in text:
-            out.append(f)
+    ok = [f for f in r.get("figures") or [] if f.get("inline_ok") and f["id"] not in hidden and f.get("path")]
+    out = [f for f in ok if f["path"] in text]
+    if book_figs_mode() == "unit":  # 引いた塊の中の図なら、使った文の近くに無くても出す（近くの図を先に）
+        out += [f for f in ok if f not in out]
     return out
+
+
+def book_figs_mode() -> str:
+    """教科書の図の選び方。near（既定）：使った文と前後 1 文が参照する図。unit：引いた塊の中の図すべて。"""
+    return "unit" if os.environ.get("TUTOR_BOOK_FIGS", "near").strip() == "unit" else "near"
 
 
 def _clean_img_refs(text: str, shown: dict[str, str]) -> str:
@@ -251,6 +256,14 @@ def _clean_img_refs(text: str, shown: dict[str, str]) -> str:
         path = m.group(1) or m.group(2) or ""
         return "（下の図）" if path in shown else "（教科書の図）"
     return _IMG_REF.sub(repl, text or "")
+
+
+_SENT_ID = re.compile(r"[ \t]*[\[［(（]\s*[A-Z]\d{3,5}-\d+\s*[\]］)）](?:\s*[〜~～－-]\s*[\[［(（]\s*[A-Z]\d{3,5}-\d+\s*[\]］)）])?")
+
+
+def strip_sentence_ids(md: str) -> str:
+    """説明に残った文の番号（[V0186-2]、[V0185-2]〜[V0185-4]）を消す。モデルに渡した文の印で、学生には意味が無い（LMS の画面の確認 i038）。"""
+    return _SENT_ID.sub("", md or "")
 
 
 QUOTE_GAP = "（中略）"

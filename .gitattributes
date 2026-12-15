@@ -15,3 +15,7 @@ docker-entrypoint.sh text eol=lf
 # tutor の知識ベース: 巨大な JSON は差分を取らない。Qdrant のストア（sqlite）はバイナリとして扱う
 tutor/data/stage4/*.json -diff
 tutor/data/stage4/qdrant_data/** binary
+
+# 参考図（tutor/data/auxfigs）：チューターは HTML の中身の sha256 が検査の記録（checked.json）と一致する図だけを出す。
+# 改行を変換すると一致しなくなり、図が 1 枚も出なくなるので、変換しない。
+tutor/data/auxfigs/html/*.html -text

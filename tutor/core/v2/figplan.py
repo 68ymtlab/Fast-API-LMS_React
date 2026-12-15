@@ -46,8 +46,11 @@ _ROTATE = re.compile(r"回転(行列|移動|変換|の行列|させる行列|を
 _LINMAP = re.compile(r"1\s*次変換|一次変換|線形変換|線形写像|回転(行列|移動|変換|の行列|させる行列|を表す)|(?<![零単位対称転置正方逆拡大係数三角対角])行列(って(?!こと)|とは|の意味|は何|が表|で何|をかけ)|"
                      r"行列の列|変換(って|とは)")
 _DET_PROC = re.compile(r"計算|求め方|求める|サラス|余因子|展開|手順|やり方")
-_SOLVE = re.compile(r"連立|解(なし|が?ない|が無い|が?無数|が?無限|の個数|がいくつ|が1つ|が一つ|がただ)|一意|平行|掃き出し法(って|で|は)|"
-                    r"0\s*=\s*[01]|解って.*グラフ")
+# 「平行」は、直線・グラフの話のときだけ連立方程式の図にする。語だけで見ると、外積の質問の「平行四辺形」「a と b が平行に近い」で
+# 解なしの連立方程式の図が確かめた段に出た（2026-12-15 の確かめ直しの j021：監査で確かめた段の重大）
+_PARALLEL_LINES = r"(?:直線|グラフ|[2２二]\s*本)[^。？?]{0,15}平行(?!四辺形|移動|六面体)|平行(?!四辺形|移動|六面体)[^。？?]{0,10}(?:直線|[2２二]\s*本)"
+_SOLVE = re.compile(r"連立|解(なし|が?ない|が無い|が?無数|が?無限|の個数|がいくつ|が1つ|が一つ|がただ)|一意|" + _PARALLEL_LINES
+                    + r"|掃き出し法(って|で|は)|0\s*=\s*[01]|解って.*グラフ")
 _SOLVE_NO = re.compile(r"3\s*元|３元|未知数が?3|3\s*つの未知数|逆行列(で|を使)|クラメル")
 
 
@@ -204,6 +207,17 @@ def _from_example(topic: str, ex: dict | None):
 
 # 質問に具体的な式・数がある（「2x+3y=0」「1+i」「c1a1+…=0」「[[2,5],[…]]」）。例の行列の図は、学生の式と別物になる
 _CONCRETE = re.compile(r"\d\s*[a-zA-Z]\s*[+\-−=]|[a-zA-Z\d]\s*=\s*[−\-]?\d|\[\[|\d\s*[+\-−]\s*\d*\s*i(?![a-zA-Z])")
+# 点の座標「Q(-2,-3)」「(1, 0)」。行列を (1 2 / 1 3) や LaTeX で書いた質問は _CONCRETE に掛からないので、行列の読み取りと合わせて見る
+# （2026-12-15 の実験問題 4 の確認：2 つの行列と点を書いた質問に、例の行列 (2 1 / 1 2) の図が 12/30 回付いた）
+_POINT = re.compile(r"\(\s*[−\-]?\d+(?:\.\d+)?\s*[,，]\s*[−\-]?\d+(?:\.\d+)?\s*\)")
+
+
+def _has_own_numbers(question: str) -> bool:
+    """質問に、学生の式・行列・点が書いてある（例の行列の図を出すと、質問の数と別物になる）。"""
+    q = re.sub(r"(?<![\w.])0\s*[=＝]\s*[01](?![\w.])", " ", question or "")  # 「0 = 0」「0 = 1」は話題の言葉
+    return bool(_CONCRETE.search(q) or _POINT.search(q) or PT.parse_matrices(q))
+
+
 # 「x=y=0 以外に解がない」は解が1つの話（「解がない」で解なしの図を出していた：hv60 の i134）
 _ONLY_SOL = re.compile(r"以外(に|の)解(が|は)?(ない|無い|存在しない|をもたない|を持たない)")
 
@@ -246,15 +260,20 @@ def select(question: str, results: list[dict] | None, ex: dict | None = None,
     plan = _from_example(topic, ex)
     if plan is None and ex is None:
         plan = _own_example(topic, question)
-        if plan is None and _CONCRETE.search(re.sub(r"(?<![\w.])0\s*[=＝]\s*[01](?![\w.])", " ", question or "")):  # 「0 = 0」「0 = 1」は話題の言葉
+        if plan is None and _has_own_numbers(question):
             return None  # 学生の式と別の例で描くと、取り違える
     if plan is None:
         q = question or ""
         if topic == "eigen":
             plan = eigen_plan(*DEFAULTS["eigen"])
+        elif topic == "linmap" and re.search(r"空間|[xyzｘｙｚ]\s*軸の(まわり|周り)|[xyz]{2}\s*平面|3\s*次元|ℝ\s*[³3]|R\^?3", q):
+            plan = None  # 空間の変換（x 軸のまわりの回転・xy 平面の対称移動）に、平面の例の図は合わない
         elif topic == "linmap":
-            key = "linmap_rot" if _ROTATE.search(q) else "linmap_neg" if re.search(r"負|マイナス|裏返|向き", q) else (
-                "linmap_zero" if re.search(r"ゼロ|[=＝]\s*0|0\s*に|0だと|0の|つぶ|逆行列が?(ない|無い)", q) else "linmap")
+            # 回転の質問には回転の例（「θ 回転は線形写像で表現行列が R_θ？」に面積が 3 倍になる例の行列を出した：j287）。
+            # 「f(0)=0」の 0 は、行列式が 0 の話ではない（「線形写像なら f(0)=0 はなぜ？」につぶれる例を出した：j249）
+            qz = re.sub(r"f\s*[(（]\s*[0０𝟎o]\s*[)）]\s*[=＝]\s*[0０𝟎o]", " ", q)
+            key = "linmap_rot" if (_ROTATE.search(q) or "回転" in q) else "linmap_neg" if re.search(r"負|マイナス|裏返|向き", q) else (
+                "linmap_zero" if re.search(r"ゼロ|[=＝]\s*0|0\s*に|0だと|0の|つぶ|逆行列が?(ない|無い)", qz) else "linmap")
             plan = linmap_plan(*DEFAULTS[key], rot_deg=90 if key == "linmap_rot" else None)
         elif topic == "solve":
             # 学生の言葉（「解なしだよね？」）より、式の形（0 = 0）と「〜以外に解がない」を先に見る

@@ -239,7 +239,8 @@ class StrictTurnTests(unittest.TestCase):
                           counter_build=json.dumps(built, ensure_ascii=False))
             resp, _ = handle_turn({}, {"text": "a・b=a・c なら両辺を a で割って b=c って言えるよね？"},
                                   deps(llm, UnitSearcherStub(score=0.45)))
-        self.assertTrue(resp["text_md"].startswith("いいえ。"))
+        self.assertTrue(resp["text_md"].startswith("「"))  # 反例の文が先頭（「いいえ。」では始めない）
+        self.assertIn("いつも成り立つとは限りません", resp["text_md"].split("\n")[0])
         self.assertIn(SA.MSG_OUTSIDE_MORE, resp["text_md"])
         self.assertNotIn("answer_reason", llm.tasks())
         self.assertNotIn("verdict_judge", llm.tasks())  # モデルの判定では言い切らない
@@ -396,7 +397,7 @@ class StrictTurnTests(unittest.TestCase):
         self.assertEqual(resp["tier"], "computed")
         self.assertIn(SA.MSG_COMPUTED, resp["text_md"])
         self.assertIn("verdict_code", [b["kind"] for b in resp["blocks"]])
-        self.assertIn("いいえ。", resp["text_md"])
+        self.assertIn("いつも成り立つとは限りません", resp["text_md"])
 
     def test_off_by_default_keeps_old_behaviour(self):
         with mock.patch.dict(os.environ, {"TUTOR_STRICT_ANSWER": "0"}):
@@ -499,7 +500,7 @@ class G1bTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(list(rows[0]["counter"]), ["a", "b", "c"])
         md = SA.counter_md(rows)
-        self.assertTrue(md.startswith("いいえ。"))
+        self.assertIn("いつも成り立つとは限りません", md)
         self.assertIn("$a = (", md)
 
     def test_no_counterexample_is_not_yes(self):
@@ -800,6 +801,29 @@ class CycleSixCodexTests(unittest.TestCase):
                 mock.patch.object(V, "judge", return_value=None):
             self.assertEqual(V.decide(None, "q", claims, falsify_only=True)[0]["verdict"], "false")
 
+
+    def test_verdict_agreeing_false_shows_counterexample(self):
+        """LMS の確認：モデルも「いいえ」でコードが反例を見つけたとき、コードの判定として反例の組を画面に出す。"""
+        from v2 import verdict as V
+
+        claims = [{"claim": "det(A+B) = det A + det B", "lead": True,
+                   "test": {"setup": ["A = rand(2)", "B = rand(2)"], "given": [], "check": "det(A+B) == det(A) + det(B)"}}]
+        code = [{"result": False, "trials": 1, "counter": {"A": "[[1, 0], [0, 1]]", "B": "[[1, 0], [0, 1]]"}}]
+        with mock.patch("v2.claim_test.test_claims", return_value=code), \
+                mock.patch.object(V, "judge", return_value=[{"verdict": "false", "reason": "モデルの理由"}]):
+            row = V.decide(None, "q", claims)[0]
+        self.assertEqual((row["verdict"], row["by"]), ("false", "code"))
+        md = SA.verdict_md([row])
+        self.assertTrue(md.startswith("「det(A+B) = det A + det B」は、いつも成り立つとは限りません。"))  # 「いいえ。」で始めない
+        self.assertIn("$A = \\begin{pmatrix}1 & 0 \\\\ 0 & 1\\end{pmatrix}$", md)
+        self.assertNotIn("モデルの理由", md)
+        # 乱数で作った組でなければ（質問の行列そのもの）、反例とは呼ばない
+        row2 = {**row, "claim": "A は対角化できる", "test": {"setup": ["A = Matrix([[1, 1], [0, 1]])"]}}
+        self.assertEqual(SA.verdict_md([row2]), "「A は対角化できる」は成り立ちません（システムが計算して確かめました）。")
+        # モデルが「はい」なら、これまでどおりモデルの判定（既定）
+        with mock.patch("v2.claim_test.test_claims", return_value=code), \
+                mock.patch.object(V, "judge", return_value=[{"verdict": "true", "reason": "r"}]):
+            self.assertEqual(V.decide(None, "q", claims)[0]["by"], "model")
 
 class CodeCalcTests(unittest.TestCase):
     """PoC g1e の i062・i042：分解の計算が「質問に無い式」として捨てられ、答えの値が出なかった問いを、質問の式だけからコードで計算する。"""

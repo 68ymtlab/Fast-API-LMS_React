@@ -178,9 +178,15 @@ def decide(llm, question: str, claims: list[dict], context: str = "", eff: str |
     for c, m, r in zip(claims, model, code):
         row = {"claim": c["claim"], "lead": c.get("lead", False), "assertive": assertive(question),
                "model_verdict": m["verdict"], "reason": m["reason"],
-               "code": {k: r.get(k) for k in ("result", "trials", "why") if k in r}, "test": c.get("test")}
+               "code": {k: r.get(k) for k in ("result", "trials", "why", "counter") if k in r}, "test": c.get("test")}
         usable = r.get("result") is False if falsify_only else r.get("result") is not None
-        if usable and (mode == "override" or not m["verdict"]):
+        if r.get("result") is False and r.get("counter") and m["verdict"] == "false":
+            # モデルも「いいえ」で、コードが反例の組を見つけた：コードの判定として画面に反例を出す（理由はモデルの文を使わない）。
+            # LMS の確認：「det(A+B)=det A+det B でいいよね？」で、反例が見つかっていたのに画面に出ず、教科書が見つからないと
+            # 「いいえ」も言わずに終わった
+            row.update(verdict="false", by="code", counter=r["counter"],
+                       reason="具体的な行列で確かめると、成り立たない組がある。")
+        elif usable and (mode == "override" or not m["verdict"]):
             # コードの判定を使う（乱数の行列で確かめた）。モデルの理由が逆の結論なら、理由は使わない
             row["verdict"] = "true" if r["result"] else "false"
             row["by"] = "code"

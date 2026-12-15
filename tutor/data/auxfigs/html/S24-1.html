@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>外積の向きと大きさ</title>
+<style>
+ html,body{margin:0;padding:0;background:#fff;color:#111;
+   font-family:system-ui,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+ .wrap{max-width:420px;margin:0 auto;padding:8px 10px 16px;box-sizing:border-box;overflow-x:hidden;}
+ h1{font-size:17px;margin:4px 0 2px;}
+ .pt{font-size:13px;margin:0 0 6px;}
+ .bb{font-family:"STIX Two Math","Cambria Math","Noto Sans Math","Apple Symbols",serif;font-size:1.2em;line-height:1;}
+ svg{display:block;width:100%;height:auto;touch-action:none;-webkit-user-select:none;user-select:none;}
+ .ex{font-size:13px;margin:4px 0 0;color:#333;}
+ .readout{font-size:15px;line-height:1.6;margin:2px 0 8px;}
+ .readout .cp{color:#0a7a38;font-weight:bold;}
+ body{-webkit-user-select:none;user-select:none;}
+ .tip{font-size:13px;color:#333;margin:8px 0 0;}
+ .hint{font-size:12px;color:#555;margin:0 0 2px;text-align:right;}
+ button{width:100%;min-height:44px;font-size:16px;background:#fff;
+   border:2px solid #111;border-radius:6px;color:#111;margin-top:6px;}
+ button.sub{border-color:#777;color:#333;font-size:15px;}
+</style>
+<div class="wrap">
+<h1>外積の向きと大きさ</h1>
+<p class="pt">見るポイント：<span class="bb">𝕒</span> を <span class="bb">𝕓</span> へ回す右ねじの向き、長さは平行四辺形の面積</p>
+<svg id="v" viewBox="0 0 360 336" aria-label="外積の図"></svg>
+<p class="hint">図をドラッグすると視点が回ります</p>
+<p class="ex" id="ex"></p>
+<div class="readout" id="ro"></div>
+<button id="bt">切り替え</button>
+<p class="tip" id="tip">面積と右ねじの向きがはっきり見える例はこちら ↓</p>
+<button id="be" class="sub">見やすい例に切り替え</button>
+</div>
+<script>
+function cr(p,q){return [p[1]*q[2]-p[2]*q[1], p[2]*q[0]-p[0]*q[2], p[0]*q[1]-p[1]*q[0]];}
+function dt(p,q){return p[0]*q[0]+p[1]*q[1]+p[2]*q[2];}
+function ad(p,q){return [p[0]+q[0],p[1]+q[1],p[2]+q[2]];}
+function sb(p,q){return [p[0]-q[0],p[1]-q[1],p[2]-q[2]];}
+function sc(p,k){return [p[0]*k,p[1]*k,p[2]*k];}
+function ln(p){return Math.sqrt(dt(p,p));}
+function nr(p){return sc(p,1/ln(p));}
+function mi(v){return v<0?'−'+(-v):''+v;}
+
+var BB='<span class="bb">\u{1D552}</span>', BBb='<span class="bb">\u{1D553}</span>';
+var SA='\u{1D552}', SB='\u{1D553}';
+
+/* 例：0 = 教科書の例（最初に表示）、1 = 見やすい例
+   視点 th, ph は node で確認済み：
+   教科書の例 th=0.24, ph=0.5 → 視線と 𝕒×𝕓 のなす角 約68°（外積の矢印は 2.27/2.45 の長さで見え、
+   画面上で 𝕒 となす角 約115°で、平行四辺形に立っているように見える。円弧も楕円として向きが読める）
+   見やすい例 th=0.5, ph=0.75 → 視線と 𝕒×𝕓=(0,0,4) のなす角 約47° */
+var EX=[
+ {name:'教科書の例', a:[1,2,3], b:[2,5,8], th:0.24, ph:0.5, axis:[[-1,3.5],[-1,8],[-1,12]], grid:false, K:2},
+ {name:'見やすい例', a:[2,0,0], b:[1,2,0], th:0.5,  ph:0.75, axis:[[-1,3.5],[-1,3],[-4.5,4.5]], grid:true, K:1}
+];
+var ex=0, th, ph, S, C3;
+var CX=180, CY=168, RFIT=158;          // 図の中心と、すべてが収まる半径(px)
+var rev=false;                          // false: a×b, true: b×a
+var animT=null;
+
+var sv=document.getElementById('v'), ro=document.getElementById('ro'),
+    exEl=document.getElementById('ex'), tipEl=document.getElementById('tip'), bt=document.getElementById('bt'), be=document.getElementById('be');
+
+/* 例ごとに：回転の中心と縮尺（どの向きから見ても図の中に収まるように、中心からの最大距離で決める） */
+function setup(k){
+  ex=k; var E=EX[k], a=E.a, b=E.b, n=cr(a,b);
+  th=E.th; ph=E.ph;
+  var pts=[[0,0,0],a,b,ad(a,b),sc(n,E.K),sc(n,-E.K)];   // K：外積の矢印を描く倍率（教科書の例は短すぎるので2倍）
+  var lo=[1e9,1e9,1e9], hi=[-1e9,-1e9,-1e9];
+  pts.forEach(function(p){for(var i=0;i<3;i++){lo[i]=Math.min(lo[i],p[i]);hi[i]=Math.max(hi[i],p[i]);}});
+  C3=sc(ad(lo,hi),0.5);                 // 回転の中心 = ベクトルと平行四辺形の中央
+  for(var i=0;i<3;i++){var e=[0,0,0]; e[i]=E.axis[i][0]; pts.push(e.slice()); e[i]=E.axis[i][1]; pts.push(e.slice());}
+  var R=0; pts.forEach(function(p){R=Math.max(R,ln(sb(p,C3)));});
+  S=RFIT/R;
+}
+
+function basis(){
+  var ct=Math.cos(th),st=Math.sin(th),cf=Math.cos(ph),sf=Math.sin(ph);
+  /* 右 r, 上 u, 手前 w=r×u（右手系のまま投影） */
+  return {r:[-st,ct,0], u:[-sf*ct,-sf*st,cf]};
+}
+function pr(p,B){var q=sb(p,C3); return [CX+S*dt(q,B.r), CY-S*dt(q,B.u)];}
+
+function f1(v){return v.toFixed(1);}
+function line(p,q,col,w,dash){
+  return '<line x1="'+f1(p[0])+'" y1="'+f1(p[1])+'" x2="'+f1(q[0])+'" y2="'+f1(q[1])+
+    '" stroke="'+col+'" stroke-width="'+w+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+' stroke-linecap="round"/>';
+}
+function arrow(p,q,col,w,L,W,dash){
+  var dx=q[0]-p[0],dy=q[1]-p[1],d=Math.sqrt(dx*dx+dy*dy);
+  if(d<0.5)return '';
+  if(L>d*0.6){W=W*d*0.6/L; L=d*0.6;}
+  var ux=dx/d,uy=dy/d, bx=q[0]-ux*L, by=q[1]-uy*L;
+  var s=line(p,[bx,by],col,w,dash);
+  s+='<polygon points="'+f1(q[0])+','+f1(q[1])+' '+f1(bx-uy*W)+','+f1(by+ux*W)+' '+
+     f1(bx+uy*W)+','+f1(by-ux*W)+'" fill="'+col+'"/>';
+  return s;
+}
+function txt(x,y,s,col,sz,anchor,cls){
+  return '<text x="'+f1(x)+'" y="'+f1(y)+'" font-size="'+(sz||14)+'" fill="'+col+'"'+
+    (cls?' class="'+cls+'"':'')+' text-anchor="'+(anchor||'middle')+'" dominant-baseline="central"'+
+    ' stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">'+s+'</text>';
+}
+// 曲線の終わりに付ける一定の大きさの矢じり（向きは最後の数点から）
+function head(pts,col,L,W){
+  var q=pts[pts.length-1], p=pts[pts.length-3], dx=q[0]-p[0], dy=q[1]-p[1], d=Math.sqrt(dx*dx+dy*dy);
+  if(d<1e-6) return '';
+  var ux=dx/d, uy=dy/d, bx=q[0]-ux*L, by=q[1]-uy*L;
+  return '<polygon points="'+f1(q[0]+ux*2)+','+f1(q[1]+uy*2)+' '+f1(bx-uy*W)+','+f1(by+ux*W)+' '+
+     f1(bx+uy*W)+','+f1(by-ux*W)+'" fill="'+col+'"/>';
+}
+function unit2(p,q){var dx=q[0]-p[0],dy=q[1]-p[1],d=Math.sqrt(dx*dx+dy*dy)||1;return [dx/d,dy/d];}
+
+var BLUE='#1340c0', RED='#c01818', GREEN='#0a7a38', GREY='#666';
+
+function draw(flip){              // flip: 反転アニメーション中の係数（1 → -1）。undefined なら静止
+  var E=EX[ex], a=E.a, b=E.b, B=basis(), o=pr([0,0,0],B), out='';
+  var from=rev?b:a, to=rev?a:b, n=cr(from,to);
+  // ラベルは最後にまとめて、重ならない位置を選んで置く
+  var boxes=[], obst=[], labels=[];
+  function seg(p,q){for(var t=0;t<=16;t++)obst.push([p[0]+(q[0]-p[0])*t/16,p[1]+(q[1]-p[1])*t/16]);}
+  function bw(str,sz){return str.length*sz*0.62+6;}
+  function cost(x,y,w,h){
+    var c=0, x0=x-w/2,x1=x+w/2,y0=y-h/2,y1=y+h/2;
+    if(x0<2||x1>358||y0<2||y1>334) c+=1e6;
+    boxes.forEach(function(b){var ox=Math.min(x1,b[2])-Math.max(x0,b[0]), oy=Math.min(y1,b[3])-Math.max(y0,b[1]);
+      if(ox>0&&oy>0)c+=ox*oy*10;});
+    obst.forEach(function(p){if(p[0]>x0&&p[0]<x1&&p[1]>y0&&p[1]<y1)c+=60;});
+    return c;
+  }
+  function put(cands,str,col,sz,cls){
+    var w=bw(str,sz), h=sz*1.15, best=null, bc=1e12;
+    cands.forEach(function(c){var v=cost(c[0],c[1],w,h); if(v<bc-1e-6){bc=v;best=c;}});
+    boxes.push([best[0]-w/2,best[1]-h/2,best[0]+w/2,best[1]+h/2]);
+    labels.push(txt(best[0],best[1],str,col,sz,'middle',cls));
+  }
+  function around(p,u,d){   // 先端 p の先・両脇の候補
+    return [[p[0]+u[0]*d,p[1]+u[1]*d],[p[0]-u[1]*d,p[1]+u[0]*d],[p[0]+u[1]*d,p[1]-u[0]*d],
+            [p[0]+(u[0]-u[1])*d*0.8,p[1]+(u[1]+u[0])*d*0.8],[p[0]+(u[0]+u[1])*d*0.8,p[1]+(u[1]-u[0])*d*0.8],
+            [p[0]-u[1]*d*1.6,p[1]+u[0]*d*1.6],[p[0]+u[1]*d*1.6,p[1]-u[0]*d*1.6]];
+  }
+
+  // 座標軸
+  var nm=['x','y','z'], axTip=[];
+  for(var i=0;i<3;i++){
+    var e0=[0,0,0],e1=[0,0,0]; e0[i]=E.axis[i][0]; e1[i]=E.axis[i][1];
+    out+=line(pr(e0,B), o, GREY,1,'3 3');
+    var tip=pr(e1,B); out+=arrow(o, tip, GREY,1,8,4); seg(o,tip); axTip.push(tip);
+  }
+  // 見やすい例：xy 平面の方眼（面積を数えられるように）
+  if(E.grid){
+    for(var gx=0;gx<=3;gx++) out+=line(pr([gx,0,0],B),pr([gx,2,0],B),'#d0d0d0',1);
+    for(var gy=0;gy<=2;gy++) out+=line(pr([0,gy,0],B),pr([3,gy,0],B),'#d0d0d0',1);
+  }
+  // 外積（太い緑の矢印）。反転は法線の上を縮んで反対へ伸びる（いつも 𝕒, 𝕓 に垂直）
+  // nNew は切り替え後の外積。反転中は 旧(= -nNew) × flip：flip=1 で旧、0 で長さ0、-1 で新
+  var nNew=rev?cr(b,a):cr(a,b);
+  var K=E.K, shown=sc((flip===undefined)?nNew:sc(nNew,-flip),K);
+  var pn=pr(shown,B), L=ln(shown), un=unit2(o,pn);
+  var wv=cr(B.r,B.u), behind=dt(shown,wv)<0;     // 奥向きなら平行四辺形の下に描く
+  function crossArrow(){
+    var s=arrow(o, pn, GREEN, 6, 14, 7.5);
+    for(var q=1;q*K<L-0.3;q++){                   // もとの長さで 1 単位ごとの目盛り
+      var pt=pr(sc(nr(shown),q*K),B);
+      s+=line([pt[0]-un[1]*8,pt[1]+un[0]*8],[pt[0]+un[1]*8,pt[1]-un[0]*8],GREEN,2);
+    }
+    return s;
+  }
+  if(behind) out+=crossArrow();
+  // 平行四辺形（灰色）
+  var P=[[0,0,0],a,ad(a,b),b].map(function(p){return pr(p,B);});
+  out+='<polygon points="'+P.map(function(p){return f1(p[0])+','+f1(p[1]);}).join(' ')+
+       '" fill="#888" fill-opacity="0.28" stroke="#444" stroke-width="1.2"/>';
+  seg(P[1],P[2]); seg(P[2],P[3]);
+
+  // 回す向き（静止時だけ描く）
+  //  (1) 𝕒,𝕓 の平面上で from から to まで、本当の角度だけの円弧（画面で短すぎるときは省く）
+  //  (2) 緑の矢印の軸のまわりを回る小さな円の矢印（同じ回転の向き＝右ねじを回す向き）
+  var arcPts=null, screw=null, nh=nr(n);
+  var e1v=nr(from), e2v=nr(cr(nh,e1v));          // e1v から e2v へ回ると to に近づく
+  if(flip===undefined){
+    var ang=Math.acos(dt(from,to)/(ln(from)*ln(to))), R=Math.min(ln(a),ln(b))*0.6, pts2=[];
+    for(var t=0;t<=40;t++){
+      var w=ang*t/40;
+      pts2.push(pr(ad(sc(e1v,R*Math.cos(w)), sc(e2v,R*Math.sin(w))),B));
+    }
+    var alen=0; for(t=1;t<pts2.length;t++) alen+=Math.hypot(pts2[t][0]-pts2[t-1][0],pts2[t][1]-pts2[t-1][1]);
+    if(alen>=24){
+      arcPts=pts2;
+      out+='<polyline fill="none" stroke="#111" stroke-width="2" points="'+
+        arcPts.slice(0,-1).map(function(p){return f1(p[0])+','+f1(p[1]);}).join(' ')+'"/>';
+      out+=head(arcPts,'#111',10,5);
+      arcPts.forEach(function(p){obst.push(p);});
+    }
+    // 軸まわりの円：中心は緑の矢印の 55% の所、半径は画面で約 20px
+    var hc=sc(nh,L*0.55), rr=20/S, sw=300*Math.PI/180, c3=[], wv0=cr(B.r,B.u);
+    for(t=0;t<=48;t++){var w2=sw*t/48; c3.push(ad(hc,ad(sc(e1v,rr*Math.cos(w2)),sc(e2v,rr*Math.sin(w2)))));}
+    screw={pts:c3.map(function(p){return pr(p,B);}), back:c3.map(function(p){return dt(sb(p,hc),wv0)<0;}), hc:pr(hc,B)};
+  }
+  function screwPart(backSide){        // 軸より奥の部分 / 手前の部分
+    if(!screw) return '';
+    var s='', run=[];
+    function flush(){ if(run.length>1) s+='<polyline fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" points="'+
+      run.map(function(p){return f1(p[0])+','+f1(p[1]);}).join(' ')+'"/>'; run=[]; }
+    for(var i=0;i<screw.pts.length-1;i++){
+      if(screw.back[i]===backSide) run.push(screw.pts[i]); else { if(run.length) run.push(screw.pts[i]); flush(); }
+    }
+    flush();
+    var m=screw.pts.length;
+    if(screw.back[m-1]===backSide) s+=head(screw.pts,'#111',10,5.5);
+    return s;
+  }
+  out+=screwPart(true);
+  if(screw){
+    screw.pts.forEach(function(p){obst.push(p);});
+    var qe=screw.pts[screw.pts.length-1];            // 矢じりのまわりも避ける
+    for(var ox=-8;ox<=8;ox+=4)for(var oy=-8;oy<=8;oy+=4)obst.push([qe[0]+ox,qe[1]+oy]);
+  }
+
+  // a, b（a を b の上に描く）
+  var pa=pr(a,B), pb=pr(b,B);
+  out+=arrow(o, pb, RED, 3, 11, 5.5, '7 4');
+  out+=arrow(o, pa, BLUE, 4, 11, 5.5);
+  seg(o,pa); seg(o,pb);
+
+  if(!behind) out+=crossArrow();
+  out+=screwPart(false);
+  seg(o,pn);
+
+  // ラベル（固定のもの → 重なりを避けて置くもの の順）
+  for(i=0;i<3;i++){ var du=unit2(o,axTip[i]); put([[axTip[i][0]+du[0]*11,axTip[i][1]+du[1]*11]], nm[i], GREY, 13); }
+  var lr=(flip!==undefined&&flip>0)?!rev:rev;     // 反転の前半は元の名前
+  var nlab=(lr?SB+'\u00d7'+SA:SA+'\u00d7'+SB)+(E.K!==1?' (2倍)':'');
+  if(L>0.8) put(around(pn,un,24).concat(around(pn,un,36)), nlab, GREEN, 17, 'bb');
+  if(screw){
+    var cands=[];
+    [30,40].forEach(function(d){for(var k=0;k<12;k++){var an=k*Math.PI/6;
+      cands.push([screw.hc[0]+Math.cos(an)*d*1.3,screw.hc[1]+Math.sin(an)*d]);}});
+    put(cands, (rev?SB+'\u2192'+SA:SA+'\u2192'+SB), '#111', 15, 'bb');
+  }
+  put(around(pa,unit2(o,pa),16), SA, BLUE, 19, 'bb');
+  put(around(pb,unit2(o,pb),16), SB, RED, 19, 'bb');
+  out+=labels.join('');
+  sv.innerHTML=out;
+}
+
+function readout(){
+  var E=EX[ex], a=E.a, b=E.b, n=rev?cr(b,a):cr(a,b), sq=dt(n,n), r=Math.round(Math.sqrt(sq));
+  var mag=(r*r===sq)?(''+r):('√'+sq);
+  var deg=Math.acos(dt(a,b)/(ln(a)*ln(b)))*180/Math.PI;
+  exEl.innerHTML=E.name+'：'+BB+' = ('+a.map(mi).join(', ')+')，'+BBb+' = ('+b.map(mi).join(', ')+')'+
+    (deg<10?'<br>なす角は約 '+Math.round(deg)+'° で、とても細い平行四辺形<br>緑の矢印は見やすいよう長さを2倍にして表示':'');
+  tipEl.style.display=(ex===0)?'block':'none';
+  var lab=rev?(BBb+'×'+BB):(BB+'×'+BBb);
+  ro.innerHTML='<span class="cp">'+lab+' = ('+n.map(mi).join(', ')+')</span><br>'+
+    '長さ ‖'+lab+'‖ = '+mag+' = 平行四辺形の面積';
+  bt.innerHTML=rev?(BB+'×'+BBb+' にもどす'):(BBb+'×'+BB+' に切り替え');
+  be.textContent=(ex===0)?'見やすい例に切り替え':'教科書の例にもどす';
+}
+
+bt.onclick=function(){
+  if(animT)return;
+  rev=!rev;
+  var t0=null, dur=600;
+  animT=requestAnimationFrame(function step(ts){
+    if(t0===null)t0=ts;
+    var u=(ts-t0)/dur;
+    if(u>=1){animT=null;draw();readout();return;}
+    draw(Math.cos(Math.PI*u));         // 1 → 0 → -1
+    animT=requestAnimationFrame(step);
+  });
+};
+be.onclick=function(){
+  if(animT){cancelAnimationFrame(animT);animT=null;}
+  rev=false; setup(1-ex); draw(); readout();
+};
+
+// ドラッグで視点回転
+var down=false,lx=0,ly=0;
+sv.addEventListener('pointerdown',function(e){down=true;lx=e.clientX;ly=e.clientY;sv.setPointerCapture(e.pointerId);});
+sv.addEventListener('pointermove',function(e){
+  if(!down)return;
+  th-=(e.clientX-lx)*0.01; ph+=(e.clientY-ly)*0.01;
+  ph=Math.max(-1.25,Math.min(1.25,ph));
+  lx=e.clientX; ly=e.clientY;
+  if(!animT)draw();
+});
+sv.addEventListener('pointerup',function(){down=false;});
+sv.addEventListener('pointercancel',function(){down=false;});
+
+setup(0); draw(); readout();
+</script>
+</html>

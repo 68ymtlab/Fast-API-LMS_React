@@ -126,7 +126,10 @@ _INDEX_METHODS = {"cofactor", "minor", "row", "col"}  # 引数は成分の番号
 # オブジェクトのメソッド・属性（行列・式・等式）。ここに無い属性（__class__ など）はすべて拒否する
 METHODS = frozenset("""T H det inv transpose rank rref eigenvals eigenvects dot cross norm subs expand factor simplify
 nullspace columnspace rowspace adjugate cofactor minor trace conjugate row col normalized diagonalize as_real_imag
-lhs rhs rows cols shape solve LUsolve row_join col_join as_expr copy row_swap cofactor_matrix""".split())
+lhs rhs rows cols shape solve LUsolve row_join col_join as_expr copy row_swap cofactor_matrix inverse""".split())
+# モデルは逆行列を M.inverse() と書くことが多い（sympy の名前は inv）。同じものとして読む
+# （2026-12-15 の実験問題 4 の確認で、計算プログラムの失敗 5 件中 5 件が「attribute inverse」）
+_ALIAS = {"inverse": "inv"}
 _CMP = {ast.Eq: sp.Eq, ast.NotEq: sp.Ne, ast.Lt: sp.Lt, ast.Gt: sp.Gt, ast.LtE: sp.Le, ast.GtE: sp.Ge}
 # 名前の無い小文字 1 字（＋数字）は文字として使う（[[a,b],[c,d]] の d、係数 c1 など。1 回目の測定で 2 件）
 _AUTO_SYM = re.compile(r"^[a-z][0-9]{0,2}$")
@@ -315,7 +318,7 @@ def _ev(node, env: dict):
     if isinstance(node, ast.Attribute):
         if node.attr not in METHODS:
             raise ProgramError(f"attribute {node.attr}")
-        return getattr(_ev(node.value, env), node.attr)
+        return getattr(_ev(node.value, env), _ALIAS.get(node.attr, node.attr))
     if isinstance(node, ast.Subscript):
         return _ev(node.value, env)[_ev(node.slice, env)]
     if isinstance(node, ast.Slice):

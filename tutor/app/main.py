@@ -46,6 +46,7 @@ from llm_errors import LLMDownAbort, is_overload_signal  # noqa: E402
 from llm_gate import LLMGate, Overloaded  # noqa: E402
 from llm_status import LLMStatus, LLMUnavailable, describe, http_probe, is_llm_unavailable  # noqa: E402
 import models_catalog  # noqa: E402
+import verified_config  # noqa: E402
 from tutor_session import TutorSession  # noqa: E402
 import v2_adapter as V2A  # noqa: E402  チューター v2（TUTOR_ENGINE=legacy で前の版）
 
@@ -390,6 +391,8 @@ async def lifespan(_app: FastAPI):
     print("TutorSession/DeepRAGSearcher 初期化中（初回は数十秒かかることがあります）...", flush=True)
     manager.warmup()
     print("チューター準備完了。", flush=True)
+    for line in verified_config.startup_lines(current_model()):  # 監査したときの設定と違えば知らせる（止めない）
+        print(line, flush=True)
     yield
     store.close()
 
@@ -608,7 +611,9 @@ def _history_items(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def health():
     # ok はコンテナの生存（LLM が落ちていても true のまま。docker の healthcheck をメンテナンス中に unhealthy にしない）。
     # LLM の状態は llm に入れる（疎通確認は 30 秒に1回まで。落ちていれば遮断時間ごとに再確認し、復旧を自動で検知する）
-    return {"ok": manager.ready, **manager.stats(), "llm": llm_status.snapshot(probe=True)}
+    # config：誤りの監査をしたときの設定で動いているか（モデルは管理画面からも変わるので、呼ばれるたびに見る）
+    return {"ok": manager.ready, **manager.stats(), "llm": llm_status.snapshot(probe=True),
+            "config": verified_config.snapshot(current_model())}
 
 
 @app.post("/session/open")
@@ -1043,6 +1048,16 @@ def get_book_image(path: str, _: str = Depends(_auth)):
     if root not in p.parents or p.suffix.lower() not in (".png", ".jpg", ".jpeg", ".gif", ".svg") or not p.is_file():
         raise HTTPException(status_code=404, detail="not found")
     return FileResponse(p)
+
+
+@app.get("/session/aux-figures/{fig_id}")
+def get_aux_figure(fig_id: str, _: str = Depends(_auth)):
+    """補足の図（事前に作って点検した図の HTML）。対応表にある図だけを返す。画面は sandbox の iframe に入れて出す。"""
+    from v2 import auxfig as AX
+    p = AX.html_path(fig_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(p, media_type="text/html; charset=utf-8")
 
 
 # ---- 教員／管理用（LMS backend が教員権限を確認してから呼ぶ） ----

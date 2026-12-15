@@ -87,7 +87,7 @@ class FoundMatrix:
     end: int
     kind: str                      # "latex" / "python" / "matlab" / "rows_ja" / "slash" / "lines"
     augmented: bool = False        # array{cc|c} のように縦線がある
-    bars: bool = False             # vmatrix（|A|）
+    bars: bool = False             # vmatrix、または行列をじかに囲む縦棒（|[[1,2],[3,4]]|）
     name: str | None = None        # 直前の「A =」
 
 
@@ -144,7 +144,7 @@ def _find_latex(text: str, out: list[FoundMatrix]) -> str:
         out.append(FoundMatrix(
             matrix=rows, start=m.start(), end=m.end(), kind="latex",
             augmented=(env == "array" and "|" in spec),
-            bars=env in ("vmatrix", "Vmatrix"),
+            bars=env == "vmatrix",     # Vmatrix（二重の縦棒）はノルムなので含めない
             name=_name_before(text, m.start()),
         ))
         text = _mask(text, m.start(), m.end())
@@ -267,6 +267,45 @@ def _find_tuples(text: str, out: list[FoundVector]) -> str:
     return text
 
 
+_BAR_LEFT_RE = re.compile(r"(?<![|\\])(?:\\left\s*)?\|\s*$")
+_BAR_RIGHT_RE = re.compile(r"\s*(?:\\right\s*)?\|(?!\|)")
+
+
+def _bar_span(text: str, f: FoundMatrix) -> tuple[int, int] | None:
+    """行列の中身をじかに囲む 1 本ずつの縦棒を含めた範囲。片側だけ・二重の縦棒（ノルム）なら None。"""
+    left, right = _BAR_LEFT_RE.search(text[:f.start]), _BAR_RIGHT_RE.match(text, f.end)
+    return (left.start(), right.end()) if left and right else None
+
+
+# 縦棒で囲んだ行列のほかに書いてあってよい言葉。「の 1 行目を 2 倍すると」「^2」などがあれば、行列式そのものの問いではない
+_BAR_REST_RE = re.compile(
+    r"(?:の?(?:値|答え))?\s*(?:は|を|って)?\s*(?:いくつ|いくら|何|なに)?\s*(?:になる|になりますか|ですか)?\s*"
+    r"(?:(?:計算|展開)(?:して|せよ|すると)?|求めて|求めよ|出して|教えて)?\s*(?:ください|下さい)?\s*[=?。\s]*")
+
+
+_BAR_SYMBOLIC_RE = re.compile(r"(?!.*(?:sin|cos|tan|log|exp|sqrt|frac))[A-Za-z0-9+\-*/^(){}.\s]+")
+
+
+def bar_determinant(text: str, sc: Scan | None = None, *, symbols: bool = False) -> bool:
+    """「|[[1,2],[3,4]]| は？」のように、縦棒で囲んだ数の正方行列 1 つだけを聞いているか（＝行列式）。
+
+    操作の言葉が無いので、前はモデルに道具を選ばせ、聞き返したり答えたりで揺れていた（2026-12-15 の j150）。
+    symbols=True なら、成分が文字の式（a、b+c、x^2）のものも含める（計算エンジンは数だけなので、呼ぶ側が道具を選ぶ）。
+    """
+    sc = sc or scan(text)
+    if len(sc.matrices) != 1 or sc.vectors:
+        return False
+    f = sc.matrices[0]
+    n = len(f.matrix)
+    if not f.bars or f.augmented or n < 2 or len(f.matrix[0]) != n:
+        return False
+    if not (all(_BAR_SYMBOLIC_RE.fullmatch(e) for r in f.matrix for e in r) if symbols else _numeric(f.matrix)):
+        return False
+    start, end = _bar_span(sc.text, f) or (f.start, f.end)
+    before, after = (re.sub(r"\$|\\displaystyle|\\[()\[\]]", " ", t).strip() for t in (sc.text[:start], sc.text[end:]))
+    return not before and _BAR_REST_RE.fullmatch(after) is not None
+
+
 def scan(text: str) -> Scan:
     """行列・ベクトルを位置つきで探す。見つけた所は空白で消してから次の形を探す（二重に数えない）。"""
     norm = normalize_text(text)
@@ -279,6 +318,9 @@ def scan(text: str) -> Scan:
     work = _find_line_rows(work, found)
     vecs: list[FoundVector] = []
     work = _find_tuples(work, vecs)
+    for f in found:
+        if f.kind in ("latex", "python", "matlab") and not f.augmented and _bar_span(norm, f):
+            f.bars = True
     found.sort(key=lambda f: f.start)
     vecs.sort(key=lambda v: v.start)
     # 行列・ベクトルの外に残った数（「5乗」の 5 や、行列の外の数字）
@@ -509,8 +551,8 @@ def try_parse(text: str) -> ExtractedProblem | None:
     sc = scan(text)
     ops = detect_operations(text)
     mats = sc.matrices
-    if not ops and len(mats) == 1 and mats[0].bars and not sc.vectors:
-        ops = ["det"]   # |A| の形（vmatrix）だけで操作の言葉が無い
+    if not ops and bar_determinant(text, sc):
+        ops = ["det"]   # |A| の形だけで操作の言葉が無い
     if len(ops) != 1:
         return None
     op = ops[0]

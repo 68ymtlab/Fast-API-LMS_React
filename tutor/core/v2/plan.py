@@ -311,7 +311,7 @@ def public(plan: dict | None) -> dict | None:
             "done": [d["tool"] for d in plan.get("done") or []],
             "rejected": [{"tool": r["tool"], "why": r.get("why")} for r in plan.get("rejected") or []],
             "exercise": plan.get("exercise", False), "match": plan.get("match"), "uncovered": plan.get("uncovered"),
-            "program": plan.get("program"), "fix": plan.get("fix"),
+            "program": plan.get("program"), "fix": plan.get("fix"), "setup": plan.get("setup"),
             "done_args": [{"tool": d["tool"], "args": d.get("args")} for d in plan.get("done") or []]}
 
 
@@ -347,7 +347,9 @@ MATCH_SYSTEM = """あなたは採点者です。学生の質問の「計算の�
   「表現行列」に元の点を並べた行列の逆行列 は false）。skipped が true なら same は false。
   求める量の「条件」や「対象」が違えば、値の形が同じでも false（「(2,1) が固有ベクトルになる k」に「ベクトル（行）が 1 次従属になる k」、
   「垂直になる k」に「平行になる k」、「A の行列式」に別の行列（小行列・転置・係数行列）の行列式、「3 行 2 列を除いた行列式」に
-  別の行・列を除いた行列式 は false）。転置は後ろに ᵀ を付けて書いてある（A Aᵀ は A に A の転置を右から掛けた積、Aᵀ A とは別）。計算の結果には、システムが書いた「この計算が求めたもの」が付いている。computed はそれに合わせて書く。
+  別の行・列を除いた行列式 は false）。質問が 2 つ以上の変換・行列を続けて行う（「f で移し、続けて g で移す」）のに、
+  計算がその一部の変換・行列だけを使っていれば false（「f（行列 A）のあと g（行列 B）で移すと Q になる元の点」に「行列 B だけの変換で像が Q になる元の点」）。
+  変換を行う順が質問と逆の合成も false（「f（行列 A）のあと g（行列 B）」に「行列 B の変換→行列 A の変換（この順に行う合成）」）。転置は後ろに ᵀ を付けて書いてある（A Aᵀ は A に A の転置を右から掛けた積、Aᵀ A とは別）。計算の結果には、システムが書いた「この計算が求めたもの」が付いている。computed はそれに合わせて書く。
   「この計算が求めたもの」に書いてある量が、問いの量を含んでいれば true（「表現行列と点の像」は表現行列の問いにも点の像の問いにも true、
   「BA と AB（それぞれ）」は「A のあと B の合成」「B のあと A の合成」の両方に true）。
 - part：same が false のとき、computed が asked の一部そのもの（「r と θ」に r、「|z| と arg z」に |z|）なら true。
@@ -458,6 +460,104 @@ def conflict(ask: str, d: dict) -> bool:
     return False
 
 
+# ---------------------------------------------------------------------------
+# 根拠として残す 1 次変換の計算が、質問の設定（行う順・点の役割）どおりかの確かめ
+# ---------------------------------------------------------------------------
+# 計算の問いの答えは match が量を照合するが、はい・いいえ・説明の問いの根拠として残す計算は照合していなかった。
+# 実験用の 8 問の p4_check_wrong（「f のあと g で移すと Q。AB の逆行列を Q に掛けたら … 合ってる？」）で、g を先・f を後にした
+# 合成で Q そのものを移した計算（質問では Q は移したあとの点）が「計算（説明の根拠）」として確かめた欄に出た（3 回中 2 回）。
+# 値は正しいが、質問と順が逆で、点の役割も逆。順と点の役割がある 1 次変換の計算だけ、質問の設定と比べる
+
+SETUP_SYSTEM = """あなたは採点者です。学生の質問と、システムが質問の数で行った 1 次変換の計算（行った変換の順と、使った点）を渡します。
+計算の設定が、質問に書かれた設定と食い違っていないかだけを判定します（値が正しいか・役に立つかは見ない）。次の順に書きます。
+- q_first：質問が「先に行う」と決めている変換を、質問での名前と中身で短く（「g（行列 [[2,0],[0,1]]）」「x 軸の折り返し」）。
+  「f で移してから g」「f のあと g」「g∘f」「g の前に f」は、どれも f が先。質問が順を決めていなければ ""。
+- calc_first：計算が 1 番目に行った変換を、そのまま短く。
+- order：計算が 2 つ以上の変換を続けて行っているとき、その順を質問と比べる。
+  "same"：q_first と calc_first が同じ変換（質問が決めた順と同じ）。
+  "reversed"：q_first が、計算では後に行われている（質問が決めた順と逆）。
+  "free"：質問が順を決めていない（「A と B の積」「2 つを合成する」のように、どちらを先に行うかを書いていない）、
+  質問が両方の順を比べている（「順番を逆にすると変わる？」）、計算の変換が 1 つだけ。
+- q_point：「点」に書いた座標について、質問が書いていることを短く（「これから移す点」「移した結果の点 Q」）。質問に無い座標なら ""。
+- point：その座標が、質問ではどちらの点か。
+  "before"：変換で移す前の点（「点 (1,2) を移すと」「(1,2) の行き先」「頂点 (0,0),(1,0),(1,1) を移す」「最初の点は (1,2)？」）。
+  "after"：変換で移したあとの点（「移すと Q(−2,−3) になる」「(−2,−3) に移る点」「像が (4,1)」「点が (4,1) に来た」）。
+  "unknown"：質問に無い座標、どちらとも読めない、「点」が（なし）。
+JSON {"q_first": "...", "calc_first": "...", "order": "...", "q_point": "...", "point": "..."} だけを書く。"""
+SETUP_SCHEMA = {"type": "object", "properties": {
+    "q_first": {"type": "string"}, "calc_first": {"type": "string"},
+    "order": {"type": "string", "enum": ["same", "reversed", "free"]},
+    "q_point": {"type": "string"},
+    "point": {"type": "string", "enum": ["before", "after", "unknown"]}},
+    "required": ["q_first", "calc_first", "order", "q_point", "point"]}
+
+
+def _transform_steps(args: dict) -> int:
+    gm = args.get("matrix")
+    nested = bool(gm) and isinstance(gm[0], list) and bool(gm[0]) and isinstance(gm[0][0], list)
+    return len(args.get("sequence") or []) + (len(gm) if nested else (1 if gm else 0))
+
+
+def has_setup(d: dict) -> bool:
+    """行う順（2 つ以上の変換）か、点の役割（移す前の点・移したあとの点）がある 1 次変換の計算か。"""
+    a = d.get("args") or {}
+    return d.get("tool") == "transform" and (
+        _transform_steps(a) >= 2 or a.get("point") is not None or bool(a.get("points")) or a.get("preimage") is not None)
+
+
+def _order_matters(args: dict) -> bool:
+    """行う順を逆にすると、合成の表現行列が変わるか。原点のまわりの回転どうしのように、どちらの順でも同じ行列になる合成は
+    順を問わない（「R_45° と R_30° の積から R_75°」を、判定が 3 回中 2 回「逆」とした：setup_pairs_r1）。"""
+    try:
+        import sympy as sp
+
+        mats = [sp.Matrix(CTL.TRANSFORMS[str(x).partition(":")[0].strip()][1](str(x).partition(":")[2] or "0"))
+                for x in args.get("sequence") or []] + CTL._given_mats(args.get("matrix"))
+        fwd, rev = sp.eye(mats[0].cols), sp.eye(mats[-1].cols)
+        for M in mats:
+            fwd = M * fwd
+        for M in reversed(mats):
+            rev = M * rev
+        return fwd.shape != rev.shape or any(sp.simplify(x) != 0 for x in (fwd - rev))
+    except Exception:  # noqa: BLE001 - 行列を作れないときは、順を確かめる側に倒す
+        return True
+
+
+def _setup_steps(args: dict) -> list[str]:
+    """計算が行った変換を、行った順に（判定に見せる書き方。点をどう使ったかは書かない：書くと、判定が点の役割を計算に合わせて読む）。"""
+    out = []
+    for x in args.get("sequence") or []:
+        key, _, arg = str(x).partition(":")
+        ja = (CTL.TRANSFORMS.get(key.strip()) or (str(x),))[0]
+        out.append(ja.replace("{a}", arg.strip()) if arg else ja.replace(" {a}°", "").replace("{a} ", ""))
+    gm = args.get("matrix")
+    nested = bool(gm) and isinstance(gm[0], list) and bool(gm[0]) and isinstance(gm[0][0], list)
+    out += [f"行列 {M} で表される変換" for M in (gm if nested else ([gm] if gm else []))]
+    return out
+
+
+def setup_check(llm, question: str, d: dict) -> dict:
+    """{"ok": 質問の設定どおりか, "order": …, "point": …}。順が質問と逆、または点の役割が質問と逆なら ok は False。
+    判定できないときも False（確かめた欄には、確かめられた計算だけを出す）。"""
+    a = d.get("args") or {}
+    used = a.get("preimage") if a.get("preimage") is not None else (a.get("points") or a.get("point"))
+    steps = _setup_steps(a)
+    from .calc_inputs import normalize_transpose
+
+    lst = "\n".join(f"{i + 1} 番目に行った変換：{t}" for i, t in enumerate(steps))
+    data = llm.json("plan_setup", SETUP_SYSTEM,
+                    f"質問: {normalize_transpose(question)}\n\n計算:\n{lst}\n点: {used if used is not None else '（なし）'}",
+                    schema_name="plan_setup", schema=SETUP_SCHEMA, max_tokens=200) or {}
+    order, point = data.get("order"), data.get("point")
+    if order not in ("same", "reversed", "free") or point not in ("before", "after", "unknown"):
+        return {"ok": False, "why": "no_verdict"}
+    as_image = a.get("preimage") is not None  # 計算がその点を「移したあとの点」として使ったか
+    wrong_role = used is not None and ((as_image and point == "before") or (not as_image and point == "after"))
+    wrong_order = len(steps) >= 2 and order == "reversed" and _order_matters(a)
+    return {"ok": not (wrong_role or wrong_order), "order": order, "point": point,
+            "q_first": str(data.get("q_first") or "")[:60], "q_point": str(data.get("q_point") or "")[:60]}
+
+
 def verify(llm, question: str, plan: dict) -> dict:
     """計算の問いに答えている計算と、説明・はい・いいえの根拠の計算だけを done に残し（ほかは rejected へ）、
     確かめた計算で答えられない計算の問いを uncovered に入れる。判定できないときは、計算を出さない側に倒す
@@ -483,6 +583,17 @@ def verify(llm, question: str, plan: dict) -> dict:
         # （5 つ目の 60 問の再実行 g057：「45° 回転したら x, y の式は？求め方は？」に、回転前の双曲線の標準形を
         # 「この問題の計算」として付けた。判定は same=false と言えていたが、説明の問いがあるので根拠として残していた）
         if got is not None and (j in used or (talk and j not in skipped and j not in other)):
+            if j not in used and has_setup(d):
+                # 根拠として残す 1 次変換の計算：行う順・点の役割が質問と逆なら出さない（上の SETUP_SYSTEM の説明）
+                try:
+                    chk = setup_check(llm, question, d)
+                except Exception as exc:  # noqa: BLE001 - 確かめられない計算は出さない
+                    chk = {"ok": False, "why": f"{type(exc).__name__}: {exc}"[:160]}
+                plan.setdefault("setup", []).append({"calc": j + 1, **chk})
+                if not chk["ok"]:
+                    plan.setdefault("rejected", []).append(
+                        {k2: v for k2, v in d.items() if k2 != "result"} | {"why": "setup_differs_from_question"})
+                    continue
             # matched：計算の問いの答えと確かめた計算（説明・はい・いいえの根拠として残した計算と分ける。strict の信頼の段で使う）
             keep.append({**d, "matched": j in used})
         else:

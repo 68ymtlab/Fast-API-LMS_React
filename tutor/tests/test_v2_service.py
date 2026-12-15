@@ -117,6 +117,32 @@ class V2ServiceTests(unittest.TestCase):
         r = self.client.get("/session/book-images/../../etc/passwd", headers=self.h)
         self.assertEqual(r.status_code, 404)
 
+    def test_aux_figure_serves_only_known_figures(self):
+        import tempfile
+        from v2 import auxfig as AX
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "html").mkdir()
+            (root / "anchors.json").write_text(json.dumps({"figures": {"S91-1": {"uids": ["Q1"], "title": "t"}}}), encoding="utf-8")
+            (root / "html" / "S91-1.html").write_text("<!doctype html><p>fig</p>", encoding="utf-8")
+            (root / "html" / "S92-1.html").write_text("<!doctype html><p>not in table</p>", encoding="utf-8")
+            import hashlib
+            (root / "checked.json").write_text(json.dumps({"figures": {"S91-1": {
+                "sha256": hashlib.sha256((root / "html" / "S91-1.html").read_bytes()).hexdigest()}}}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"TUTOR_AUX_FIGS_DIR": tmp}):
+                AX.reload()
+                try:
+                    r = self.client.get("/session/aux-figures/S91-1", headers=self.h)
+                    self.assertEqual(r.status_code, 200)
+                    self.assertIn("text/html", r.headers["content-type"])
+                    self.assertIn("fig", r.text)
+                    for bad in ("S92-1", "S99-1", "anchors.json", "..%2Fanchors.json"):
+                        self.assertEqual(self.client.get(f"/session/aux-figures/{bad}", headers=self.h).status_code, 404, bad)
+                    self.assertIn(self.client.get("/session/aux-figures/S91-1").status_code, (401, 403, 422))  # トークン必須
+                finally:
+                    AX.reload()
+
 
 class AdapterStateTests(unittest.TestCase):
     @unittest.skipIf(bool(_IMPORT_ERROR), f"サービスを読み込めない: {_IMPORT_ERROR}")

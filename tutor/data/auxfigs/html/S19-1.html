@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>どの行・列で展開しても同じ値</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:420px;margin:0 auto;padding:8px;box-sizing:border-box;overflow-x:hidden;}
+  h1{font-size:18px;margin:4px 0 2px;}
+  .point{font-size:13px;margin:0 0 8px;color:#111;}
+  .mat{width:100%;display:block;}
+  .btns{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 10px;}
+  button{min-height:44px;font-size:15px;background:#fff;color:#111;
+    border:1.5px solid #555;border-radius:6px;}
+  button.on{border:2.5px solid #1a5fb4;color:#1a5fb4;font-weight:bold;}
+  .head{font-size:15px;margin:0 0 4px;}
+  .term{width:100%;display:block;}
+  #terms{transition:opacity .25s;}
+  .sum{font-size:18px;font-weight:bold;color:#1a5fb4;margin:6px 0 2px;}
+  .note{font-size:13px;color:#111;margin:0 0 10px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>どの行・列で展開しても同じ値</h1>
+  <p class="point">見るポイント：0 が多い行や列を選べば計算が楽／符号は市松模様</p>
+
+  <svg class="mat" viewBox="0 0 360 180" role="img" aria-label="3次行列式と符号の市松模様">
+    <rect id="rowBand" x="60" y="26" width="238" height="44" fill="#1a5fb4" fill-opacity="0.13"
+          stroke="#1a5fb4" stroke-width="2" stroke-dasharray="7 4"/>
+    <rect id="colBand" x="70" y="24" width="72" height="138" fill="#1a5fb4" fill-opacity="0.13"
+          stroke="#1a5fb4" stroke-width="2" stroke-dasharray="2 4"/>
+    <line x1="62" y1="24" x2="62" y2="162" stroke="#111" stroke-width="2.5"/>
+    <line x1="298" y1="24" x2="298" y2="162" stroke="#111" stroke-width="2.5"/>
+    <g id="cells"></g>
+  </svg>
+
+  <div class="btns" id="btns"></div>
+
+  <p class="head" id="head">2行での展開</p>
+  <div id="terms"></div>
+  <p class="sum" id="sum">合計 = 16</p>
+  <p class="note">どの行・列を選んでも 合計 = 16</p>
+</div>
+
+<script>
+var A=[[1,2,3],[4,0,0],[5,6,7]];
+var cx=[110,180,250], cy=[48,93,138];
+
+/* 行列の表示（符号は (-1)^(i+j) をコードで計算） */
+(function(){
+  var g=document.getElementById("cells"), s="";
+  for(var i=0;i<3;i++)for(var j=0;j<3;j++){
+    var sg=Math.pow(-1,(i+1)+(j+1));
+    s+='<text x="'+cx[j]+'" y="'+(cy[i]+8)+'" font-size="23" text-anchor="middle" fill="#111">'+A[i][j]+'</text>';
+    s+='<text x="'+(cx[j]-32)+'" y="'+(cy[i]-9)+'" font-size="14" fill="#888">'+(sg>0?"+":"\u2212")+'</text>';
+  }
+  g.innerHTML=s;
+})();
+
+function minor(i,j){ /* i,j は 0 始まり */
+  var m=[];
+  for(var r=0;r<3;r++){ if(r===i)continue; var row=[];
+    for(var c=0;c<3;c++){ if(c===j)continue; row.push(A[r][c]); } m.push(row); }
+  return m;
+}
+function det2(m){ return m[0][0]*m[1][1]-m[0][1]*m[1][0]; }
+function num(v){ return v<0 ? "\u2212"+Math.abs(v) : ""+v; }
+
+function termSVG(i,j){
+  /* 教科書の書き方：a_ij × (-1)^(i+j) × |小行列式| */
+  var sg=Math.pow(-1,(i+1)+(j+1)), m=minor(i,j), d=det2(m), a=A[i][j];
+  var val=sg*a*d, zero=(a===0), col=zero?"#999":"#111";
+  var s='<svg class="term" viewBox="0 0 360 64">';
+  s+='<text x="4" y="42" font-size="17" fill="'+col+'">'+num(a)+' \u00d7</text>';
+  s+='<text x="40" y="42" font-size="16" fill="'+col+'">(\u22121)<tspan font-size="13" dy="-8">'+(i+1)+'+'+(j+1)+'</tspan></text>';
+  s+='<text x="108" y="42" font-size="17" fill="'+col+'">\u00d7</text>';
+  s+='<line x1="130" y1="14" x2="130" y2="56" stroke="'+col+'" stroke-width="1.8"/>';
+  s+='<line x1="192" y1="14" x2="192" y2="56" stroke="'+col+'" stroke-width="1.8"/>';
+  var mx=[146,176], my=[32,53];
+  for(var r=0;r<2;r++)for(var c=0;c<2;c++)
+    s+='<text x="'+mx[c]+'" y="'+my[r]+'" font-size="15" text-anchor="middle" fill="'+col+'">'+num(m[r][c])+'</text>';
+  s+='<text x="202" y="42" font-size="17" fill="'+col+'">= '+num(val)+'</text>';
+  if(zero) s+='<text x="254" y="42" font-size="13" fill="#999">0 \u306a\u306e\u3067\u6d88\u3048\u308b</text>';
+  s+='</svg>';
+  return s;
+}
+
+var modes=[["1行",'r',0],["2行",'r',1],["3行",'r',2],["1列",'c',0],["2列",'c',1],["3列",'c',2]];
+var cur=1;
+
+function draw(k){
+  cur=k;
+  var kind=modes[k][1], idx=modes[k][2];
+  var rb=document.getElementById("rowBand"), cb=document.getElementById("colBand");
+  if(kind==='r'){
+    rb.setAttribute("opacity","1"); cb.setAttribute("opacity","0");
+    rb.setAttribute("transform","translate(0,"+(idx*45)+")");
+  }else{
+    rb.setAttribute("opacity","0"); cb.setAttribute("opacity","1");
+    cb.setAttribute("transform","translate("+(idx*70)+",0)");
+  }
+  var html="", sum=0;
+  for(var t=0;t<3;t++){
+    var i = (kind==='r')? idx : t, j = (kind==='r')? t : idx;
+    html+=termSVG(i,j);
+    sum+=Math.pow(-1,(i+1)+(j+1))*A[i][j]*det2(minor(i,j));
+  }
+  /* 定理3.8 の形 a ã の和を見出しに出す */
+  var hs=modes[k][0]+"での展開：";
+  for(var t2=0;t2<3;t2++){
+    var i2=(kind==='r')?idx:t2, j2=(kind==='r')?t2:idx, sub=""+(i2+1)+(j2+1);
+    hs+=(t2?" + ":"")+"a<sub>"+sub+"</sub>\u00e3<sub>"+sub+"</sub>";
+  }
+  document.getElementById("head").innerHTML=hs;
+  var box=document.getElementById("terms");
+  box.style.opacity=0; box.innerHTML=html;
+  setTimeout(function(){box.style.opacity=1;},20);
+  document.getElementById("sum").textContent="合計 = "+num(sum);
+  var bs=document.querySelectorAll("#btns button");
+  for(var q=0;q<bs.length;q++) bs[q].className=(q===k)?"on":"";
+}
+
+(function(){
+  var b=document.getElementById("btns");
+  modes.forEach(function(m,k){
+    var el=document.createElement("button");
+    el.textContent=m[0];
+    el.onclick=function(){draw(k);};
+    b.appendChild(el);
+  });
+  document.getElementById("rowBand").style.transition="transform .3s";
+  document.getElementById("colBand").style.transition="transform .3s";
+  draw(1);
+})();
+</script>
+</body>
+</html>

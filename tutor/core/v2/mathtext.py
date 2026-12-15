@@ -139,7 +139,9 @@ def fix_products(text: str, log: list | None = None, keep=None) -> str:
 
     if not text or "matrix" not in text:
         return text
-    return _MATH.sub(lambda m: seg_fix(m.group(0)), text)
+    m = _CODE_BLOCK.search(text)  # システムが置いた欄（確かめ済みの計算・教科書の原文）は書きかえない
+    head, tail = (text[:m.start()], text[m.start():]) if m else (text, "")
+    return _MATH.sub(lambda k: seg_fix(k.group(0)), head) + tail
 
 
 
@@ -186,6 +188,8 @@ def _plain_terms(t: str) -> str:
 _DEF = re.compile(r"(?<![A-Za-z\\])([A-Z])\s*=\s*\\begin\{([pbv]?matrix)\}(.*?)\\end\{\2\}", re.S)
 _PROD_CLAIM = re.compile(r"(?<![A-Za-z\\{])([A-Z])\s*([A-Z])\s*=\s*\\begin\{([pbv]?matrix)\}(.*?)\\end\{\3\}", re.S)
 _INV_CLAIM = re.compile(r"(?<![A-Za-z\\{])([A-Z])\^\{?\s*-\s*1\s*\}?\s*=\s*\\begin\{([pbv]?matrix)\}(.*?)\\end\{\2\}", re.S)
+_PRODUCT_NEXT = re.compile(r"\s*(?:\\cdot\s*|\\times\s*)?\\begin\{[pbv]?matrix\}")  # 右辺の行列のすぐ後に、もう 1 つ行列が続く
+_TIMES_NEXT = re.compile(r"\s*(?:×|\\times|\\cdot|·|\*(?!\*)|\\begin\{|\\left|\|)")  # 右辺の数のすぐ後に、掛け算や行列式が続く
 _DET_CLAIM = re.compile(r"\|\s*([A-Z])\s*\|\s*=\s*(-?\s*\d+(?:/\d+)?)(?![\d/.])")
 
 
@@ -227,7 +231,12 @@ def _inv(M):
 
 # 計算が 2 つ以上のときの見出し「この問題の計算（1）」も含める。含めていなかったので、h113 で 3×3 の Ã の行列式の欄
 # 「|A| = −9」を、上の欄の A（2×2）の行列式 1 に書きかえていた（hold6_fnthink ほか 4 回すべて、debug の fixed_products）
-_CODE_BLOCK = re.compile(r"\n\n\*\*(?:計算の例|比べてみる|この問題の計算)(?:（\d+）)?\*\*")
+# 説明のあとにシステムが置く欄（qa_flow の HEAD_CALC・HEAD_REF・HEAD_FIG、計算の欄の見出し、教科書の原文の引用）も含める。
+# 含めていなかったので、教科書の原文の「BA = (0 1 / 1 0)(1 −1 / 1 1) = …」の (0 1 / 1 0) を、上の欄の反例の A・B の積で
+# 書きかえ（2026-12-15 の実験問題 4 の確認で 4 回）、「BA を計算したら … 合ってる？」の正しい BA を教科書の例の A・B の積
+# (23 34 / 31 46) に書きかえていた（同じ確認の問題 1）。モデルが書いた説明の部分だけを確かめる
+_CODE_BLOCK = re.compile(r"\n\n(?:>\s*)?\*\*(?:計算の例|比べてみる|この問題の計算(?:（\d+）)?|計算（説明の根拠）"
+                         r"|✓ システムが計算して確かめた結果|教科書の該当箇所|教科書の原文|システムが描いた図)")
 _CONDITIONAL = re.compile(r"なら|のとき|とき|場合|もし|ならば|≠|\\neq|でない|ではない|かどうか")
 
 
@@ -266,6 +275,8 @@ def _fix_named_part(text: str, log: list | None = None, keep=None) -> str:
         C = _num_matrix(m.group(4))
         if not _whole_lhs(text, m.start()) or (keep is not None and keep(m.group(4))):
             continue  # 「P^{-1}AP = …」の AP は積 AP の主張ではない（g046）。確かめ済みの行列も書きかえない
+        if _PRODUCT_NEXT.match(text, m.end()):
+            continue  # 「BA = (…)(…) = …」：右辺は行列の積の式の始まりで、BA の値の主張ではない
         if X in defs and Y in defs and C is not None and len(defs[X][0]) == len(defs[Y]):
             P = _mul(defs[X], defs[Y])
             if [len(P), len(P[0])] == [len(C), len(C[0])] and P != C:
@@ -278,6 +289,8 @@ def _fix_named_part(text: str, log: list | None = None, keep=None) -> str:
         C = _num_matrix(m.group(3))
         if not _whole_lhs(text, m.start()) or (keep is not None and keep(m.group(3))):
             continue  # 「BA^{-1} = …」「(AB)^{-1}」の一部の A^{-1} ではない
+        if _PRODUCT_NEXT.match(text, m.end()):
+            continue  # 「A^{-1} = (…)(…)」：右辺は積の式
         if X in defs and C is not None and len(defs[X]) == len(defs[X][0]):
             P = _inv(defs[X])
             if P is not None and [len(P), len(P[0])] == [len(C), len(C[0])] and P != C:
@@ -290,6 +303,8 @@ def _fix_named_part(text: str, log: list | None = None, keep=None) -> str:
         end_ = min([i for i in (text.find("。", m.end()), text.find("\n", m.end())) if i >= 0] or [len(text)])
         if _CONDITIONAL.search(text[start:end_]):
             continue  # 「|A| = 0 なら」「|A| ≠ 0 のとき」のような条件の文は、特定の行列の値の主張ではない
+        if _TIMES_NEXT.match(text, m.end()):
+            continue  # 「|A| = 7 × (1 行目と 1 列目を除いた行列式)」：展開の途中の式で、|A| の値の主張ではない（hold3 e030 ほか）
         if X in defs and len(defs[X]) == len(defs[X][0]) <= 4:
             from fractions import Fraction
             try:
