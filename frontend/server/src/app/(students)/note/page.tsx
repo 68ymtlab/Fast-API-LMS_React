@@ -284,57 +284,12 @@ function isEmptyRecord(rec: NoteRecord): boolean {
   return !hasText && !hasBlocks && !hasSideBlocks;
 }
 
-// ── PDF を1ページずつの画像にする(ブラウザの中で行う) ──────────
-const MAX_PDF_PAGES = 30;       // 1つのPDFから取り出す最大ページ数
-const PDF_TARGET_LONG_SIDE = 2800; // 取り出す画像の長辺(px)。手書きの数式が読める細かさ
-
-const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
-
-// 受け付ける形式。サーバーが読めるのは JPEG / PNG / WebP(と、PDF を画像にしたもの)だけ。
+// 受け付ける形式。サーバーが読めるのは JPEG / PNG / WebP だけ。
 // accept をこれだけにすると、iPhone は HEIC の写真を、選ぶときに自動で JPEG にしてくれる
-const FILE_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.pdf";
+const FILE_ACCEPT = "image/jpeg,image/png,image/webp";
 const isSupportedImage = (f: File) =>
   ["image/jpeg", "image/png", "image/webp"].includes(f.type) ||
   (f.type === "" && /\.(jpe?g|png|webp)$/i.test(f.name));
-
-async function pdfToImageFiles(
-  file: File,
-  onProgress: (done: number, total: number) => void,
-): Promise<{ files: File[]; truncated: boolean }> {
-  // サーバー側の描画で壊れないよう、使うときに読み込む
-  const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    "pdfjs-dist/build/pdf.worker.min.mjs",
-    import.meta.url,
-  ).toString();
-
-  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-  const total = Math.min(pdf.numPages, MAX_PDF_PAGES);
-  const base = file.name.replace(/\.pdf$/i, "");
-  const out: File[] = [];
-  for (let n = 1; n <= total; n++) {
-    const page = await pdf.getPage(n);
-    const v1 = page.getViewport({ scale: 1 });
-    const scale = Math.min(4, PDF_TARGET_LONG_SIDE / Math.max(v1.width, v1.height));
-    const viewport = page.getViewport({ scale });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(viewport.width);
-    canvas.height = Math.round(viewport.height);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("画像の変換に失敗しました。");
-    ctx.fillStyle = "#ffffff"; // 透明な背景は白にする
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: ctx, viewport }).promise;
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
-    if (!blob) throw new Error("画像の変換に失敗しました。");
-    out.push(new File([blob], `${base}_p${String(n).padStart(2, "0")}.png`, { type: "image/png" }));
-    page.cleanup();
-    onProgress(n, total);
-  }
-  const truncated = pdf.numPages > total;
-  await pdf.destroy();
-  return { files: out, truncated };
-}
 
 // ファイル名の数字を数として並べる(page2 < page10)
 function sortByName(files: File[]): File[] {
@@ -799,7 +754,6 @@ export default function NotePage() {
   const [items, setItems] = useState<NoteItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pdfProgress, setPdfProgress] = useState<{ name: string; done: number; total: number } | null>(null);
   const router = useRouter();
 
   // 再描画をまたいでも、最新の一覧を見られるようにする
@@ -971,29 +925,16 @@ export default function NotePage() {
     e.target.value = ""; // 同じファイルをもう一度選べるようにする
     if (picked.length === 0) return;
 
-    // PDF は1ページずつの画像にして、画像と同じ流れで扱う
+    // 対応している画像だけを受け付ける(それ以外は、理由を画面に出す)
     const images: File[] = [];
     const notes: string[] = [];
     for (const f of picked) {
-      if (!isPdf(f)) {
-        if (isSupportedImage(f)) {
-          images.push(f);
-        } else {
-          notes.push(`${f.name} は対応していない形式です(JPEG・PNG・WebP・PDFが使えます)。`);
-        }
-        continue;
-      }
-      try {
-        setPdfProgress({ name: f.name, done: 0, total: 0 });
-        const r = await pdfToImageFiles(f, (done, total) => setPdfProgress({ name: f.name, done, total }));
-        images.push(...r.files);
-        if (r.truncated) notes.push(`${f.name} は先頭の${MAX_PDF_PAGES}ページだけを使います。`);
-      } catch (err) {
-        console.error("PDFの読み込みに失敗しました", err);
-        notes.push(`${f.name} を読み込めませんでした。`);
+      if (isSupportedImage(f)) {
+        images.push(f);
+      } else {
+        notes.push(`${f.name} は対応していない形式です(JPEG・PNG・WebPが使えます)。`);
       }
     }
-    setPdfProgress(null);
     if (notes.length > 0) setError(notes.join(" "));
     if (images.length === 0) return;
 
@@ -1131,16 +1072,6 @@ export default function NotePage() {
           </Alert>
         )}
 
-        {pdfProgress && (
-          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800 flex items-center gap-3" role="status">
-            <span className="inline-block w-4 h-4 rounded-full border-2 border-sky-400 border-t-transparent" style={{ animation: "npSpin 0.8s linear infinite" }} />
-            <span>
-              {pdfProgress.name} を読み込んでいます
-              {pdfProgress.total > 0 && `(${pdfProgress.done}/${pdfProgress.total}ページ)`}
-            </span>
-          </div>
-        )}
-
         {/* 何も選んでいないとき */}
         {items.length === 0 && (
           <label className="group block cursor-pointer rounded-2xl border border-dashed border-slate-300 bg-white hover:border-sky-400 hover:bg-sky-50/30 transition-all duration-200 shadow-sm">
@@ -1151,9 +1082,9 @@ export default function NotePage() {
               </div>
               <div>
                 <p className="text-base font-semibold text-slate-700">ノートをアップロード</p>
-                <p className="text-sm text-slate-400 mt-1">クリックして画像またはPDFを選択してください(複数まとめて選べます。PDFは1ページずつ解析します)</p>
+                <p className="text-sm text-slate-400 mt-1">クリックして画像を選択してください(複数まとめて選べます)</p>
               </div>
-              <p className="text-xs text-slate-300 tracking-widest uppercase">JPG · PNG · WEBP · PDF</p>
+              <p className="text-xs text-slate-300 tracking-widest uppercase">JPG · PNG · WEBP</p>
             </div>
           </label>
         )}
