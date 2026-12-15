@@ -65,10 +65,11 @@ export type V2Citation = {
 	uid?: string | null;
 };
 
-// 教科書の図（id は F28 など）と、システムが描いた図（テンプレート図。id は T1 など）
+// 教科書の図（id は F28 など）と、システムが描いた図（テンプレート図。id は T1 など）と、
+// 補足の図（あらかじめ用意した動かせる図。id は S26-1 など、kind は "aux"。本文には置かず、回答の下に閉じて出す）
 export type V2Figure = {
 	id: string;
-	kind?: "template" | (string & {});
+	kind?: "template" | "aux" | (string & {});
 	// 教科書の図
 	src?: string;
 	path?: string;
@@ -77,9 +78,12 @@ export type V2Figure = {
 	template?: "eigen" | "linmap" | "solve" | (string & {});
 	anim?: boolean;
 	svg?: string;
-	look?: string;
+	look?: string; // 補足の図でも使う（見るポイント。$…$ の数式が入ることがある）
 	learn?: string;
 	data?: unknown;
+	// 補足の図
+	title?: string;
+	caution?: string;
 	// 共通
 	caption?: string;
 	where?: string;
@@ -163,13 +167,36 @@ export function bookMd(md: string): string {
 
 export const FIG_TOKEN_RE = /\[\[\s*fig\s*:\s*(F\d{2,3}|T\d+)\s*\]\]/g;
 
-export function isTemplateFig(f: V2Figure | null | undefined): boolean {
-	return !!f && (f.kind === "template" || /^T\d+$/.test(String(f.id || "")));
+// 補足の図の id（図の HTML を取りにいくパスになるので、この形だけ通す）
+export const AUX_FIG_ID_RE = /^S\d{2}-\d$/;
+
+// 補足の図か。本文の図・手順のあとの図としては出さない（出すのは回答の下の「図で見る」だけ）
+export function isAuxFig(f: V2Figure | null | undefined): boolean {
+	return !!f && (f.kind === "aux" || AUX_FIG_ID_RE.test(String(f.id || "")));
 }
 
-// 「この図はいらない」で隠すときの鍵。教科書の図は id（F28）、テンプレート図は種類ごと（T:eigen）
+export function isTemplateFig(f: V2Figure | null | undefined): boolean {
+	return (
+		!!f &&
+		!isAuxFig(f) &&
+		(f.kind === "template" || /^T\d+$/.test(String(f.id || "")))
+	);
+}
+
+// 「この図はいらない」で隠すときの鍵。教科書の図・補足の図は id（F28・S26-1）、テンプレート図は種類ごと（T:eigen）
 export function figHideKey(f: V2Figure): string {
 	return isTemplateFig(f) ? `T:${f.template || f.id}` : f.id;
+}
+
+// 回答の下に出す補足の図（1つの回答に1つまで）。id の形が違うものは出さない
+export function pickAuxFig(
+	figures: V2Figure[] | null | undefined,
+): V2Figure | null {
+	return (
+		(figures ?? []).find(
+			(f) => isAuxFig(f) && AUX_FIG_ID_RE.test(String(f.id || "")),
+		) ?? null
+	);
 }
 
 // key は本文の中の位置（React の鍵に使う。同じ図の印が2回あっても重ならない）
@@ -177,12 +204,14 @@ export type AnswerSegment =
 	| { type: "md"; key: string; text: string }
 	| { type: "fig"; key: string; fig: V2Figure };
 
-// 本文の [[fig:F28]] / [[fig:T1]] で区切って、文と図の並びにする。figures に無い id の印は消す
+// 本文の [[fig:F28]] / [[fig:T1]] で区切って、文と図の並びにする。figures に無い id の印は消す（補足の図は本文に置かない）
 export function splitAnswerSegments(
 	md: string | null | undefined,
 	figures: V2Figure[] | null | undefined,
 ): AnswerSegment[] {
-	const byId = new Map((figures ?? []).map((f) => [f.id, f]));
+	const byId = new Map(
+		(figures ?? []).filter((f) => !isAuxFig(f)).map((f) => [f.id, f]),
+	);
 	const out: AnswerSegment[] = [];
 	const src = String(md ?? "");
 	let last = 0;

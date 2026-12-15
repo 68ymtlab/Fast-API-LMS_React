@@ -795,6 +795,26 @@ async def tutor_book_image(path: str, current_user: Users = Depends(get_current_
                     headers={"Cache-Control": "private, max-age=3600"})
 
 
+_AUX_FIG_ID_RE = re.compile(r"^S\d{2}-\d$", re.ASCII)
+
+
+@tutor_router.get("/aux-figures/{fig_id}")
+async def tutor_aux_figure(fig_id: str, current_user: Users = Depends(get_current_active_user)):
+    """補足の図（あらかじめ用意した 1 ファイルの HTML。id は S26-1 など）。画面は sandbox の iframe の中で表示する。"""
+    if not _AUX_FIG_ID_RE.fullmatch(fig_id):
+        raise HTTPException(status_code=404, detail="not found")
+    url = f"{settings.TUTOR_SERVICE_URL.rstrip('/')}/session/aux-figures/{fig_id}"
+    try:
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            res = await client.get(url, headers=_headers(current_user))
+    except httpx.HTTPError:
+        raise TutorServiceError(status.HTTP_502_BAD_GATEWAY, MAINTENANCE_MESSAGE, "tutor_unavailable")
+    if res.status_code != 200:
+        raise HTTPException(status_code=404, detail="not found")
+    return Response(content=res.content, media_type=res.headers.get("content-type", "text/html; charset=utf-8"),
+                    headers={"Cache-Control": "private, max-age=3600"})
+
+
 # ---- 会話スレッド（保存済みの会話の一覧・切り替え・新規・名前変更・削除） ----
 @tutor_router.get("/conversations")
 async def tutor_conversations(current_user: Users = Depends(get_current_active_user)):

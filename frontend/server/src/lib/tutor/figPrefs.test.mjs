@@ -90,6 +90,7 @@ test("設定の共有：隠す・元に戻す・図を出すかの切り替え�
 	store.hide("F28"); // 2回目は何もしない
 	store.hide("T:eigen");
 	store.hide("bad key"); // おかしな鍵は無視
+	store.hide("S26-10"); // 補足の図の id の形でないものも無視
 	assert.deepEqual(store.get().hidden, ["F28", "T:eigen"]);
 	assert.equal(calls, 2);
 	assert.notEqual(store.get(), first);
@@ -115,4 +116,13 @@ test("設定の共有：隠す・元に戻す・図を出すかの切り替え�
 	unsubscribe();
 	store.hide("F1");
 	assert.equal(calls, 4);
+});
+
+test("補足の図（S26-1）も隠せる。保存から読める", () => {
+	const storage = memoryStorage();
+	const store = createFigPrefsStore(() => storage);
+	store.hide("S26-1");
+	assert.deepEqual(store.get().hidden, ["S26-1"]);
+	assert.deepEqual(loadFigPrefs(storage).hidden, ["S26-1"]);
+	assert.deepEqual(toRequestPrefs(store.get()).hidden_figures, ["S26-1"]);
 });

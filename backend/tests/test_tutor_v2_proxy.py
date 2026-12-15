@@ -106,6 +106,30 @@ class V2ProxyTests(unittest.TestCase):
         self.assertEqual(json.loads(self.seen[0].content)["payload"], {"level": "partial"})
         self.assertEqual(c.post("/tutor/event", json={"event": "Bad!"}).status_code, 422)
 
+    def test_aux_figure_is_relayed_as_html(self):
+        html = "<!doctype html><svg></svg><script>1</script>"
+        c = self._client(lambda r: httpx.Response(200, text=html, headers={"content-type": "text/html; charset=utf-8"}))
+        r = c.get("/tutor/aux-figures/S26-1")
+        self.assertEqual((r.status_code, r.text), (200, html))
+        self.assertTrue(r.headers["content-type"].startswith("text/html"))
+        self.assertEqual(r.headers["cache-control"], "private, max-age=3600")
+        self.assertEqual(self.seen[0].url.path, "/session/aux-figures/S26-1")
+        self.assertEqual(self.seen[0].headers["x-student-id"], "5")
+
+    def test_aux_figure_bad_id_or_missing_is_404(self):
+        c = self._client(lambda r: httpx.Response(404, json={"detail": "not found"}))
+        for bad in ("F28", "S26-12", "S2-1", "s26-1", "S26-1.html", "S26-1%0A", "S２６-1"):
+            self.assertEqual(c.get(f"/tutor/aux-figures/{bad}").status_code, 404, bad)
+        self.assertEqual(self.seen, [])  # 形の違う id は tutor に送らない
+        self.assertEqual(c.get("/tutor/aux-figures/S99-9").status_code, 404)
+        self.assertEqual(len(self.seen), 1)
+
+    def test_aux_figure_tutor_down_is_502(self):
+        def down(request):
+            raise httpx.ConnectError("down")
+        r = self._client(down).get("/tutor/aux-figures/S26-1")
+        self.assertEqual((r.status_code, r.json()["code"]), (502, "tutor_unavailable"))
+
 
 if __name__ == "__main__":
     unittest.main()

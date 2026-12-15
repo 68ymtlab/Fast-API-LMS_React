@@ -1,4 +1,4 @@
-// 図の設定（このブラウザだけに保存）。本文に図を出すか・隠した図（教科書の図は "F28"、テンプレート図は "T:eigen"）。
+// 図の設定（このブラウザだけに保存）。本文に図を出すか・隠した図（教科書の図は "F28"、テンプレート図は "T:eigen"、補足の図は "S26-1"）。
 // 送信のたびに prefs として送る（{inline_figures, hidden_figures}）。React からは useSyncExternalStore で読む。
 // テスト: figPrefs.test.mjs（node --experimental-strip-types --test）
 
@@ -20,7 +20,7 @@ export const DEFAULT_FIG_PREFS: FigPrefs = Object.freeze({
 });
 
 const MAX_HIDDEN = 200;
-const KEY_RE = /^(?:F\d{1,4}|T:[A-Za-z0-9_]{1,40})$/;
+const KEY_RE = /^(?:F\d{1,4}|T:[A-Za-z0-9_]{1,40}|S\d{2}-\d)$/;
 
 export function loadFigPrefs(
 	storage: StorageLike | null | undefined,

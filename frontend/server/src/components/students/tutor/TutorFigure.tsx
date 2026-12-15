@@ -5,6 +5,8 @@
 //   - システムが描いた図（T1。テンプレート図）: 「見るポイント」＋動く図（figanim.ts）＋どこの図か＋「この図はいらない」
 //     動く図を作れないときだけ、応答に入っている静止図（svg）を出す。「わかること」と長い説明文は出さない（読む量を減らす）
 //   - 教科書の図は /api/tutor/book-images/… がトークン必須なので、axios で取って object URL にする（パスごとに共有し、使い終わったら解放）
+//   - 補足の図（S26-1。あらかじめ用意した動かせる図）: 本文には置かない。回答の下に「図で見る：…」の 1 行で閉じて出し、
+//     押したときに図の HTML を取って、sandbox の iframe に入れる（AuxFigure）
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import axios from "@/lib/axios";
 import {
@@ -12,8 +14,16 @@ import {
 	type FigPrefs,
 	figPrefsStore,
 } from "@/lib/tutor/figPrefs";
-import { bookImagePath, isTemplateFig, type V2Figure } from "@/lib/tutor/v2";
+import {
+	bookImagePath,
+	figHideKey,
+	isAuxFig,
+	isTemplateFig,
+	protectMath,
+	type V2Figure,
+} from "@/lib/tutor/v2";
 import type { FigInstance } from "./figanim";
+import { SafeMathJax } from "./SafeMathJax";
 import { logTutorEvent } from "./tutorStream";
 import "./tutor-v2.css";
 
@@ -255,9 +265,137 @@ export function V2FigureView({
 }) {
 	// 「この図はいらない」と図の設定は画面から外した（押す理由が少なく、回答の下が混むため）。
 	// 以前に隠した図も、設定を戻す手段がなくなるので隠さずに出す
+	if (isAuxFig(fig)) return null; // 補足の図は本文に出さない（回答の下の AuxFigure だけ）
 	return isTemplateFig(fig) ? (
 		<TemplateFigure fig={fig} turnId={turnId} />
 	) : (
 		<TextbookFigure fig={fig} where={fig.where} />
+	);
+}
+
+// ------------------------------------------------------------ 補足の図（あらかじめ用意した、動かせる図）
+
+// 図の HTML（1 ファイル。外の資源は読まない）。/api/tutor/aux-figures/… はトークン必須なので、axios で文字として取る
+const auxHtmlCache = new Map<string, Promise<string>>();
+
+function loadAuxHtml(id: string): Promise<string> {
+	const cached = auxHtmlCache.get(id);
+	if (cached) return cached;
+	const created = axios
+		.get<string>(`/tutor/aux-figures/${id}`, { responseType: "text" })
+		.then((res) => {
+			if (typeof res.data !== "string" || !res.data.trim())
+				throw new Error("empty aux figure");
+			return res.data;
+		});
+	created.catch(() => {
+		if (auxHtmlCache.get(id) === created) auxHtmlCache.delete(id); // 次に開いたとき取り直す
+	});
+	auxHtmlCache.set(id, created);
+	return created;
+}
+
+// 回答の下の「図で見る：…」。閉じた 1 行で出し、押すと開く。図の HTML は初めて開いたときに取る。
+// 図は sandbox の iframe に入れる（スクリプトだけ許す。allow-same-origin は付けないので、LMS のページ・トークンには触れない）
+// 画面に出す断り書き（教員は確認していないので、そう読める書き方をしない）
+const AUX_HEAD =
+	"参考図（AI が作成し、AI が点検したものです。教科書の記述と違う所があれば教科書を優先してください）";
+
+export function AuxFigure({
+	fig,
+	turnId,
+}: {
+	fig: V2Figure;
+	turnId?: number | null;
+}) {
+	const prefs = useFigPrefs();
+	const [open, setOpen] = useState(false);
+	const [html, setHtml] = useState<string | null>(null);
+	const [failed, setFailed] = useState(false);
+
+	useEffect(() => {
+		if (!open || html !== null) return;
+		let alive = true;
+		setFailed(false);
+		loadAuxHtml(fig.id)
+			.then((h) => {
+				if (alive) setHtml(h);
+			})
+			.catch(() => {
+				if (alive) setFailed(true);
+			});
+		return () => {
+			alive = false;
+		};
+	}, [open, html, fig.id]);
+
+	const key = figHideKey(fig);
+	if (prefs.hidden.includes(key)) return null;
+
+	const title = (fig.title || "").trim();
+	if (!open) {
+		return (
+			<div className="tv2-aux">
+				<button
+					type="button"
+					className="tv2-aux-open"
+					aria-expanded={false}
+					onClick={() => {
+						setOpen(true);
+						logTutorEvent("aux_figure_open", { figure_id: fig.id }, turnId);
+					}}
+				>
+					{title ? "図で見る：" : "図で見る"}
+					{title ? (
+						<SafeMathJax
+							className="tv2-inline inline"
+							text={protectMath(title)}
+						/>
+					) : null}
+				</button>
+			</div>
+		);
+	}
+	return (
+		<div className="tv2-aux tv2-aux-opened">
+			<div className="tv2-aux-head">{AUX_HEAD}</div>
+			{fig.caution?.trim() ? (
+				<div className="tv2-aux-note">
+					<SafeMathJax
+						className="tv2-inline inline"
+						text={protectMath(fig.caution)}
+					/>
+				</div>
+			) : null}
+			{/* 見るポイントは図の中に書いてあるので、ここでは重ねて出さない */}
+			{failed ? (
+				<div className="tv2-fig-img-loading">図を読み込めませんでした</div>
+			) : html === null ? (
+				<div className="tv2-fig-img-loading">図を読み込み中…</div>
+			) : (
+				<iframe
+					className="tv2-aux-frame"
+					sandbox="allow-scripts"
+					srcDoc={html}
+					title="参考図"
+				/>
+			)}
+			<div className="tv2-aux-foot">
+				<button
+					type="button"
+					className="tv2-aux-close"
+					onClick={() => setOpen(false)}
+				>
+					閉じる
+				</button>
+				<HideButton
+					onClick={() => {
+						figPrefsStore.hide(key);
+						logTutorEvent("figure_hide", { key }, turnId);
+					}}
+					title="この図を今後は出しません"
+				/>
+			</div>
+		</div>
 	);
 }

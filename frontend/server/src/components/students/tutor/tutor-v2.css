@@ -1,4 +1,4 @@
-/* チューター v2 の図（教科書の図・システムが描いた動く図）。移植元: tutor/playground/static/style.css
+/* チューター v2 の図（教科書の図・システムが描いた動く図・補足の図）。移植元: tutor/playground/static/style.css
    それ以外の見た目は Tailwind のクラスで書いている。図の中は SVG の色が白地前提なので、ダークモードでも白い台紙にのせる */
 
 .tv2-fig {
@@ -278,6 +278,80 @@
 }
 .tv2-sysfig .tv2-fig {
 	margin: 8px 0;
+}
+/* 補足の図（あらかじめ用意した、動かせる図）。回答の下に 1 行で閉じて置き、押すと開く。
+   確かめ済みの段（システムの計算・教科書の原文）の枠には入れず、細い線で区切るだけにする。
+   図はスマートフォンの幅（360px）で作ってあるので、横の余白は取らない */
+.tv2-aux {
+	margin: 12px 0;
+}
+.tv2-aux-open {
+	display: inline-block;
+	max-width: 100%;
+	padding: 5px 14px;
+	border: 1px solid var(--border, #e3e3e6);
+	border-radius: 8px;
+	background: transparent;
+	color: inherit;
+	font-size: 13px;
+	line-height: 22px;
+	text-align: left;
+	cursor: pointer;
+}
+.tv2-aux-open:hover {
+	background: color-mix(in srgb, var(--muted, #f4f4f5) 70%, transparent);
+}
+.tv2-aux-open:focus-visible,
+.tv2-aux-close:focus-visible {
+	outline: 2px solid var(--ring, #8a8a92);
+	outline-offset: 2px;
+}
+.tv2-aux-opened {
+	padding-top: 8px;
+	border-top: 1px solid var(--border, #e3e3e6);
+}
+.tv2-aux-head {
+	font-size: 11.5px;
+	line-height: 20px;
+	color: var(--muted-foreground, #7a7a82);
+}
+.tv2-aux-note {
+	margin-top: 4px;
+	font-size: 13px;
+	line-height: 21px;
+}
+.tv2-aux-frame {
+	display: block;
+	width: 100%;
+	max-width: 380px;
+	height: 760px;
+	margin-top: 8px;
+	border: 1px solid #e3e3e6;
+	border-radius: 8px;
+	background: #fff;
+}
+.tv2-aux-foot {
+	display: flex;
+	max-width: 380px;
+	gap: 12px;
+	align-items: baseline;
+	margin-top: 6px;
+}
+.tv2-aux-close {
+	border: 0;
+	background: none;
+	padding: 0;
+	color: var(--muted-foreground, #7a7a82);
+	font-size: 12px;
+	cursor: pointer;
+	text-decoration: underline;
+}
+.tv2-aux-close:hover,
+.tv2-aux .tv2-fig-hide:hover {
+	color: var(--foreground, #1d1d1f);
+}
+.tv2-aux .tv2-fig-hide {
+	color: var(--muted-foreground, #7a7a82);
 }
 /* 教科書の原文は紙の色の枠（明るい地に固定。教科書の図と同じく、暗い表示でも白地で読む） */
 .tv2-book {

@@ -8,10 +8,13 @@ import {
 	citationLabel,
 	citationQuery,
 	figHideKey,
+	isAuxFig,
+	isTemplateFig,
 	isValidCell,
 	matrixLatex,
 	normalizeCell,
 	parseMatrixPaste,
+	pickAuxFig,
 	protectMath,
 	refAsCitation,
 	refsNotCited,
@@ -30,6 +33,14 @@ const F28 = {
 };
 const T1 = { id: "T1", kind: "template", template: "eigen", anim: true };
 const T2 = { id: "T2", kind: "template", template: "linmap", anim: true };
+
+const S26 = {
+	id: "S26-1",
+	kind: "aux",
+	title: "固有ベクトルの向き",
+	look: "$A\\mathbf{x}$ が $\\mathbf{x}$ と同じ向きになるところ。",
+	caution: "",
+};
 
 const strip = (segs) =>
 	segs.map((s) => (s.type === "md" ? ["md", s.text] : ["fig", s.fig.id]));
@@ -91,6 +102,52 @@ test("隠すときの鍵：教科書の図は id、テンプレート図は種�
 	assert.equal(figHideKey(F28), "F28");
 	assert.equal(figHideKey(T1), "T:eigen");
 	assert.equal(figHideKey({ id: "T4" }), "T:T4");
+});
+
+test("補足の図（kind aux・id S26-1）を見分ける。隠すときの鍵は id", () => {
+	assert.equal(isAuxFig(S26), true);
+	assert.equal(isAuxFig({ id: "S26-1" }), true); // kind が無くても id の形で分かる
+	assert.equal(isAuxFig({ id: "X", kind: "aux" }), true);
+	assert.equal(isAuxFig(F28), false);
+	assert.equal(isAuxFig(T1), false);
+	assert.equal(isAuxFig(null), false);
+	assert.equal(figHideKey(S26), "S26-1");
+	// kind が aux なら、id や template が付いていてもテンプレート図とはみなさない
+	assert.equal(isTemplateFig({ id: "T1", kind: "aux" }), false);
+	assert.equal(isTemplateFig({ ...S26, template: "eigen" }), false);
+});
+
+test("補足の図は、本文の図・手順のあとの図としては出さない", () => {
+	// 本文に図の印の形で書かれていても図にしない（印の形にも合わない）
+	assert.deepEqual(
+		strip(
+			splitAnswerSegments("前。\n[[fig:F28]]\n後。[[fig:S26-1]]", [S26, F28]),
+		),
+		[
+			["md", "前。"],
+			["fig", "F28"],
+			["md", "後。[[fig:S26-1]]"],
+		],
+	);
+	// id が印の形（T1）でも、kind が aux なら本文に置かない
+	const odd = { id: "T1", kind: "aux", title: "x" };
+	assert.deepEqual(strip(splitAnswerSegments("a\n[[fig:T1]]\nb", [odd])), [
+		["md", "a\n\nb"],
+	]);
+	assert.deepEqual(untokenedTemplateFigs("本文", [S26, odd, F28]), []);
+	assert.deepEqual(
+		untokenedTemplateFigs("本文", [S26, T2]).map((f) => f.id),
+		["T2"],
+	);
+});
+
+test("回答の下に出す補足の図は、id の形が合う最初の1つだけ", () => {
+	assert.equal(pickAuxFig([F28, T1, S26]), S26);
+	assert.equal(pickAuxFig([S26, { ...S26, id: "S27-1" }])?.id, "S26-1");
+	assert.equal(pickAuxFig([F28, T1]), null);
+	assert.equal(pickAuxFig([{ id: "../x", kind: "aux" }]), null); // id は図を取りにいくパスになる
+	assert.equal(pickAuxFig([{ id: "S26-10", kind: "aux" }]), null);
+	assert.equal(pickAuxFig(null), null);
 });
 
 test("下書きからは図の印を消す", () => {

@@ -2,7 +2,7 @@
 
 // チューター v2 の応答（/api/tutor/message の "v2"）の表示。移植元: tutor/playground/static/app.js addTutorMessage()
 //   並び：入力の行列（echo）→ 教科書外のときだけ小さな注記 → 注意 → 本文（図の印 [[fig:…]] は図にする）→ 手順
-//        → 手順のあとの図 → 選択肢 → 確認問題 → 出典（最後に 1 行）
+//        → 手順のあとの図 → 補足の図（「図で見る：…」の 1 行。開くまで図は出さない）→ 選択肢 → 確認問題 → 出典（最後に 1 行）
 //   次の一手（チップ）は、回答の下の操作の行（TutorChat）に出す。読みやすさを優先し、本文以外は控えめにする
 //   画面は何も計算しない。応答を描画し、押されたものを送るだけ（送るのは TutorChat）。
 //   選択肢・チップ・確認問題は、いちばん新しい回答のものだけ押せる（状態が進んだ後に古い選択肢を押させない）
@@ -15,6 +15,7 @@ import {
 	bookSummary,
 	CONFIRM_MATRIX_DEFAULT,
 	citationLabel,
+	pickAuxFig,
 	protectMath,
 	refAsCitation,
 	refsNotCited,
@@ -31,7 +32,7 @@ import {
 	type V2Step,
 } from "@/lib/tutor/v2";
 import { SafeMathJax } from "./SafeMathJax";
-import { V2FigureView } from "./TutorFigure";
+import { AuxFigure, V2FigureView } from "./TutorFigure";
 import { logTutorEvent } from "./tutorStream";
 
 export type V2SendRequest = {
@@ -470,6 +471,8 @@ export function TutorV2Answer({
 	const refs = refsNotCited(v2.refs, citations);
 	const grounding = v2.grounding ?? null;
 	const askingConsent = (v2.options ?? []).some((o) => o.id === "outside_yes");
+	// 補足の図は、説明まで届いた回答（kind "answer"）にだけ出す。途中表示（TutorPartialAnswer）には出さない
+	const auxFig = kind === "answer" ? pickAuxFig(figures) : null;
 
 	let body: React.ReactNode;
 	if (kind === "error") {
@@ -540,6 +543,10 @@ export function TutorV2Answer({
 			) : null}
 
 			{body}
+
+			{auxFig ? (
+				<AuxFigure key={auxFig.id} fig={auxFig} turnId={turnId} />
+			) : null}
 
 			{options.length ? (
 				<>
