@@ -31,12 +31,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-tar -C "$REPO" --exclude=node_modules --exclude=.env --exclude=.venv -cf - backup db scripts/setup_tutor_secrets.sh tutor/.env.example docker-compose.yml docker-compose.prod.yml | tar -C "$T" -xf -
-mkdir -p "$T/backend" "$T/frontend/server" "$T/tutor"
+tar -C "$REPO" --exclude=node_modules --exclude=.env --exclude=.venv -cf - backup db scripts/setup_tutor_secrets.sh tutor/.env.example note/.env.example docker-compose.yml docker-compose.prod.yml | tar -C "$T" -xf -
+mkdir -p "$T/backend" "$T/frontend/server" "$T/tutor" "$T/note"
 : > "$T/frontend/server/.env"   # compose が env_file の存在を確認するためのダミー
 # setup_tutor_secrets.sh（本番の復旧手順で使う）が読み書きする .env
 printf 'DATABASE_URL=postgresql+asyncpg://postgres:drpw@db:5432/lms\n' > "$T/backend/.env"
 cp "$T/tutor/.env.example" "$T/tutor/.env"
+cp "$T/note/.env.example" "$T/note/.env"
 printf 'POSTGRES_USER=postgres\nPOSTGRES_PASSWORD=drpw\nPOSTGRES_DB=lms\n' > "$T/db/.env"
 mkdir -p "$T/db/backups"; chmod 700 "$T/db/backups"   # deploy.sh が作るのと同じ（ホストのディレクトリ）
 
@@ -49,6 +50,8 @@ services:
     container_name: ${PROJECT}-backend
   tutor:
     container_name: ${PROJECT}-tutor
+  note:
+    container_name: ${PROJECT}-note
 networks:
   default:
     ipam: !reset {}
