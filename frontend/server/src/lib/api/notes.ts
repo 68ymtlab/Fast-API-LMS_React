@@ -219,3 +219,17 @@ export type {
   NoteUploadResponse,
   ReEvaluateResult,
 };
+
+// ---- 日時 ----
+// サーバーが返す日時は UTC で、タイムゾーンの印(Z や +00:00)が付かないことがある(例: "2026-12-15T06:00:00")。
+// そのまま new Date() に渡すと、ブラウザは手元の時刻と解釈し、日本では9時間ずれて表示される。
+// 印が無い文字列は UTC として読む。画面で日時を表示するときは、new Date の代わりにこれを使う。
+export function parseApiDate(value: string | null | undefined): Date {
+  if (!value) return new Date(Number.NaN);
+  const s = value.trim();
+  // 日付だけ("2026-12-15")は、時刻が無いのでそのまま
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return new Date(`${s}T00:00:00`);
+  const iso = s.includes("T") ? s : s.replace(" ", "T");
+  const hasTimeZone = /(Z|[+-]\d{2}(:?\d{2})?)$/i.test(iso.slice(10));
+  return new Date(hasTimeZone ? iso : `${iso}Z`);
+}

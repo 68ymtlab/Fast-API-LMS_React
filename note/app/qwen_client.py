@@ -67,7 +67,6 @@ class DigitalizationResult:
 class QwenClient:
 
     def __init__(self) -> None:
-        self.mock = settings.qwen_mock
         self.page_limit = settings.pdf_page_limit
         self._markdown_converter = html2text.HTML2Text()
         self._markdown_converter.body_width = 0
@@ -76,9 +75,6 @@ class QwenClient:
         self._markdown_converter.single_line_break = True
 
     def digitalize(self, file_path: Path, target_format: str, model_id: str | None = None) -> DigitalizationResult:
-        if self.mock:
-            return self._mock_response(file_path, target_format)
-
         selected_model = model_id or settings.qwen_local_model
         t_prep = time.monotonic()
         images = self._prepare_images(file_path)

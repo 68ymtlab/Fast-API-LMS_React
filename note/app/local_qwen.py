@@ -14,7 +14,6 @@ import httpx
 from PIL import Image
 
 from .config import settings
-from .docker_manager import DockerManagerError, ensure_model_service
 
 logger = logging.getLogger(__name__)
 
@@ -22,26 +21,11 @@ logger = logging.getLogger(__name__)
 _tlog = logging.getLogger("notevlm.timing")
 
 
-_MAX_SIDE_FILE = os.environ.get("NOTEVLM_VLM_MAX_SIDE_FILE", "/tmp/notevlm_max_side")
-
-
 def _max_side() -> int:
-    """VLM に送る画像の長辺の上限(px)。0 または未設定なら縮小しない(従来どおり)。
-    決め方(試験用に、再起動なしで切り替えられるようにしてある):
-      1. ファイル(既定 /tmp/notevlm_max_side)があり、中身があれば、その値
-      2. なければ、環境変数 NOTEVLM_VLM_MAX_SIDE
-      3. どちらもなければ 0(縮小なし)
-    本番では、ファイルを置かず、環境変数だけで運用する。"""
-    raw = ""
+    """VLM に送る画像の長辺の上限(px)。環境変数 NOTEVLM_VLM_MAX_SIDE で指定する。
+    0 または未設定なら縮小しない。"""
     try:
-        with open(_MAX_SIDE_FILE, encoding="utf-8") as f:
-            raw = f.read().strip()
-    except OSError:
-        pass
-    if not raw:
-        raw = os.environ.get("NOTEVLM_VLM_MAX_SIDE", "0")
-    try:
-        return max(0, int(raw or 0))
+        return max(0, int(os.environ.get("NOTEVLM_VLM_MAX_SIDE", "0") or 0))
     except ValueError:
         return 0
 
@@ -60,7 +44,6 @@ class GenerationResult:
 class LocalQwenClient:
     def __init__(self, model_id: str) -> None:
         self.model_id = model_id
-        self._service_map = settings.service_names_map
         if model_id in settings.deepseek_available_models:
             base_url = settings.deepseek_model_endpoints.get(
                 model_id,
@@ -93,14 +76,8 @@ class LocalQwenClient:
         if not pil_images:
             raise ValueError("画像が必要です")
 
-        try:
-            prepare_elapsed = ensure_model_service(
-                self.model_id,
-                self.base_url,
-                service_map=self._service_map,
-            )
-        except DockerManagerError as exc:
-            raise LocalQwenUnavailable(str(exc)) from exc
+        # vLLM は別のサーバーで常時動いている前提(このコンテナからは、起動・停止をしない)
+        prepare_elapsed = 0.0
 
         t_encode = time.monotonic()
         max_side = _max_side()
@@ -155,9 +132,8 @@ class LocalQwenClient:
             raise LocalQwenUnavailable(f"vLLM サーバーへのリクエストに失敗しました: {exc}") from exc
 
         if response.status_code != 200:
-            logger.error(
-                "vLLM server returned %s: %s", response.status_code, response.text[:500]
-            )
+            # 応答の本文(画像の読み取り結果を含みうる)はログに出さない
+            logger.error("vLLM server returned %s (本文は記録しません)", response.status_code)
             raise LocalQwenUnavailable(
                 f"vLLM サーバーがエラーを返しました (status {response.status_code})."
             )
@@ -171,11 +147,11 @@ class LocalQwenClient:
         try:
             message = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
-            logger.error("Unexpected vLLM response format: %s", data)
+            logger.error("Unexpected vLLM response format: keys=%s", list(data.keys()) if isinstance(data, dict) else type(data).__name__)
             raise LocalQwenUnavailable("vLLM 応答の形式が想定外です。") from exc
 
         if not isinstance(message, str):
-            logger.error("vLLM response message is not text: %s", message)
+            logger.error("vLLM response message is not text: type=%s", type(message).__name__)
             raise LocalQwenUnavailable("vLLM 応答がテキストではありません。")
 
         inference_elapsed = time.monotonic() - inference_start

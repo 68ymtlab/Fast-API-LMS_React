@@ -5,14 +5,14 @@ import { useRouter } from "next/navigation";
 import { FileText, Trash2, ArrowLeft, Clock, ChevronRight } from "lucide-react";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import apiClient from "@/lib/api/apiClient";
-import { fetchNoteHistory, deleteNoteRecord } from "@/lib/api/notes";
+import { fetchNoteHistory, deleteNoteRecord, parseApiDate } from "@/lib/api/notes";
 import type { NoteRecord } from "@/lib/api/notes";
 import TcAccessTime from "@/components/tc_access_time";
 
 const PAGE_SIZE = 10;
 
 function formatDateTime(dateStr: string): string {
-  return new Date(dateStr).toLocaleString("ja-JP", {
+  return parseApiDate(dateStr).toLocaleString("ja-JP", {
     year: "numeric",
     month: "long",
     day: "numeric",
@@ -22,7 +22,7 @@ function formatDateTime(dateStr: string): string {
 }
 
 function monthKey(dateStr: string): string {
-  const d = new Date(dateStr);
+  const d = parseApiDate(dateStr);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
@@ -255,7 +255,7 @@ export default function NoteHistoryPage() {
 
   return (
     <main className="min-h-screen bg-slate-100 pb-16 pt-16">
-      <TcAccessTime page="note_history" />
+      <TcAccessTime page="student_note_history" />
       <div className="mx-auto w-full max-w-3xl space-y-4 sm:space-y-6 px-3 sm:px-6 lg:px-8">
 
         {/* ヘッダー */}

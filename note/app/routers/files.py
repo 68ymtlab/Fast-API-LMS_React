@@ -118,30 +118,22 @@ def _reachable(url: str) -> bool:
 
 # LMS が、アップロードを受け付ける前・処理を始める前に呼ぶ。
 # 5分待ってから失敗するのを防ぐため、3秒で答える。
-#  - VLM(vLLM): 届けばOK。止まっていても、最初の変換で自動で起動できる設定(service_names_map)があればOK
-#    (vLLM は、最初に送ったときに起動する作りなので、止まっているだけでは断らない)
+#  - VLM(vLLM): 常時動いている前提。届くかを見る(このコンテナからは、起動・停止をしない)
 #  - Ollama: 常時動いている前提。届くかを見る
 # /{upload_id} より前に置く(同じ形のパスに吸い込まれないように)。
 @router.get("/ai-health")
 def ai_health() -> dict:
     model_id = settings.qwen_local_model
-    vlm_running = False
-    vlm_startable = False
-    if settings.qwen_mock:
-        vlm_running = True
-    else:
-        base = _vlm_base_url(model_id)
-        vlm_running = bool(base) and _reachable(f"{base}/v1/models")
-        if not vlm_running:
-            vlm_startable = bool((settings.service_names_map or {}).get(model_id))
-    vlm_ok = vlm_running or vlm_startable
+    base = _vlm_base_url(model_id)
+    vlm_running = bool(base) and _reachable(f"{base}/v1/models")
+    vlm_ok = vlm_running
     ollama_ok = _reachable(f"{settings.ollama_base_url.rstrip('/')}/api/tags")
     if not (vlm_ok and ollama_ok):
         logger.warning("AIの状態確認: vlm=%s ollama=%s model=%s", vlm_ok, ollama_ok, model_id)
     return {
         "ok": vlm_ok and ollama_ok,
         "vlm": vlm_ok,
-        "vlm_running": vlm_running,   # false で vlm が true のときは、最初の変換で自動起動する
+        "vlm_running": vlm_running,   # vlm と同じ値(以前の画面・LMSが読むため、残してある)
         "ollama": ollama_ok,
     }
 
@@ -314,7 +306,7 @@ def digitalize_file(upload_id: str, payload: schemas.DigitalizeRequest, db: Sess
                     cls_attempts += 1
                     try:
                         classified_blocks = ollama.classify_blocks(raw_blocks)
-                        logger.warning("タグ分類結果: %s", classified_blocks)
+                        logger.info("タグ分類結果: %d ブロック", len(classified_blocks or []))   # 中身(学生の文字)はログに出さない
                         if classified_blocks:
                             break
                     except Exception as exc:
@@ -401,7 +393,7 @@ def digitalize_file(upload_id: str, payload: schemas.DigitalizeRequest, db: Sess
                             problem_evaluations=[],
                             available_unit_tags=available_unit_tags,
                         )
-                        logger.warning("タグ分類結果（採点スキップ）: %s", tags_result)
+                        logger.info("タグ分類結果（採点スキップ）を取得しました")   # 中身はログに出さない
                 except Exception as exc:
                     logger.warning("タグ分類に失敗しました: %s", exc)
 
@@ -545,7 +537,6 @@ def digitalize_file(upload_id: str, payload: schemas.DigitalizeRequest, db: Sess
                     }
                 ],
             }
-            print(json.dumps(layout_payload, indent=2, ensure_ascii=False))
             content_to_store = json.dumps(layout_payload, ensure_ascii=False)
         else:
             content_to_store = content

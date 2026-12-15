@@ -1,0 +1,399 @@
+"""入力の文字列から、SymPy の式や行列の計算を、安全に作る部品。
+
+背景: SymPy の parse_expr / sympify は、文字列を Python のコードとして実行して式を作る。
+そのため、学生が編集画面で式の代わりに Python のコードを書くと、コンテナの中で実行できてしまう。
+(`{"__builtins__": {}}` を指定しても、`().__class__` などをたどって抜けられる)
+
+ここでは、次の3段で防ぐ。
+  1. 文字を許可リストで制限する(`_` `"` `'` `[` `{` `\\` `.`(小数点以外)などは、その時点で拒否)
+  2. 実行できる名前を、決まった数式の関数・定数だけにする(Python の組み込み関数は渡さない)
+  3. 計算に入る前に、数の大きさ(9^{9^{9^9}} のような巨大な累乗)を見積もって、大きすぎれば拒否する
+
+使う側は、UnsafeExpression(ValueError)を、読めない式と同じ扱い(=判定不能)にすればよい。
+"""
+from __future__ import annotations
+
+import ast
+import logging
+import math
+import multiprocessing
+import re
+
+import sympy as sp
+from sympy.parsing.sympy_parser import (
+    convert_xor,
+    parse_expr,
+    standard_transformations,
+    stringify_expr,
+)
+
+MAX_LEN = 300          # 式の長さの上限(文字数)
+MAX_PAREN_DEPTH = 30   # 括弧の入れ子の上限
+MAX_EXPONENT = 200     # 累乗の指数の大きさの上限
+MAX_MAGNITUDE = 1e300  # 途中に出てくる数の大きさの上限
+MAX_DEGREE = 400       # 多項式にしたときの次数の見積もりの上限((x+1)^100 の100乗のような、展開で固まる式を防ぐ)
+
+
+class UnsafeExpression(ValueError):
+    """式が危険、または大きすぎるため、読まなかった。"""
+
+
+# ---------- 1. 文字の許可リスト ----------
+_ALLOWED = re.compile(r"[A-Za-z0-9+\-*/^(), .]*")
+_DECIMAL = re.compile(r"\d+\.\d+|(?<![\w.)])\.\d+")
+
+
+def _check_text(text: str) -> None:
+    if not isinstance(text, str):
+        raise UnsafeExpression("文字列ではない")
+    if len(text) > MAX_LEN:
+        raise UnsafeExpression("式が長すぎる")
+    if not _ALLOWED.fullmatch(text):
+        raise UnsafeExpression("使えない文字が含まれている")
+    if "." in _DECIMAL.sub("0", text):    # 小数点以外の「.」(属性の参照など)
+        raise UnsafeExpression("使えない文字が含まれている")
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+            if depth > MAX_PAREN_DEPTH:
+                raise UnsafeExpression("括弧の入れ子が深すぎる")
+        elif ch == ")":
+            depth -= 1
+
+
+# ---------- 2. 実行できる名前 ----------
+_NAMES = {
+    # 式を作る部品(parse_expr が、数や文字を作るときに使う)
+    "Integer": sp.Integer, "Float": sp.Float, "Rational": sp.Rational,
+    "Symbol": sp.Symbol, "Function": sp.Function,
+    # 定数
+    "pi": sp.pi, "E": sp.E, "I": sp.I, "oo": sp.oo,
+    # 関数(重い計算になる factorial・gamma・summation・integrate などは入れない)
+    "sin": sp.sin, "cos": sp.cos, "tan": sp.tan, "cot": sp.cot, "sec": sp.sec, "csc": sp.csc,
+    "asin": sp.asin, "acos": sp.acos, "atan": sp.atan, "acot": sp.acot,
+    "sinh": sp.sinh, "cosh": sp.cosh, "tanh": sp.tanh,
+    "asinh": sp.asinh, "acosh": sp.acosh, "atanh": sp.atanh,
+    "exp": sp.exp, "log": sp.log, "sqrt": sp.sqrt, "Abs": sp.Abs, "sign": sp.sign,
+    "Max": sp.Max, "Min": sp.Min, "floor": sp.floor, "ceiling": sp.ceiling,
+}
+
+
+def _global_dict() -> dict:
+    g = dict(_NAMES)
+    g["__builtins__"] = {}      # Python の組み込み関数は、一切渡さない
+    return g
+
+
+# ---------- 3. 数の大きさの見積もり ----------
+_GROWTH_FUNCS = {"exp"}
+
+
+def _mag(n: ast.AST) -> float:
+    """式の値の大きさの上限を、見積もる(文字は 1 とみなす)。大きすぎれば inf。"""
+    inf = math.inf
+    try:
+        if isinstance(n, ast.Constant):
+            if isinstance(n.value, bool) or not isinstance(n.value, (int, float)):
+                return 1.0
+            return float(abs(n.value))
+        if isinstance(n, ast.Name):
+            return 1.0
+        if isinstance(n, ast.UnaryOp):
+            return _mag(n.operand)
+        if isinstance(n, ast.BinOp):
+            a, b = _mag(n.left), _mag(n.right)
+            if isinstance(n.op, (ast.Add, ast.Sub)):
+                v = a + b
+            elif isinstance(n.op, ast.Mult):
+                v = a * b
+            elif isinstance(n.op, (ast.Div, ast.FloorDiv, ast.Mod)):
+                v = a
+            elif isinstance(n.op, ast.Pow):
+                if b > MAX_EXPONENT:
+                    return inf
+                v = max(1.0, a) ** b
+            else:
+                return inf
+            return v if v <= MAX_MAGNITUDE else inf
+        if isinstance(n, ast.Call):
+            # 式を作る部品: Integer(9) / Float('0.5') / Rational(1, 2) / Symbol('x')
+            if isinstance(n.func, ast.Name) and n.func.id in ("Integer", "Float", "Rational", "Symbol"):
+                if n.func.id == "Symbol":
+                    return 1.0
+                vals = []
+                for a in n.args:
+                    if isinstance(a, ast.Constant) and isinstance(a.value, (int, float, str)):
+                        vals.append(abs(float(a.value)))
+                    else:
+                        return inf
+                v = vals[0] if vals else 1.0
+                return v if v <= MAX_MAGNITUDE else inf
+            args = [_mag(a) for a in n.args]
+            if isinstance(n.func, ast.Call):          # Function('f')(x)
+                args.append(_mag(n.func))
+            m = max(args) if args else 1.0
+            if isinstance(n.func, ast.Name) and n.func.id in _GROWTH_FUNCS:
+                if m > 700:
+                    return inf
+                return math.exp(m)
+            return max(1.0, m)
+        if isinstance(n, (ast.Tuple, ast.List)):
+            return max([_mag(e) for e in n.elts] or [1.0])
+    except (OverflowError, ValueError):
+        return inf
+    return inf
+
+
+def _deg(n: ast.AST) -> float:
+    """多項式にしたときの次数の見積もりの上限(文字は1次)。累乗の入れ子で、掛け算のように大きくなる。"""
+    if isinstance(n, ast.UnaryOp):
+        return _deg(n.operand)
+    if isinstance(n, ast.Name):
+        return 1.0
+    if isinstance(n, ast.BinOp):
+        a, b = _deg(n.left), _deg(n.right)
+        if isinstance(n.op, (ast.Add, ast.Sub)):
+            return max(a, b)
+        if isinstance(n.op, (ast.Mult, ast.Div)):
+            return a + b
+        if isinstance(n.op, ast.Pow):
+            e = _mag(n.right)
+            return a * max(1.0, e if e != math.inf else 1e9)
+        return math.inf
+    if isinstance(n, ast.Call):
+        if isinstance(n.func, ast.Name) and n.func.id == "Symbol":
+            return 1.0
+        if isinstance(n.func, ast.Name) and n.func.id in ("Integer", "Float", "Rational"):
+            return 0.0
+        args = [_deg(a) for a in n.args]
+        if isinstance(n.func, ast.Call):
+            args.append(_deg(n.func))
+        return max(args or [0.0])
+    if isinstance(n, (ast.Tuple, ast.List)):
+        return max([_deg(e) for e in n.elts] or [0.0])
+    return 0.0
+
+
+def _check_size(code: str) -> None:
+    try:
+        tree = ast.parse(code.strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise UnsafeExpression("式を読めない") from exc
+    if _mag(tree.body) == math.inf:
+        raise UnsafeExpression("数が大きすぎる(指数・累乗)")
+    if _deg(tree.body) > MAX_DEGREE:
+        raise UnsafeExpression("式が複雑すぎる(累乗の入れ子)")
+
+
+# ---------- 入口 ----------
+_DEFAULT_TRANS = standard_transformations + (convert_xor,)    # sympify と同じ
+
+
+def parse_safe(text: str, local_dict: dict | None = None, transformations=None):
+    """文字列から SymPy の式を作る。危険・巨大・読めない式は UnsafeExpression(ValueError)。
+    parse_expr(..., evaluate=True) の代わりに使う。"""
+    _check_text(text)
+    trans = transformations if transformations is not None else _DEFAULT_TRANS
+    ld = dict(local_dict or {})
+    try:
+        code = stringify_expr(text, ld, _global_dict(), trans)
+    except UnsafeExpression:
+        raise
+    except Exception as exc:
+        raise UnsafeExpression("式を読めない") from exc
+    _check_size(code)
+    return parse_expr(text, local_dict=ld, global_dict=_global_dict(), transformations=trans, evaluate=True)
+
+
+def safe_sympify(text: str):
+    """sp.sympify(文字列) の代わり。"""
+    return parse_safe(text)
+
+
+# ---------- 行列の式(AI が書いた "A*B" のような式を、eval せずに計算する) ----------
+_MATRIX_FUNCS = {
+    "sqrt": sp.sqrt, "sin": sp.sin, "cos": sp.cos, "tan": sp.tan, "exp": sp.exp, "log": sp.log,
+}
+_MATRIX_CONSTS = {"oo": sp.oo, "pi": sp.pi}
+_MATRIX_METHODS = {"inv", "det", "transpose", "trace"}
+_MATRIX_ATTRS = {"T"}
+_MAX_NODES = 200
+
+
+def safe_eval_matrix_expr(expr: str, names: dict):
+    """"A*B" "2*A - B" "A**2" "A.inv()" "Matrix([[1,2],[3,4]])*A" のような式を計算する。
+    Python の eval は使わず、構文木をたどって、許した操作だけを実行する。
+    使えない書き方(未定義の名前・属性・関数の呼び出しなど)は UnsafeExpression。"""
+    if not isinstance(expr, str) or len(expr) > MAX_LEN:
+        raise UnsafeExpression("式が長すぎる、または文字列ではない")
+    try:
+        tree = ast.parse(expr.strip(), mode="eval")
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        raise UnsafeExpression("式を読めない") from exc
+    if sum(1 for _ in ast.walk(tree)) > _MAX_NODES:
+        raise UnsafeExpression("式が複雑すぎる")
+
+    def num(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise UnsafeExpression("数以外の定数は使えない")
+        return sp.Integer(v) if isinstance(v, int) else sp.Float(v)
+
+    def magnitude(v):
+        """累乗の前に、数の大きさを見積もる(行列は、成分の最大値)"""
+        try:
+            if isinstance(v, sp.MatrixBase):
+                return max([abs(float(x)) for x in v if x.is_number and x.is_finite] or [1.0])
+            if getattr(v, "is_number", False) and v.is_finite:
+                return abs(float(v))
+        except (TypeError, OverflowError, ValueError):
+            return math.inf
+        return 1.0
+
+    def ev(n):
+        if isinstance(n, ast.Constant):
+            return num(n.value)
+        if isinstance(n, ast.Name):
+            if n.id in names:
+                return names[n.id]
+            if n.id in _MATRIX_CONSTS:
+                return _MATRIX_CONSTS[n.id]
+            raise UnsafeExpression(f"未定義の名前: {n.id}")
+        if isinstance(n, ast.UnaryOp):
+            v = ev(n.operand)
+            if isinstance(n.op, ast.USub):
+                return -v
+            if isinstance(n.op, ast.UAdd):
+                return v
+            raise UnsafeExpression("使えない演算")
+        if isinstance(n, ast.BinOp):
+            a, b = ev(n.left), ev(n.right)
+            if isinstance(n.op, ast.Add):
+                return a + b
+            if isinstance(n.op, ast.Sub):
+                return a - b
+            if isinstance(n.op, (ast.Mult, ast.MatMult)):
+                return a * b
+            if isinstance(n.op, ast.Div):
+                return a / b
+            if isinstance(n.op, ast.Pow):
+                if isinstance(b, (sp.MatrixBase, list)):
+                    raise UnsafeExpression("使えない累乗")
+                mb = magnitude(b)
+                if mb > MAX_EXPONENT:
+                    raise UnsafeExpression("指数が大きすぎる")
+                try:
+                    too_big = magnitude(a) > 1 and magnitude(a) ** max(mb, 1.0) > MAX_MAGNITUDE
+                except OverflowError:
+                    too_big = True
+                if too_big:
+                    raise UnsafeExpression("数が大きすぎる")
+                return a ** b
+            raise UnsafeExpression("使えない演算")
+        if isinstance(n, (ast.List, ast.Tuple)):
+            return [ev(e) for e in n.elts]
+        if isinstance(n, ast.Attribute):
+            if n.attr in _MATRIX_ATTRS:
+                v = ev(n.value)
+                if isinstance(v, sp.MatrixBase):
+                    return v.T
+            raise UnsafeExpression(f"使えない属性: {n.attr}")
+        if isinstance(n, ast.Call):
+            if n.keywords:
+                raise UnsafeExpression("キーワード引数は使えない")
+            f = n.func
+            if isinstance(f, ast.Name):
+                args = [ev(a) for a in n.args]
+                if f.id == "Matrix":
+                    if len(args) != 1 or not isinstance(args[0], list):
+                        raise UnsafeExpression("Matrix の引数が違う")
+                    return sp.Matrix(args[0])
+                if f.id in _MATRIX_FUNCS:
+                    return _MATRIX_FUNCS[f.id](*args)
+                raise UnsafeExpression(f"使えない関数: {f.id}")
+            if isinstance(f, ast.Attribute) and f.attr in _MATRIX_METHODS and not n.args:
+                v = ev(f.value)
+                if isinstance(v, sp.MatrixBase):
+                    return getattr(v, f.attr)()
+            raise UnsafeExpression("使えない呼び出し")
+        raise UnsafeExpression("使えない書き方")
+
+    result = ev(tree.body)
+    if not isinstance(result, (sp.Basic, sp.MatrixBase)):
+        raise UnsafeExpression("式の結果が数や行列ではない")
+    return result
+
+
+# ---------- 時間の上限(重い計算を、本当に止める) ----------
+logger = logging.getLogger(__name__)
+
+
+def run_limited(fn, seconds: float, default=None):
+    """fn() を別のプロセスで動かし、seconds 秒で終わらなければ、そのプロセスを強制終了して default を返す。
+    fn が例外を出したときも default。
+
+    スレッドは外から止められないため、「待つのをやめる」だけでは、時間切れのあとも CPU を使い続け、
+    サーバー全体が遅くなる。ここでは、プロセスごと終わらせる。
+    使うときの決まり:
+      - 戻り値は、pickle できるもの(数・文字列・SymPy の式・辞書・リストなど)
+      - fn の中で、DB やファイルに書き込まない(中断されても困らない、計算だけの処理にする)
+    """
+    ctx = multiprocessing.get_context("fork")
+    recv, send = ctx.Pipe(duplex=False)
+
+    def target():
+        try:
+            recv.close()
+            try:
+                send.send(("ok", fn()))
+            except BaseException as exc:                      # 計算の失敗・pickle できない戻り値など
+                try:
+                    send.send(("err", repr(exc)))
+                except Exception:
+                    pass
+        finally:
+            send.close()
+
+    proc = ctx.Process(target=target, daemon=True)
+    try:
+        proc.start()
+        send.close()
+        if not recv.poll(seconds):
+            logger.warning("計算が %.1f 秒で終わらなかったため、強制終了しました", seconds)
+            return default
+        try:
+            kind, value = recv.recv()
+        except Exception:
+            return default
+        if kind != "ok":
+            logger.info("別プロセスの計算が失敗しました: %s", value)
+            return default
+        return value
+    finally:
+        if proc.is_alive():
+            proc.kill()
+        proc.join(2)
+        try:
+            recv.close()
+        except Exception:
+            pass
+
+
+SIMPLIFY_SECONDS = 5.0   # simplify に使ってよい最長の時間(秒)
+_SMALL_OPS = 40          # これ以下の小さい式は、普通に計算する(別プロセスの起動を省く)
+
+
+def simplify_limited(expr, seconds: float = SIMPLIFY_SECONDS):
+    """sp.simplify を、時間の上限つきで行う。時間切れ・失敗のときは None。
+    小さい式はそのまま計算し、大きい式だけ別プロセスで計算して、時間切れなら強制終了する。"""
+    import sympy as sp
+    try:
+        small = sp.count_ops(expr) <= _SMALL_OPS
+    except Exception:
+        small = False
+    if small:
+        try:
+            return sp.simplify(expr)
+        except Exception:
+            return None
+    return run_limited(lambda: sp.simplify(expr), seconds, default=None)

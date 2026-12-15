@@ -137,8 +137,6 @@ def make_llm_caller(base_url: str, model: str, timeout: int = 60):
     return call
 
 
-call_llm = None  # spec_eval.py 用の互換(使わない)
-
 _CACHE: dict = {}
 
 
@@ -211,9 +209,6 @@ def decide(rule, llm, reason, q):
     return None, "none:" + str(reason), None
 
 
-_RULE_ONLY_TASKS = ("integrate",)
-
-
 def resolve_problem(pg, call=None):
     """問題ごとの採点。評価辞書(○×)か、None(=従来どおり AI 評価へ)を返す。"""
     t_all = time.monotonic()
@@ -221,19 +216,16 @@ def resolve_problem(pg, call=None):
     rule = spec_from_rules(q)
     llm, reason = None, "disabled"
     t_ws = time.monotonic()
-    # AI の仕様書が表せない種類(積分)は、ルールの仕様だけで判定する(突き合わせると必ず食い違いになるため)
-    rule_only = bool(rule) and rule.get("task") in _RULE_ONLY_TASKS
-    if rule_only:
-        reason = "rule-only"
-    elif call is not None and os.environ.get("NOTEVLM_SPEC_LLM", "1") != "0":
+    if call is not None and os.environ.get("NOTEVLM_SPEC_LLM", "1") != "0":
         try:
             llm, reason = write_spec(q, call, 1 if rule else 3)   # ルールがあるときは突き合わせ用に1回だけ
         except Exception as exc:
             logger.warning("仕様書の作成で例外: %s", exc)
     write_s = time.monotonic() - t_ws
     spec, source, confidence = decide(rule, llm, reason, q)
+    # 仕様書の中身(問題文・答えを元にした式)は、ログに出さない。どの方法で決まったかだけ残す
     logger.warning("仕様書 q%s: rule=%s llm=%s(%s) → %s/%s",
-                   idx, key(rule) if rule else None, key(llm) if llm else None, reason, source, confidence)
+                   idx, bool(rule), bool(llm), reason, source, confidence)
     if spec is None:
         _log_spec("spec:problem", t_all, q=idx, rule=bool(rule), write_spec=write_s, judge=0.0,
                   source=source, judged=False)

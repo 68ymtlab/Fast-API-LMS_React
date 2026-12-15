@@ -13,13 +13,19 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
+# root では動かさない(コードの実行を許してしまう不具合があっても、被害を小さくする)
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+
 COPY requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
 
-# アップロード画像などの置き場。中身は compose のボリュームでつなぐ。
-RUN mkdir -p /app/storage
+# アップロード画像などの置き場。中身は compose のボリュームでつなぐ(空のボリュームには、この持ち主が引き継がれる)。
+RUN mkdir -p /app/storage && chown -R app:app /app
+
+USER app
 
 EXPOSE 8003
 

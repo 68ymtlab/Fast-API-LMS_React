@@ -24,6 +24,7 @@ import sympy as sp
 
 from ..ollama_client import OllamaClient, OllamaClientError
 from .reconcile import reconcile_by_index
+from .safe_expr import UnsafeExpression, safe_eval_matrix_expr, safe_sympify, simplify_limited
 
 logger = logging.getLogger(__name__)
 
@@ -38,21 +39,6 @@ def _is_number(text: str) -> bool:
         return True
     except ValueError:
         return False
-
-
-_SAFE_NAMESPACE_EXTRAS = {
-    "diff": sp.diff,
-    "limit": sp.limit,
-    "integrate": sp.integrate,
-    "Matrix": sp.Matrix,
-    "sqrt": sp.sqrt,
-    "sin": sp.sin,
-    "cos": sp.cos,
-    "tan": sp.tan,
-    "exp": sp.exp,
-    "log": sp.log,
-    "oo": sp.oo,
-}
 
 
 # ============================================================
@@ -95,7 +81,7 @@ class MatrixVerifier(VerifierPlugin):
                 cells = [c.strip() for c in row.split('&') if c.strip() != ""]
                 try:
                     parsed_rows.append(
-                        [sp.Rational(c) if _is_number(c) else sp.sympify(c) for c in cells]
+                        [sp.Rational(c) if _is_number(c) else safe_sympify(c) for c in cells]
                     )
                 except Exception:
                     return []
@@ -183,16 +169,12 @@ class MatrixVerifier(VerifierPlugin):
             logger.warning("MatrixVerifier: 翻訳に失敗したためフォールバックします: %s", exc)
             return None
 
-        safe_namespace = dict(definitions)
-        safe_namespace.update(_SAFE_NAMESPACE_EXTRAS)
-
+        # AI が書いた式は、eval せずに、許した操作だけを実行して計算する(safe_expr.py)
         try:
-            correct_answer = eval(expression_str, {"__builtins__": {}}, safe_namespace)
+            correct_answer = safe_eval_matrix_expr(expression_str, dict(definitions))
         except Exception as exc:
-            logger.warning(
-                "MatrixVerifier: 式の実行に失敗したためフォールバックします(%s): %s",
-                expression_str, exc,
-            )
+            # 式(AIが学生の解答から作ったもの)は個人の答案に近いため、ログには出さない
+            logger.warning("MatrixVerifier: 式の実行に失敗したためフォールバックします: %s", exc)
             return None
 
         student_answer = self._parse_student_matrix_answer(solution_steps)
@@ -202,17 +184,20 @@ class MatrixVerifier(VerifierPlugin):
 
         try:
             correct_matrix = sp.Matrix(correct_answer)
-            diff = sp.simplify(correct_matrix - student_answer)
+            if correct_matrix.shape != student_answer.shape or correct_matrix.shape[0] * correct_matrix.shape[1] > 36:
+                logger.warning("MatrixVerifier: 行列の大きさが対象外のためフォールバックします")
+                return None
+            diff = simplify_limited(correct_matrix - student_answer)
+            if diff is None:
+                logger.warning("MatrixVerifier: 計算が時間内に終わらなかったためフォールバックします")
+                return None
             is_correct = bool(diff.is_zero_matrix)
         except Exception as exc:
             logger.warning("MatrixVerifier: 比較に失敗したためフォールバックします: %s", exc)
             return None
 
-        logger.warning(
-            "決定的検証(行列)で判定しました: q%s, 翻訳式=%s, 正解=%s, 学生解答=%s, 結果=%s",
-            question_index, expression_str, correct_matrix.tolist(),
-            student_answer.tolist(), is_correct,
-        )
+        # 式・正解・学生の解答は、ログに出さない(学生の答案の中身にあたる)
+        logger.warning("決定的検証(行列)で判定しました: q%s, 結果=%s", question_index, is_correct)
 
         return {
             "question_index": question_index,

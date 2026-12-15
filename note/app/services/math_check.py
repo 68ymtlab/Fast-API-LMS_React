@@ -3,8 +3,9 @@
 from __future__ import annotations
 import re, random
 import sympy as sp
-from sympy.parsing.sympy_parser import (parse_expr, standard_transformations,
+from sympy.parsing.sympy_parser import (standard_transformations,
     implicit_multiplication, convert_xor, split_symbols)
+from .safe_expr import parse_safe, simplify_limited   # 文字列を eval せずに、安全に式にする(危険・巨大な式は ValueError)
 
 _TRANS = standard_transformations + (implicit_multiplication, convert_xor)
 _LETTERS = {c: sp.Symbol(c) for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"}
@@ -111,7 +112,7 @@ def latex_to_expr(text: str):
         if "\\" in s or re.search(r"[^\x00-\x7f]", s):
             return None                     # 読めない記号が残った
         ld = dict(_LETTERS); ld.update(_FUNCS)
-        e = parse_expr(s, local_dict=ld, transformations=_TRANS, evaluate=True)
+        e = parse_safe(s, local_dict=ld, transformations=_TRANS)
         return e if isinstance(e, sp.Basic) else None
     except Exception:
         return None
@@ -120,7 +121,7 @@ def same_value(a, b, trials=12) -> bool | None:
     """True=同じ / False=違う / None=判定不能。記号計算+数値代入の二重確認。"""
     if a is None or b is None: return None
     try:
-        if sp.simplify(a - b) == 0: return True
+        if simplify_limited(a - b) == 0: return True   # 重い式は時間で打ち切り(None→下の数値確認へ)
     except Exception:
         pass
     syms = sorted((a.free_symbols | b.free_symbols), key=str)
@@ -169,7 +170,7 @@ def matrix_expected(question_text: str, defs: dict):
     s = m.group(1).replace("\\times", "*").replace("\\cdot", "*")
     if re.search(r"[^A-Z0-9+\-*() ]", s): return None
     try:
-        r = parse_expr(s, local_dict=dict(defs), transformations=standard_transformations + (split_symbols, implicit_multiplication, convert_xor), evaluate=True)
+        r = parse_safe(s, local_dict=dict(defs), transformations=standard_transformations + (split_symbols, implicit_multiplication, convert_xor))
         return sp.Matrix(r)
     except Exception:
         return None
@@ -220,7 +221,7 @@ def eval_matrix_expr(s: str, defs: dict):
     s = s.replace("\\times", "*").replace("\\cdot", "*")
     if re.search(r"[^A-Z0-9+\-*() ]", s): return None
     try:
-        r = parse_expr(s, local_dict=dict(defs), transformations=standard_transformations + (split_symbols, implicit_multiplication, convert_xor), evaluate=True)
+        r = parse_safe(s, local_dict=dict(defs), transformations=standard_transformations + (split_symbols, implicit_multiplication, convert_xor))
         return sp.Matrix(r)
     except Exception:
         return None
@@ -425,7 +426,7 @@ def _mat_py(s: str) -> str:
 
 
 def _mat_parse(s: str, local: dict):
-    return parse_expr(_mat_py(s), local_dict=dict(local), transformations=_MAT_TRANS, evaluate=True)
+    return parse_safe(_mat_py(s), local_dict=dict(local), transformations=_MAT_TRANS)
 
 
 def eval_matrix_step(text: str, mdefs: dict):

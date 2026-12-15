@@ -1,13 +1,12 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, useCallback, useMemo } from "react";
-import { createPortal } from "react-dom";
 import { MathJax as BetterMathJax } from "better-react-mathjax";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
 import { updateNoteDocument, reEvaluateNoteDocument, type ReEvaluateResult } from "@/lib/api/notes";
 import apiClient from "@/lib/api/apiClient";
 import type { Block, SideBlock, SolutionEvaluation, ProblemEvaluation } from "@/types/api/notes";
-import type { ReactNode, CSSProperties, RefObject } from "react";
+import type { ReactNode, CSSProperties } from "react";
 
 type EditableBlock = Block & { id: string };
 // 判定結果に付く「画面上のブロック番号」(AIサーバーが付与。古い記録には無い)
@@ -132,14 +131,7 @@ const nid = () => _nextId++;
 const OPS = new Set(["+", "-", "*", "/", "\\cdot", "\\times", "\\div", "\\pm", "\\mp", "−", "×", "÷", "·", "±"]);
 const RELS = new Set(["=", "<", ">", "\\le", "\\ge", "\\leq", "\\geq", "\\ne", "\\neq", "\\approx", "\\to", "\\rightarrow",
   "\\Rightarrow", "\\Leftrightarrow", "≤", "≥", "≠", "≈"]);
-const FNS = new Set(["\\sin", "\\cos", "\\tan", "\\cot", "\\sec", "\\csc", "\\arcsin", "\\arccos", "\\arctan",
-  "\\sinh", "\\cosh", "\\tanh", "\\log", "\\ln", "\\exp", "\\lim", "\\max", "\\min", "\\det"]);
-
-// 手で打った「cos」「sin」などを、数式の関数(\cos など)として読む。「π」も \pi にする
-const FN_WORD_RE = /(?<![\\A-Za-z])(arcsin|arccos|arctan|sinh|cosh|tanh|sin|cos|tan|cot|sec|csc|log|ln|exp)/g;
-function typedToLatex(input: string): string {
-  return input.replace(FN_WORD_RE, "\\$1 ").replace(/π/g, "\\pi ");
-}
+const FNS = new Set(["\\sin", "\\cos", "\\tan", "\\log", "\\ln", "\\exp", "\\lim", "\\max", "\\min", "\\det"]);
 const SYMS = new Set(["\\infty", "\\cdots", "\\ldots", "\\dots", "\\prime"]);
 const GREEK = new Set(["\\alpha", "\\beta", "\\gamma", "\\delta", "\\epsilon", "\\theta", "\\lambda", "\\mu", "\\pi",
   "\\sigma", "\\phi", "\\omega", "\\Delta", "\\Sigma", "\\Omega"]);
@@ -464,12 +456,6 @@ function alternativesFor(n: MathNode): string[] {
     return base.filter(x => x !== n.s);
   }
   if (n.k === "rel") return ["=", "\\ne", "<", ">", "\\le", "\\ge"].filter(x => x !== n.s);
-  if (n.k === "fn") {
-    const trig = ["\\sin", "\\cos", "\\tan", "\\cot"];
-    const logs = ["\\log", "\\ln", "\\exp"];
-    const group = trig.includes(n.s) ? trig : logs.includes(n.s) ? logs : [];
-    return group.filter(x => x !== n.s);
-  }
   if (n.k === "num") {
     if (n.s.length === 1) return CONFUSION[n.s] ?? [];
     // 複数桁: どれか1桁を、読み間違えやすい別の数字に置き換えた候補
@@ -525,12 +511,6 @@ const KEYS: { label: string; latex: string }[] = [
   { label: "+", latex: "+" }, { label: "−", latex: "-" }, { label: "·", latex: "\\cdot" },
   { label: "÷", latex: "\\div" }, { label: "=", latex: "=" }, { label: "(", latex: "(" },
   { label: ")", latex: ")" }, { label: "x", latex: "x" },
-];
-
-// 関数・記号(読み間違えた関数名を、押して入れ替えられるように)
-const FN_KEYS: { label: string; latex: string }[] = [
-  ..."sin cos tan cot sec csc log ln".split(" ").map(f => ({ label: f, latex: `\\${f}` })),
-  { label: "e", latex: "e" }, { label: "π", latex: "\\pi" }, { label: "y", latex: "y" },
 ];
 
 const CHIP_HAS_JA = /[\u3040-\u30ff\u4e00-\u9fff]/;
@@ -595,7 +575,7 @@ function MathChipEditor({ value, onChange, renderMath }: MathChipEditorProps) {
   const pick = (seg: number, id: number, n: MathNode | null) => {
     setSel({ seg, id });
     setMode(id === 0 ? "after" : "replace");
-    setDraft(n && n.t === "atom" && n.k !== "paren" ? labelOf(n) : "");
+    setDraft(n && n.t === "atom" && (n.k === "num" || n.k === "var" || n.k === "text") ? n.s : "");
   };
 
   const applyKey = (latex: string) => {
@@ -654,6 +634,7 @@ function MathChipEditor({ value, onChange, renderMath }: MathChipEditorProps) {
 
   const alts = selected ? alternativesFor(selected) : [];
   const altLabel = (l: string) => { const p = parseMath(l); return p.length ? labelOf(p[0]) : l; };
+  const canText = selected && selected.t === "atom" && (selected.k === "num" || selected.k === "var" || selected.k === "text");
 
   return (
     <div style={CHIP_STYLE.wrap}>
@@ -696,22 +677,15 @@ function MathChipEditor({ value, onChange, renderMath }: MathChipEditorProps) {
               {alts.map(a => <button key={a} type="button" style={CHIP_STYLE.chip(false, "num")} onClick={() => applyKey(a)}>{altLabel(a)}</button>)}
             </div>
           )}
-          <div style={CHIP_STYLE.row}>
-            <input type="text" value={draft} placeholder="例: cos, 2x, π"
-              autoCapitalize="off" autoCorrect="off" spellCheck={false}
-              onChange={(e: { target: { value: string } }) => setDraft(e.target.value)}
-              style={{ width: 140, height: 30, padding: "4px 6px", border: "1px solid #cbd5e1", borderRadius: 6, fontSize: 15 }} />
-            <button type="button" style={CHIP_STYLE.btn()} disabled={!draft.trim()}
-              onClick={() => applyKey(typedToLatex(draft))}>
-              {sel.id === 0 || mode !== "replace" ? "この文字を入れる" : "この文字に直す"}
-            </button>
-          </div>
+          {canText && mode === "replace" && (
+            <div style={CHIP_STYLE.row}>
+              <input type="text" value={draft} onChange={(e: { target: { value: string } }) => setDraft(e.target.value)}
+                style={{ width: 120, padding: "4px 6px", border: "1px solid #cbd5e1", borderRadius: 6 }} />
+              <button type="button" style={CHIP_STYLE.btn()} onClick={() => applyKey(draft)}>この文字に直す</button>
+            </div>
+          )}
           <div style={CHIP_STYLE.row}>
             {KEYS.map(k => <button key={k.label} type="button" style={CHIP_STYLE.chip(false, "num")} onClick={() => applyKey(k.latex)}>{k.label}</button>)}
-          </div>
-          <div style={CHIP_STYLE.row}>
-            <span style={CHIP_STYLE.small}>関数・記号:</span>
-            {FN_KEYS.map(k => <button key={k.label} type="button" style={CHIP_STYLE.chip(false, "fn")} onClick={() => applyKey(k.latex)}>{k.label}</button>)}
           </div>
         </div>
       )}
@@ -750,77 +724,22 @@ function blocksToMarkdown(blocks: EditableBlock[]): string {
   return lines.join("\n\n");
 }
 
-// スマホ(幅640px以下)かどうか
-function useIsMobile(): boolean {
-  const [mobile, setMobile] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 640px)");
-    const update = () => setMobile(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-  return mobile;
-}
-
-// 指摘の表示。PCは横に出る吹き出し、スマホは画面の下から出る板
-function EvalComment({ comment, title, problem, onClose }: {
-  comment: string;
-  title: string;
-  problem?: boolean;
-  onClose: () => void;
-}) {
-  const mobile = useIsMobile();
-  if (!mobile) {
-    return (
-      <span className={`nb-eval-comment${problem ? " nb-eval-comment-problem" : ""}`}>
-        <span className="nb-eval-comment-arrow" />💡 <MathJax text={comment} />
-      </span>
-    );
-  }
-  return createPortal(
-    <div className="nb-sheet-root">
-      <div className="nb-sheet-backdrop" onClick={onClose} />
-      <div className="nb-sheet-panel" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="nb-sheet-grip" aria-hidden />
-        <p className="nb-sheet-title">💡 {title}</p>
-        <div className="nb-sheet-body"><MathJax text={comment} /></div>
-        <button type="button" className="nb-sheet-close" onClick={onClose}>閉じる</button>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-// 外を押したら閉じる(下から出る板の中を押したときは、閉じない)
-function useCloseOnOutside(open: boolean, wrapRef: RefObject<HTMLSpanElement | null>, close: () => void) {
-  useEffect(() => {
-    if (!open) return;
-    const handleClick = (e: MouseEvent) => {
-      const target = e.target as Element | null;
-      if (target?.closest?.(".nb-sheet-panel")) return;
-      if (wrapRef.current && !wrapRef.current.contains(target as Node)) close();
-    };
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-}
-
-// 指摘を閉じたら、演習問題へ移る(これまでと同じ動き)
-function scrollToRecommend() {
-  const section = document.getElementById("recommend-section");
-  if (section) setTimeout(() => section.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
-}
-
 function StepEvalBadge({ evaluation }: { evaluation: SolutionEvaluation }) {
   const [showComment, setShowComment] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
-  const close = () => {
-    setShowComment(false);
-    if (evaluation.comment) scrollToRecommend();
-  };
-  useCloseOnOutside(showComment, wrapRef, close);
+
+  useEffect(() => {
+    if (!showComment) return;
+    const handleClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setShowComment(false);
+        const section = document.getElementById("recommend-section");
+        if (section) setTimeout(() => section.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+      }
+    };
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [showComment]);
 
   if (evaluation.is_correct == null) {
     return <span className="nb-eval-badge nb-eval-unknown" title="自動では判定できませんでした">?</span>;
@@ -832,12 +751,21 @@ function StepEvalBadge({ evaluation }: { evaluation: SolutionEvaluation }) {
 
   return (
     <span ref={wrapRef} className="nb-eval-wrap">
-      <button type="button" className="nb-eval-badge nb-eval-incorrect nb-tappable"
-        aria-label="間違いの指摘を見る" aria-expanded={showComment}
-        onClick={() => (showComment ? close() : setShowComment(true))}
-        title="押すと、間違いの指摘を表示します">✕</button>
+      <button type="button" className="nb-eval-badge nb-eval-incorrect"
+        onClick={() => {
+          const willClose = showComment;
+          setShowComment(v => !v);
+          if (willClose && evaluation.comment) {
+            const section = document.getElementById("recommend-section");
+            if (section) setTimeout(() => section.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+          }
+        }}
+        title="クリックで演習問題へ">✕</button>
       {showComment && evaluation.comment && (
-        <EvalComment comment={evaluation.comment} title="この行の指摘" onClose={close} />
+        <span className="nb-eval-comment">
+          <span className="nb-eval-comment-arrow" />
+          💡 <MathJax text={evaluation.comment} />
+        </span>
       )}
     </span>
   );
@@ -869,11 +797,19 @@ function ProblemEvalBadge({ evaluation }: { evaluation: ProblemEvaluation }) {
 function ProblemEvalBadgeCore({ evaluation }: { evaluation: ProblemEvaluation }) {
   const [showComment, setShowComment] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
-  const close = () => {
-    setShowComment(false);
-    if (evaluation.comment) scrollToRecommend();
-  };
-  useCloseOnOutside(showComment, wrapRef, close);
+
+  useEffect(() => {
+    if (!showComment) return;
+    const handleClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setShowComment(false);
+        const section = document.getElementById("recommend-section");
+        if (section) setTimeout(() => section.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+      }
+    };
+    document.addEventListener("mousedown", handleClick);
+    return () => document.removeEventListener("mousedown", handleClick);
+  }, [showComment]);
 
   if (evaluation.is_correct == null) {
     return <span className="nb-problem-badge nb-problem-unknown" title="自動では判定できませんでした">判定不能</span>;
@@ -883,23 +819,42 @@ function ProblemEvalBadgeCore({ evaluation }: { evaluation: ProblemEvaluation })
     return <span className="nb-problem-badge nb-problem-correct" title="正しく完結しています">✅ 正解</span>;
   }
 
-  const incorrect = evaluation.is_complete && !evaluation.is_correct;
-  const label = incorrect ? "❌ 不正解" : "⚠️ 未完結";
-  const title = incorrect ? "不正解の理由" : "未完結の理由";
-  const hasComment = !!evaluation.comment;
+  if (evaluation.is_complete && !evaluation.is_correct) {
+    return (
+      <span ref={wrapRef} className="nb-eval-wrap">
+        <button type="button" className="nb-problem-badge nb-problem-incorrect"
+          onClick={() => {
+            const willClose = showComment;
+            setShowComment(v => !v);
+            if (willClose && evaluation.comment) {
+              const section = document.getElementById("recommend-section");
+              if (section) setTimeout(() => section.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+            }
+          }}>❌ 不正解</button>
+        {showComment && evaluation.comment && (
+          <span className="nb-eval-comment nb-eval-comment-problem">
+            <span className="nb-eval-comment-arrow" />💡 <MathJax text={evaluation.comment} />
+          </span>
+        )}
+      </span>
+    );
+  }
 
   return (
     <span ref={wrapRef} className="nb-eval-wrap">
-      <button type="button"
-        className={`nb-problem-badge ${incorrect ? "nb-problem-incorrect" : "nb-problem-incomplete"}${hasComment ? " nb-tappable" : ""}`}
-        aria-label={hasComment ? `${label}。押すと理由を表示します` : label}
-        aria-expanded={hasComment ? showComment : undefined}
-        onClick={() => (showComment ? close() : setShowComment(true))}>
-        {label}
-        {hasComment && <span className="nb-badge-more" aria-hidden>理由 ›</span>}
-      </button>
+      <button type="button" className="nb-problem-badge nb-problem-incomplete"
+        onClick={() => {
+          const willClose = showComment;
+          setShowComment(v => !v);
+          if (willClose && evaluation.comment) {
+            const section = document.getElementById("recommend-section");
+            if (section) setTimeout(() => section.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+          }
+        }}>⚠️ 未完結</button>
       {showComment && evaluation.comment && (
-        <EvalComment comment={evaluation.comment} title={title} problem onClose={close} />
+        <span className="nb-eval-comment nb-eval-comment-problem">
+          <span className="nb-eval-comment-arrow" />💡 <MathJax text={evaluation.comment} />
+        </span>
       )}
     </span>
   );
@@ -1071,6 +1026,13 @@ export function NoteBook({
   const [editingText, setEditingText] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedMessage, setSavedMessage] = useState(false);
+  // 保存に失敗したままか(画面に出して、もう一度保存できるようにする)
+  const [saveError, setSaveError] = useState(false);
+  // 削除でブロックの番号が詰まったあと、採点結果の位置を合わせたことを知らせる
+  const [evalShifted, setEvalShifted] = useState(false);
+  // 保存は1件ずつ順番に行う(並行して送ると、古い内容があとから届いて上書きしてしまう)
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingSavesRef = useRef(0);
   const [reEvaluating, setReEvaluating] = useState(false);
   const [reEvalStage, setReEvalStage] = useState<"saving" | "grading">("saving");
   const [reEvalSeconds, setReEvalSeconds] = useState(0);
@@ -1133,17 +1095,35 @@ export function NoteBook({
     setTimeout(() => { textareaRef.current?.focus(); textareaRef.current?.select(); }, 50);
   };
 
-  const saveBlocks = useCallback(async (updated: EditableBlock[]) => {
+  // 保存を順番待ちの列に入れる。成功したら true、失敗したら false を返す(画面にも失敗を出す)
+  const saveBlocks = useCallback((updated: EditableBlock[], silent = false): Promise<boolean> => {
+    const payload = updated.map(({ tag, text, box }) => ({ tag, text, box }));
+    pendingSavesRef.current += 1;
     setSaving(true);
-    try {
-      await updateNoteDocument(documentId, updated.map(({ tag, text, box }) => ({ tag, text, box })));
-      setSavedMessage(true);
-      setTimeout(() => setSavedMessage(false), 2000);
-    } catch (e) {
-      console.error("保存に失敗しました", e);
-    } finally {
-      setSaving(false);
-    }
+    const run = saveQueueRef.current.then(async () => {
+      try {
+        await updateNoteDocument(documentId, payload);
+        return true;
+      } catch (e) {
+        console.error("保存に失敗しました", e);
+        return false;
+      }
+    });
+    saveQueueRef.current = run;
+    return run.then(ok => {
+      pendingSavesRef.current -= 1;
+      if (pendingSavesRef.current === 0) setSaving(false);
+      if (ok) {
+        setSaveError(false);
+        if (!silent) {
+          setSavedMessage(true);
+          setTimeout(() => setSavedMessage(false), 2000);
+        }
+      } else {
+        setSaveError(true);
+      }
+      return ok;
+    });
   }, [documentId]);
 
   const commitEdit = useCallback(async () => {
@@ -1156,9 +1136,28 @@ export function NoteBook({
   }, [editingId, editingText, editableBlocks, saveBlocks]);
 
   const deleteBlock = async (id: string) => {
+    const idx = editableBlocks.findIndex(b => b.id === id);
+    if (idx < 0) return;
     const updated = editableBlocks.filter(b => b.id !== id);
     setEditableBlocks(updated);
     setRenderKey(k => k + 1);
+    // 採点結果は「ブロックの位置(block_index)」で行に結び付いている。
+    // 1つ消すと後ろの位置が1つずつ前にずれるので、消した行の結果は捨て、後ろの結果は位置を詰める
+    // (詰めないと、○×が別の行に付いてしまう)
+    if (currentSolutionEvals.length > 0 || currentProblemEvals.length > 0) {
+      const shiftEvals = <T extends { block_index?: number }>(list: T[]): T[] =>
+        list
+          .filter(e => e.block_index !== idx)
+          .map(e => (typeof e.block_index === "number" && e.block_index > idx
+            ? { ...e, block_index: e.block_index - 1 }
+            : e));
+      const nextSolution = shiftEvals(currentSolutionEvals);
+      const nextProblem = shiftEvals(currentProblemEvals as ProblemEvalWithBlock[]) as ProblemEvaluation[];
+      setCurrentSolutionEvals(nextSolution);
+      setCurrentProblemEvals(nextProblem);
+      onEvaluationUpdate?.(nextSolution, nextProblem);
+      setEvalShifted(true);
+    }
     await saveBlocks(updated);
   };
 
@@ -1200,7 +1199,9 @@ export function NoteBook({
     let succeeded = false;
     try {
       const blocksPayload = editableBlocks.map(({ tag, text, box }) => ({ tag, text, box }));
-      await updateNoteDocument(documentId, blocksPayload);
+      // 順番待ちの保存が終わってから、最新の内容を保存する(失敗したら、再評価には進まない)
+      const saved = await saveBlocks(editableBlocks, true);
+      if (!saved) throw new Error("保存に失敗しました");
       setReEvalStage("grading");
       const result = await reEvaluateNoteDocument(documentId, blocksPayload);
       setCurrentSolutionEvals(result.solution_evaluations);
@@ -1210,6 +1211,7 @@ export function NoteBook({
       setRenderKey(k => k + 1);
       const after = countProblems(result.problem_evaluations || []);
       setReEvalResult({ kind: "done", ...after, prevNg: before ? before.ng : null });
+      setEvalShifted(false);
       succeeded = true;
     } catch (e) {
       console.error("再評価に失敗しました", e);
@@ -1219,7 +1221,7 @@ export function NoteBook({
       // 失敗したときは編集画面に残す(直した内容を失わないように)
       if (succeeded) setEditMode(false);
     }
-  }, [documentId, editableBlocks, onEvaluationUpdate, onReEvaluated, reEvaluating, currentProblemEvals]);
+  }, [documentId, editableBlocks, onEvaluationUpdate, onReEvaluated, reEvaluating, currentProblemEvals, saveBlocks]);
 
   // 編集画面の一覧でも、LaTeX ではなく描画された数式で見せる
   const renderBlockText = (b: EditableBlock) => {
@@ -1467,6 +1469,17 @@ export function NoteBook({
           pointer-events: none; z-index: 30; box-shadow: 0 2px 8px rgba(22,163,74,0.08);
         }
         .nb-saved-toast.visible { opacity: 1; }
+        .nb-save-error, .nb-eval-shifted {
+          font-family: 'Inter', sans-serif; font-size: 12.5px; line-height: 1.6;
+          padding: 8px 14px; margin: 8px 14px 0; border-radius: 6px;
+        }
+        .nb-save-error { color: #b91c1c; background: #fef2f2; border: 0.5px solid #fca5a5; }
+        .nb-save-error button {
+          margin-left: 10px; font-size: 12px; padding: 2px 10px; border-radius: 4px;
+          border: 0.5px solid #b91c1c; background: #fff; color: #b91c1c; cursor: pointer;
+        }
+        .nb-save-error button:disabled { opacity: 0.5; cursor: default; }
+        .nb-eval-shifted { color: #92400e; background: #fffbeb; border: 0.5px solid #fcd34d; }
 
         .nb-spinner {
           display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px;
@@ -1548,30 +1561,13 @@ export function NoteBook({
             background: #fdfcf8;
           }
           .nb-original-view { padding: 10px; }
+          .nb-main-question-row { padding: 6px 10px; }
           .nb-question-row, .nb-solution-row { gap: 6px; }
-          /* 各行の上下にゆとりを持たせる(指でも、行の区切りが分かるように)。
-             下にある基本のルールに負けないよう、.nb-paper を付けて優先する */
-          .nb-paper .nb-main-question-row { padding: 10px 12px; margin: 1.8em 0 1em; }
-          .nb-paper .nb-question-row { margin: 16px 0 6px; }
-          .nb-paper .nb-solution-row { margin: 16px 0; }
-          .nb-paper .nb-block-row { padding: 10px 8px; margin: 8px -8px; }
-          .nb-paper .nb-inline-memo { margin: 8px 0 20px; padding: 10px 12px; }
-          .nb-paper .nb-solution-inline-text { margin: 0.8em 0; }
+          .nb-solution-row { margin: 6px 0; }
           /* 採点バッジを式の下ではなく横に置くため、式側が縮められるようにする */
           .nb-question-content, .nb-solution-content { min-width: 0; }
           /* 長い式は、行の中だけ横にスクロールさせる(採点バッジは常に右端に見える) */
-          .nb-paper .nb-solution-content {
-            overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; padding: 10px 0;
-            /* 右(左)に続きがあるときだけ、端が薄い影になる。スクロールすると、端まで来たところで消える */
-            background:
-              linear-gradient(to right, #fdfcf8 30%, rgba(253,252,248,0)) left center / 40px 100% no-repeat local,
-              linear-gradient(to left, #fdfcf8 30%, rgba(253,252,248,0)) right center / 40px 100% no-repeat local,
-              radial-gradient(farthest-side at 0 50%, rgba(15,23,42,0.45), rgba(15,23,42,0)) left center / 22px 100% no-repeat scroll,
-              radial-gradient(farthest-side at 100% 50%, rgba(15,23,42,0.45), rgba(15,23,42,0)) right center / 22px 100% no-repeat scroll;
-            background-color: #fdfcf8;
-          }
-          /* 行の中の式は、スクロール欄の背景を隠さないよう、透明にする */
-          .nb-paper .nb-solution-content mjx-container { background: transparent; }
+          .nb-solution-content { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
           /* 指でも押しやすい大きさにする */
           .nb-eval-badge { width: 24px; height: 24px; font-size: 12px; }
           .nb-problem-badge { font-size: 10.5px; padding: 2px 6px; }
@@ -1720,40 +1716,6 @@ export function NoteBook({
           border-color: transparent transparent transparent #1e293b;
         }
         .nb-eval-comment-problem .nb-eval-comment-arrow { display: none; }
-
-        /* 押せるバッジ: 影と、最初に2回だけ軽く光らせて、押せることを示す */
-        .nb-tappable { box-shadow: 0 1px 2px rgba(0,0,0,0.12); animation: nb-tap-hint 1.6s ease-out 0.6s 2; }
-        @keyframes nb-tap-hint {
-          0% { box-shadow: 0 0 0 0 rgba(220,38,38,0.45); }
-          70% { box-shadow: 0 0 0 7px rgba(220,38,38,0); }
-          100% { box-shadow: 0 0 0 0 rgba(220,38,38,0); }
-        }
-        .nb-badge-more {
-          margin-left: 6px; padding-left: 6px; border-left: 1px solid currentColor;
-          font-size: 10px; font-weight: 600; opacity: 0.85;
-        }
-        @media (prefers-reduced-motion: reduce) { .nb-tappable { animation: none; } }
-
-        /* スマホ: 画面の下から出る板 */
-        .nb-sheet-root { position: fixed; inset: 0; z-index: 1000; }
-        .nb-sheet-backdrop { position: absolute; inset: 0; background: rgba(15,23,42,0.35); animation: nb-sheet-fade 0.2s ease; }
-        .nb-sheet-panel {
-          position: absolute; left: 0; right: 0; bottom: 0; max-height: 60vh; overflow-y: auto;
-          background: #fff; border-radius: 16px 16px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,0.15);
-          padding: 8px 18px calc(16px + env(safe-area-inset-bottom));
-          font-family: 'Noto Serif JP', serif; color: #1e293b;
-          animation: nb-sheet-up 0.22s cubic-bezier(0.22,1,0.36,1);
-        }
-        .nb-sheet-grip { width: 40px; height: 4px; border-radius: 2px; background: #cbd5e1; margin: 4px auto 12px; }
-        .nb-sheet-title { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: #b91c1c; font-family: 'Noto Sans JP', sans-serif; }
-        .nb-sheet-body { font-size: 15px; line-height: 1.9; overflow-wrap: anywhere; }
-        .nb-sheet-body mjx-container { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
-        .nb-sheet-close {
-          display: block; width: 100%; margin-top: 16px; padding: 12px; border-radius: 10px;
-          border: 1px solid #e2e8f0; background: #f8fafc; color: #475569; font-size: 14px; font-weight: 600;
-        }
-        @keyframes nb-sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
-        @keyframes nb-sheet-fade { from { opacity: 0; } to { opacity: 1; } }
         .nb-block-row {
           position: relative; padding: 4px 8px; margin: 2px -8px;
           border-radius: 6px; cursor: pointer; transition: background 0.15s ease;
@@ -1852,6 +1814,19 @@ export function NoteBook({
 
       <div className="nb-card">
         <div className={`nb-saved-toast ${savedMessage ? "visible" : ""}`}>✓ 保存しました</div>
+        {saveError && (
+          <div className="nb-save-error" role="alert">
+            保存に失敗しました。通信を確かめて、もう一度保存してください。
+            <button type="button" onClick={() => saveBlocks(editableBlocks)} disabled={saving}>
+              {saving ? "保存中..." : "もう一度保存"}
+            </button>
+          </div>
+        )}
+        {evalShifted && !saveError && (
+          <div className="nb-eval-shifted" role="status">
+            ブロックを削除したため、採点結果の位置を合わせました。「保存して再評価」で採点し直すと確実です。
+          </div>
+        )}
 
         <div className="nb-header">
           <div className="nb-header-title">ノート</div>

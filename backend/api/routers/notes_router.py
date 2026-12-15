@@ -26,6 +26,19 @@ notes_router = APIRouter(tags=["ノート"])
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024   # 1回のアップロードの上限(20MB)
 MAX_BLOCKS = 500                      # 保存・再評価で受け取るブロック数の上限
 _IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+# アップロードで受け付ける画像(note が読めるのは、この3つだけ。HEIC・GIF などは受け付けない)
+_UPLOAD_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
+
+
+def _sniff_image_type(content: bytes) -> str | None:
+    """中身の先頭の印から、画像の種類を判定する(名前や申告された種類は、あてにしない)"""
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 def get_notes_service(
@@ -113,8 +126,13 @@ async def upload_note(
         )
     if not file_content:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="空のファイルです。")
-    if not (file.content_type or "").startswith("image/"):
-        raise HTTPException(status_code=415, detail="画像ファイルをアップロードしてください。")
+    # 申告された種類ではなく、中身で確かめる(HEIC を .jpg の名前や image/jpeg で送られても、ここで止める)
+    sniffed = _sniff_image_type(file_content)
+    if sniffed not in _UPLOAD_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail="対応していない画像の形式です。JPEG・PNG・WebP の画像をアップロードしてください。",
+        )
 
     jobs = NoteJobRepository(db)
     if await jobs.count_active(current_user.id) >= MAX_ACTIVE_JOBS:
@@ -133,7 +151,7 @@ async def upload_note(
         upload_id = await service.upload_only(
             file_content=file_content,
             filename=file.filename or "note.jpg",
-            content_type=file.content_type or "image/jpeg",
+            content_type=sniffed,
         )
     except AIServerError:
         raise HTTPException(

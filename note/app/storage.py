@@ -89,12 +89,13 @@ class StorageManager:
         return self.documents_dir / stored_name
 
     def delete_layout_assets(self, doc_id: str) -> None:
-        pattern = f"{doc_id}_layout_"
-        for path in self.documents_dir.glob(f"{pattern}*"):
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                continue
+        # ページ全体の画像(_layout_)と、図・グラフの切り抜き(_visual_)の両方を消す
+        for kind in ("layout", "visual"):
+            for path in self.documents_dir.glob(f"{doc_id}_{kind}_*"):
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    continue
 
     def list_upload_files(self) -> Iterable[Path]:
         return self.uploads_dir.glob("*")

@@ -284,6 +284,58 @@ function isEmptyRecord(rec: NoteRecord): boolean {
   return !hasText && !hasBlocks && !hasSideBlocks;
 }
 
+// ── PDF を1ページずつの画像にする(ブラウザの中で行う) ──────────
+const MAX_PDF_PAGES = 30;       // 1つのPDFから取り出す最大ページ数
+const PDF_TARGET_LONG_SIDE = 2800; // 取り出す画像の長辺(px)。手書きの数式が読める細かさ
+
+const isPdf = (f: File) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+
+// 受け付ける形式。サーバーが読めるのは JPEG / PNG / WebP(と、PDF を画像にしたもの)だけ。
+// accept をこれだけにすると、iPhone は HEIC の写真を、選ぶときに自動で JPEG にしてくれる
+const FILE_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf,.pdf";
+const isSupportedImage = (f: File) =>
+  ["image/jpeg", "image/png", "image/webp"].includes(f.type) ||
+  (f.type === "" && /\.(jpe?g|png|webp)$/i.test(f.name));
+
+async function pdfToImageFiles(
+  file: File,
+  onProgress: (done: number, total: number) => void,
+): Promise<{ files: File[]; truncated: boolean }> {
+  // サーバー側の描画で壊れないよう、使うときに読み込む
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+    "pdfjs-dist/build/pdf.worker.min.mjs",
+    import.meta.url,
+  ).toString();
+
+  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+  const total = Math.min(pdf.numPages, MAX_PDF_PAGES);
+  const base = file.name.replace(/\.pdf$/i, "");
+  const out: File[] = [];
+  for (let n = 1; n <= total; n++) {
+    const page = await pdf.getPage(n);
+    const v1 = page.getViewport({ scale: 1 });
+    const scale = Math.min(4, PDF_TARGET_LONG_SIDE / Math.max(v1.width, v1.height));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("画像の変換に失敗しました。");
+    ctx.fillStyle = "#ffffff"; // 透明な背景は白にする
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("画像の変換に失敗しました。");
+    out.push(new File([blob], `${base}_p${String(n).padStart(2, "0")}.png`, { type: "image/png" }));
+    page.cleanup();
+    onProgress(n, total);
+  }
+  const truncated = pdf.numPages > total;
+  await pdf.destroy();
+  return { files: out, truncated };
+}
+
 // ファイル名の数字を数として並べる(page2 < page10)
 function sortByName(files: File[]): File[] {
   return [...files].sort((a, b) => a.name.localeCompare(b.name, "ja", { numeric: true }));
@@ -528,7 +580,7 @@ function ProgressPanel({ items, busy, selectedId, onSelect, onAdd }: {
             <span className="text-sm font-semibold text-slate-700">{finished}</span> / {total} 枚
           </p>
           <label className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:border-sky-400 hover:text-sky-600 text-slate-500 text-xs px-2.5 py-1 cursor-pointer transition-colors">
-            <input type="file" multiple onChange={onAdd} accept="image/*" className="sr-only" />
+            <input type="file" multiple onChange={onAdd} accept={FILE_ACCEPT} className="sr-only" />
             <Plus size={13} />追加
           </label>
         </div>
@@ -747,6 +799,7 @@ export default function NotePage() {
   const [items, setItems] = useState<NoteItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pdfProgress, setPdfProgress] = useState<{ name: string; done: number; total: number } | null>(null);
   const router = useRouter();
 
   // 再描画をまたいでも、最新の一覧を見られるようにする
@@ -918,10 +971,30 @@ export default function NotePage() {
     e.target.value = ""; // 同じファイルをもう一度選べるようにする
     if (picked.length === 0) return;
 
-    // 画像だけを受け付ける(PDFなどは、使わない)
-    const images = picked.filter(f => f.type.startsWith("image/"));
-    const skipped = picked.length - images.length;
-    if (skipped > 0) setError(`画像以外のファイル(${skipped}個)は、アップロードできません。画像(JPG・PNG・WEBP)を選んでください。`);
+    // PDF は1ページずつの画像にして、画像と同じ流れで扱う
+    const images: File[] = [];
+    const notes: string[] = [];
+    for (const f of picked) {
+      if (!isPdf(f)) {
+        if (isSupportedImage(f)) {
+          images.push(f);
+        } else {
+          notes.push(`${f.name} は対応していない形式です(JPEG・PNG・WebP・PDFが使えます)。`);
+        }
+        continue;
+      }
+      try {
+        setPdfProgress({ name: f.name, done: 0, total: 0 });
+        const r = await pdfToImageFiles(f, (done, total) => setPdfProgress({ name: f.name, done, total }));
+        images.push(...r.files);
+        if (r.truncated) notes.push(`${f.name} は先頭の${MAX_PDF_PAGES}ページだけを使います。`);
+      } catch (err) {
+        console.error("PDFの読み込みに失敗しました", err);
+        notes.push(`${f.name} を読み込めませんでした。`);
+      }
+    }
+    setPdfProgress(null);
+    if (notes.length > 0) setError(notes.join(" "));
     if (images.length === 0) return;
 
     const added = images.map(makeItem);
@@ -1058,19 +1131,29 @@ export default function NotePage() {
           </Alert>
         )}
 
+        {pdfProgress && (
+          <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-800 flex items-center gap-3" role="status">
+            <span className="inline-block w-4 h-4 rounded-full border-2 border-sky-400 border-t-transparent" style={{ animation: "npSpin 0.8s linear infinite" }} />
+            <span>
+              {pdfProgress.name} を読み込んでいます
+              {pdfProgress.total > 0 && `(${pdfProgress.done}/${pdfProgress.total}ページ)`}
+            </span>
+          </div>
+        )}
+
         {/* 何も選んでいないとき */}
         {items.length === 0 && (
           <label className="group block cursor-pointer rounded-2xl border border-dashed border-slate-300 bg-white hover:border-sky-400 hover:bg-sky-50/30 transition-all duration-200 shadow-sm">
-            <input type="file" multiple onChange={addFiles} accept="image/*" className="sr-only" />
+            <input type="file" multiple onChange={addFiles} accept={FILE_ACCEPT} className="sr-only" />
             <div className="flex flex-col items-center py-14 px-8 text-center gap-4">
               <div className="w-16 h-16 rounded-full bg-sky-50 border border-sky-100 flex items-center justify-center text-sky-500 group-hover:scale-105 transition-transform duration-200">
                 <ImagePlus size={28} strokeWidth={1.5} />
               </div>
               <div>
                 <p className="text-base font-semibold text-slate-700">ノートをアップロード</p>
-                <p className="text-sm text-slate-400 mt-1">クリックして画像を選択してください(複数まとめて選べます)</p>
+                <p className="text-sm text-slate-400 mt-1">クリックして画像またはPDFを選択してください(複数まとめて選べます。PDFは1ページずつ解析します)</p>
               </div>
-              <p className="text-xs text-slate-300 tracking-widest uppercase">JPG · PNG · WEBP</p>
+              <p className="text-xs text-slate-300 tracking-widest uppercase">JPG · PNG · WEBP · PDF</p>
             </div>
           </label>
         )}
@@ -1100,7 +1183,7 @@ export default function NotePage() {
                   </div>
                 ))}
                 <label className="flex flex-col items-center justify-center gap-1 h-[11.5rem] rounded-xl border border-dashed border-slate-300 bg-white text-slate-400 hover:border-sky-400 hover:text-sky-500 cursor-pointer transition-colors">
-                  <input type="file" multiple onChange={addFiles} accept="image/*" className="sr-only" />
+                  <input type="file" multiple onChange={addFiles} accept={FILE_ACCEPT} className="sr-only" />
                   <Plus size={20} />
                   <span className="text-xs">画像を追加</span>
                 </label>
@@ -1182,6 +1265,10 @@ export default function NotePage() {
                           失敗したものをまとめて再解析({failedCount}枚)
                         </button>
                       )}
+                      <button type="button" onClick={() => void removeItem(selected.id)}
+                        className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 text-sm px-4 py-2 transition-colors">
+                        閉じる
+                      </button>
                     </div>
                     {selected.errorDetail && (
                       <p className="mt-3 text-[11px] text-slate-400 break-all">詳細: {selected.errorDetail}</p>

@@ -97,6 +97,7 @@ check_env "backend/.env"           "backend/.env.prod.example"
 check_env "frontend/server/.env"   "frontend/server/.env.prod.example"
 check_env "db/.env"                "db/.env.prod.example"
 check_env "tutor/.env"             "tutor/.env.example"
+check_env "note/.env"              "note/.env.example"
 
 if [ "$MISSING" -ne 0 ]; then
     echo ""
@@ -111,7 +112,7 @@ fi
 echo ""
 echo "=== CHANGE_ME チェック ==="
 FOUND=0
-for f in backend/.env frontend/server/.env db/.env tutor/.env; do
+for f in backend/.env frontend/server/.env db/.env tutor/.env note/.env; do
     # 行番号付きで、コメント行（先頭が # の行）を除いた CHANGE_ME を探す。値は表示せず、項目名だけ出す
     HITS="$(grep -n 'CHANGE_ME' "$f" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*#' | sed -E 's/^([0-9]+):([^=]*)=.*/\1 行目: \2/' || true)"
     if [ -n "$HITS" ]; then
@@ -129,6 +130,31 @@ else
     echo "デプロイを中止します。上の項目を書き換えてから再実行してください（作り方は docs/ops/runbook-deploy.md の「初回セットアップ」）。"
     exit 1
 fi
+
+# --- note（ノート解析）の前提チェック ---
+# backend と note の間の共有シークレット。空だと、compose ネットワーク上のどのコンテナからでも note を叩ける。
+# note は AI_SERVER_TOKEN が空だと起動しない。backend 側と値が違うと、すべての要求が 401 になる。値は表示しない
+echo ""
+echo "=== note（ノート解析）の前提チェック ==="
+env_value() {
+    sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1 | tr -d '\r "'
+}
+NOTE_TOKEN="$(env_value note/.env AI_SERVER_TOKEN)"
+BACKEND_NOTE_TOKEN="$(env_value backend/.env AI_SERVER_TOKEN)"
+if [ -z "$NOTE_TOKEN" ]; then
+    echo "[ERROR] note/.env の AI_SERVER_TOKEN が空です。次のようなランダムな値を作り、backend/.env にも同じ値を設定してください:"
+    echo "        python3 -c \"import secrets; print(secrets.token_urlsafe(32))\""
+    exit 1
+fi
+if [ -z "$BACKEND_NOTE_TOKEN" ]; then
+    echo "[ERROR] backend/.env の AI_SERVER_TOKEN が空です。note/.env と同じ値を設定してください。"
+    exit 1
+fi
+if [ "$NOTE_TOKEN" != "$BACKEND_NOTE_TOKEN" ]; then
+    echo "[ERROR] backend/.env と note/.env の AI_SERVER_TOKEN が一致しません。同じ値にしてください。"
+    exit 1
+fi
+echo "[OK]    AI_SERVER_TOKEN（backend と note で一致）"
 
 # --- ネットワーク帯域の変更が未適用でないか確認（DB に触る前に行う）---
 # docker-compose.prod.yml で default ネットワークのサブネットを固定しているが、

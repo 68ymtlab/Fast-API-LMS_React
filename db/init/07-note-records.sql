@@ -9,10 +9,20 @@ CREATE TABLE IF NOT EXISTS note_records (
   markdown TEXT,
   feedback TEXT,
   blocks JSONB,
+  solution_evaluations JSONB,
+  problem_evaluations JSONB,
+  error_tags JSONB,
+  unit_tags JSONB,
   image_url VARCHAR(512),
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- 既存のDB(上の CREATE TABLE が、すでに古い列構成で実行済みの場合)にも、足りない列を追加する
+ALTER TABLE note_records ADD COLUMN IF NOT EXISTS solution_evaluations JSONB;
+ALTER TABLE note_records ADD COLUMN IF NOT EXISTS problem_evaluations JSONB;
+ALTER TABLE note_records ADD COLUMN IF NOT EXISTS error_tags JSONB;
+ALTER TABLE note_records ADD COLUMN IF NOT EXISTS unit_tags JSONB;
 
 CREATE INDEX IF NOT EXISTS idx_note_records_user_id ON note_records(user_id);
 CREATE INDEX IF NOT EXISTS idx_note_records_created_at ON note_records(created_at DESC);

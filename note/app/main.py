@@ -1,15 +1,20 @@
 from __future__ import annotations
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from .auth import expected_token, require_token
 from .config import settings
 from .database import Base, engine
 from .routers import documents, files, models
 
 
 def create_app() -> FastAPI:
+    # トークンが未設定のまま起動すると、認証のない状態になるため、起動自体を止める
+    if not expected_token():
+        raise RuntimeError("AI_SERVER_TOKEN が未設定です。note/.env に設定してください。")
+
     Base.metadata.create_all(bind=engine)
 
     app = FastAPI(title="NoteVLM API")
@@ -39,9 +44,11 @@ def create_app() -> FastAPI:
                 )
         return await call_next(request)
 
-    app.include_router(files.router, prefix="/api")
-    app.include_router(documents.router, prefix="/api")
-    app.include_router(models.router, prefix="/api")
+    # /api 以下は、すべてトークン必須(/health だけは、コンテナの死活確認のため除く)
+    auth = [Depends(require_token)]
+    app.include_router(files.router, prefix="/api", dependencies=auth)
+    app.include_router(documents.router, prefix="/api", dependencies=auth)
+    app.include_router(models.router, prefix="/api", dependencies=auth)
 
     @app.get("/health", tags=["system"])
     async def health():

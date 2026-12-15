@@ -24,6 +24,9 @@ type Props = {
 };
 
 const mathJaxConfig = {
+	// 学生が書いた数式を管理者が開く画面でも使うため、safe 拡張を読み込む。
+	// 数式の中の \href{javascript:...}、\class、\style などの危険な使い方を無効にする。
+	loader: { load: ["ui/safe"] },
 	tex: {
 		packages: { "[+]": ["html", "ams"] },
 		inlineMath: [

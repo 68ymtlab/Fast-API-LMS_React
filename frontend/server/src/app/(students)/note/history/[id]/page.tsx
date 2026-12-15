@@ -7,7 +7,7 @@ import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { NoteBook } from "@/components/students/NoteBook";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
 import apiClient from "@/lib/api/apiClient";
-import { fetchNoteRecord, deleteNoteRecord } from "@/lib/api/notes";
+import { fetchNoteRecord, deleteNoteRecord, parseApiDate } from "@/lib/api/notes";
 import type { NoteRecord } from "@/lib/api/notes";
 import TcAccessTime from "@/components/tc_access_time";
 
@@ -67,7 +67,7 @@ function FeedbackPanel({ feedback }: { feedback: string | null }) {
 }
 
 function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleString("ja-JP", {
+  return parseApiDate(dateStr).toLocaleString("ja-JP", {
     year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
 }

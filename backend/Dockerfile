@@ -9,11 +9,12 @@ ENV HTTP_PROXY=${HTTP_PROXY}
 ENV HTTPS_PROXY=${HTTPS_PROXY}
 ENV http_proxy=${http_proxy}
 ENV https_proxy=${https_proxy}
-# 上のプロキシはビルド時（pip / poetry）の外向き通信用。実行時の内部通信（tutor / db など）まで
+# 上のプロキシはビルド時（pip / poetry）の外向き通信用。実行時の内部通信（tutor / db / note など）まで
 # 学内プロキシに流れないよう、コンテナ間のホスト名は NO_PROXY で直接接続にする。
-# （httpx は HTTP_PROXY 環境変数を自動で使うため、無いと backend → tutor が 502 になる）
-ENV NO_PROXY=tutor,db,backend,frontend,nginx,localhost,127.0.0.1
-ENV no_proxy=tutor,db,backend,frontend,nginx,localhost,127.0.0.1
+# （httpx は HTTP_PROXY 環境変数を自動で使うため、無いと backend → tutor / note が 502 / 503 になる）
+# note-backend は note（ノート解析）サービスの別名（docker-compose.yml の note の aliases）
+ENV NO_PROXY=tutor,db,backend,frontend,nginx,note-backend,localhost,127.0.0.1
+ENV no_proxy=tutor,db,backend,frontend,nginx,note-backend,localhost,127.0.0.1
 
 WORKDIR /src/backend
 
