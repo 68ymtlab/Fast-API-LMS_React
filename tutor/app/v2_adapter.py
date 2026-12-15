@@ -164,7 +164,10 @@ class V2Session:
             # v2 は LLM の失敗を応答（kind=error）にして返す。LMS では llm_guard が回路遮断と「メンテナンス中」の表示を
             # 受け持つので、LLM の失敗は例外に戻す（状態は変えない）
             if resp.get("text_md") in (v2turn.MSG_LLM_DOWN, v2turn.MSG_LLM_SLOW):
-                raise LLMDownAbort(str((resp.get("debug") or {}).get("error") or resp.get("text_md")))
+                dbg = resp.get("debug") or {}
+                why = str(dbg.get("error") or resp.get("text_md"))
+                # 時間切れ・429 だったことを残す。落とすと llm_guard が故障とみなし、1 人の時間切れで全員に「メンテナンス中」と出る
+                raise LLMDownAbort(why) from (TimeoutError(why) if dbg.get("overload") else None)
         self.v2_state = new_state
         return to_turn(resp, self.debug_state())
 

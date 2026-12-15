@@ -15,7 +15,7 @@ import time
 import traceback
 from contextlib import contextmanager
 
-from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_timeout
+from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_overload_signal, is_timeout
 
 from . import calc_tools as CTL
 from . import calc_inputs as CI
@@ -301,6 +301,7 @@ def handle_turn(state: dict, request: dict, deps: Deps | None = None, on_progres
 
 def _error(ctx: Ctx, msg: str, exc: BaseException) -> dict:
     ctx.debug["error"] = describe(exc)
+    ctx.debug["overload"] = is_overload_signal(exc)  # 時間切れ・429：落ちているのではなく混み合っている可能性（受け口が使う）
     return ctx.response("error", msg)
 
 
