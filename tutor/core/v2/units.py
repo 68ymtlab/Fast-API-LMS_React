@@ -34,7 +34,7 @@ def units_path() -> Path:
 
 
 def available() -> bool:
-    return units_path().exists()
+    return _DATA is not None or units_path().exists()
 
 
 def _strip_en(t: str) -> str:

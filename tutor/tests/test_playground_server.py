@@ -43,6 +43,10 @@ def stub_response(text: str, n: int) -> dict:
 @unittest.skipIf(TestClient is None, _SKIP_REASON)
 class PlaygroundServerTest(unittest.TestCase):
     def setUp(self):
+        # /api/source は呼ばれるたびに tutor/.env を環境変数へ入れる（setup_env）。テストのあとで元に戻さないと、
+        # 手元の .env の設定（TUTOR_FLOW=qa など）がほかのテストに漏れ、既定の流れを確かめるテストが落ちる
+        saved_env = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved_env)))
         self.server = load_server()
         self.calls: list[tuple[dict, dict]] = []
 
