@@ -371,7 +371,7 @@ def map_in_question(s: str, text: str) -> bool:
 SPEC: dict[str, dict[str, str]] = {
     "matrix_op": {"A": "M", "B": "M", "vectors": "VL", "b": "V"},
     "cofactor": {"A": "M"}, "minor": {"A": "M"}, "eigenspace": {"A": "M"}, "inverse_entry": {"A": "M"}, "kernel_image": {"A": "M"},
-    "transform": {"matrix": "M"}, "line_image": {"matrix": "M"},
+    "transform": {"matrix": "ML"}, "line_image": {"matrix": "M"},
     "reconstruct": {"P": "M", "D": "M"},
     "eigen_param": {"matrix": "M", "vector": "V"},
     "matrix_expr": {"matrices": "MD"},
@@ -490,6 +490,12 @@ def check(tool: str, args: dict, text: str) -> list[str]:
         if kind == "M":
             if not matrix_ok(x, stacked=stacked):
                 bad.append(f"matrix_not_in_question:{key}")
+        elif kind == "ML":
+            # 1 つの行列か、行う順に並べた複数の行列（transform の合成：「A で表される f のあと B で表される g」）
+            many = isinstance(x, list) and x and isinstance(x[0], list) and x[0] and isinstance(x[0][0], list)
+            for i, M in enumerate(x if many else [x]):
+                if not matrix_ok(M):
+                    bad.append(f"matrix_not_in_question:{key}" + (f"[{i}]" if many else ""))
         elif kind == "MD":
             for nm, M in (x.items() if isinstance(x, dict) else []):
                 if not matrix_ok(M):

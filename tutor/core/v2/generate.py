@@ -137,7 +137,10 @@ def placeholders(problem: ExtractedProblem, res: CalcResult) -> dict[str, tuple[
         ph["answer"] = (res.answer_latex, "math")
     else:
         ph["answer"] = (res.answer, "text")
-    ph["answer_text"] = (res.answer, "text")
+    if res.answer_latex and "matrix" in res.answer_latex and res.special_case == "none":
+        ph["answer_text"] = (res.answer_latex, "math")  # 行列の答えは「[(1, 0, 0), …]」の文字列にしない（LU 分解：2026-12-15）
+    else:
+        ph["answer_text"] = (res.answer, "text")
     checks = _human_checks(res)
     # 検算は完結した文にする（「答えは −2 です。1行目で余因子展開しても −2。」のように切れた文にならないように）
     def _sent(c: str) -> str:

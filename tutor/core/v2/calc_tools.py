@@ -659,6 +659,16 @@ TRANSFORMS = {  # 名前 → (日本語, 行列を作る関数（引数：数）
 }
 
 
+def _given_mats(matrix) -> list:
+    """行列で与えた 1 次変換。1 つの行列 [[..]] か、行う順に並べた複数の行列 [[[..]], [[..]]]。
+    2 つの行列の合成（「A で表される f のあと B で表される g」）を 1 つの行列しか渡せず、g の行列 B だけで逆算した
+    （2026-12-15 の実験問題 4：「P を f で移し g で移すと Q」に P = B⁻¹Q と答えた。正しくは (BA)⁻¹Q）。"""
+    if matrix is None:
+        return []
+    many = isinstance(matrix, list) and matrix and isinstance(matrix[0], list) and matrix[0] and isinstance(matrix[0][0], list)
+    return [sp.Matrix([[_q(c) for c in r] for r in M]) for M in (matrix if many else [matrix])]
+
+
 def transform(sequence: list[str] | None = None, point=None, matrix=None, preimage=None, points=None) -> Tool:
     """sequence は行う順（先にする変換が先頭）。matrix を渡すとその行列の 1 次変換。
     preimage を渡すと、像が preimage になる元の点（A⁻¹ を掛ける）を求める（像を求めて答えていた：3 つ目の 60 問）。
@@ -680,9 +690,10 @@ def transform(sequence: list[str] | None = None, point=None, matrix=None, preima
             names.append(ja.replace("{a}°", "{a}").format(a=_angle(arg or "0")[1]))
         else:
             names.append(ja.format(a=_t(_q(arg)) if arg else ""))
-    if matrix is not None:
-        mats.append(sp.Matrix([[_q(c) for c in r] for r in matrix]))
-        names.append("与えられた行列の 1 次変換")
+    given = _given_mats(matrix)
+    for k, M in enumerate(given):
+        mats.append(M)
+        names.append("与えられた行列の 1 次変換" if len(given) == 1 else f"{k + 1} つ目に行う、与えられた行列の 1 次変換")
     if not mats:
         raise ValueError("no transform")
     steps = [_step(f"{'①②③④⑤'[i] if i < 5 else i + 1} {names[i]} の表現行列", [], _ml(M)) for i, M in enumerate(mats)]
@@ -725,8 +736,7 @@ def _transform_points(sequence, matrix, points) -> Tool:
     """複数の点の像（図形の頂点を移す）。表現行列は transform と同じ作り方で、点ごとに掛ける。"""
     base = transform(sequence, matrix=matrix)
     mats = [sp.Matrix(TRANSFORMS[str(x).partition(":")[0].strip()][1](str(x).partition(":")[2] or "0")) for x in (sequence or [])]
-    if matrix is not None:
-        mats.append(sp.Matrix([[_q(c) for c in r] for r in matrix]))
+    mats += _given_mats(matrix)
     A = sp.eye(mats[0].rows)
     for M in mats:
         A = M * A
@@ -754,25 +764,32 @@ def _transform_points(sequence, matrix, points) -> Tool:
 
 def _preimage(sequence, matrix, target) -> Tool:
     mats = [sp.Matrix(TRANSFORMS[str(x).partition(":")[0]][1](str(x).partition(":")[2] or "0")) for x in (sequence or [])]
-    if matrix is not None:
-        mats.append(sp.Matrix([[_q(c) for c in r] for r in matrix]))
+    mats += _given_mats(matrix)
     A = sp.eye(mats[0].rows)
     for M in mats:
         A = M * A
+    # 合成のときは、合成の行列を手順に出す（後にする変換の行列を左から掛ける）
+    comp = []
+    # 合成の行列は C と呼ぶ（質問では A・B が f・g それぞれの行列のことが多い。合成を A と呼ぶと取り違える：2026-12-15 の問題 4）
+    N = "C" if len(mats) > 1 else "A"
+    if len(mats) > 1:
+        order = "".join(f"M{i + 1}" for i in reversed(range(len(mats))))
+        comp = [_step(f"{'①②③④⑤'[i] if i < 5 else i + 1} {i + 1} つ目に行う変換の表現行列 M{i + 1}", [], _ml(M)) for i, M in enumerate(mats)]
+        comp.append(_step("合成の表現行列は、後にする変換の行列を左から掛ける", [f"C = {order}"], _ml(A)))
     q = sp.Matrix([_q(c) for c in target])
     d = A.det()
     if d == 0:
         return Tool(answer=f"表現行列の行列式が 0 なので逆変換がなく、像が $({', '.join(_l(c) for c in q)})$ になる点は 1 つに決まりません（無いか、無数にあります）。",
-                    method="像から元の点を求めるには、表現行列の逆行列を掛けます。", steps=[_step("表現行列の行列式", [f"|A| = 0"], _ml(A))])
+                    method="像から元の点を求めるには、表現行列の逆行列を掛けます。", steps=comp + [_step("表現行列の行列式", [f"|{N}| = 0"], _ml(A))])
     Ainv = A.inv()
     P = Ainv * q
     ok = list(A * P) == list(q)
-    steps = [_step("表現行列 A の逆行列を求める", [f"|A| = {_t(d)}"], _ml(Ainv)),
-             _step("像の点に A⁻¹ を掛ける", [], f"{_ml(Ainv)}{_vl(list(q))} = {_vl(list(P))}")]
+    steps = comp + [_step(f"表現行列 {N} の逆行列を求める", [f"|{N}| = {_t(d)}"], _ml(Ainv)),
+                    _step(f"像の点に {N}⁻¹ を掛ける", [], f"{_ml(Ainv)}{_vl(list(q))} = {_vl(list(P))}")]
     return Tool(answer=f"元の点は $({', '.join(_l(c) for c in P)})$ です。",
-                method="$A\\boldsymbol{p} = \\boldsymbol{q}$ の両辺に左から $A^{-1}$ を掛けて、$\\boldsymbol{p} = A^{-1}\\boldsymbol{q}$ で求めます。",
-                steps=steps, why="1 次変換で点 p が q に移るとは Ap = q のことなので、A が正則なら p = A⁻¹q とただ 1 つに決まります。",
-                check=f"求めた点に A を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"A = {_ml(A)}")
+                method=f"${N}\\boldsymbol{{p}} = \\boldsymbol{{q}}$ の両辺に左から ${N}^{{-1}}$ を掛けて、$\\boldsymbol{{p}} = {N}^{{-1}}\\boldsymbol{{q}}$ で求めます。",
+                steps=steps, why=f"1 次変換で点 p が q に移るとは {N}p = q のことなので、{N} が正則なら p = {N}⁻¹q とただ 1 つに決まります。",
+                check=f"求めた点に {N} を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"{N} = {_ml(A)}")
 
 
 _MEXPR_OK = re.compile(r"^(?:[A-Z0-9+\-*/^()., ᵀ]|_l)+$")
@@ -2953,7 +2970,7 @@ TOOLS = {
     "plane_point_normal": (plane_point_normal, "点と法線ベクトルから平面の方程式。args: {\"point\": [1,-2,3], \"normal\": [2,1,-1]}"),
     "plane_three_points": (plane_three_points, "3 点を通る平面の方程式。args: {\"p1\": [..], \"p2\": [..], \"p3\": [..]}"),
     "line_plane_intersection": (line_plane_intersection, "直線（点と方向ベクトル）と平面の交点。点から平面に下ろした垂線の足も、point をその点、direction を平面の法線ベクトル (a,b,c) にしてこれで求める。平面は質問の式の文字列のまま。args: {\"point\": [1,0,2], \"direction\": [2,-1,3], \"plane\": \"2x-y+3z=4\"}"),
-    "transform": (transform, "1 次変換の表現行列・合成・点の像。args: {\"sequence\": [\"rot:90\", \"refl_x\"]（行う順。先にする変換が先頭。行列だけなら []）, \"point\": [1,2] または null, \"points\": null（図形の頂点など複数の点の像は [[0,0],[1,0],[1,1]] のようにまとめて 1 つの計算で）, \"matrix\": [[2,1],[1,3]] または null（行列で与えられた変換）, \"preimage\": null（「像が (4,1) になる元の点」を聞かれたら [4,1]。このとき point は null）}。"
+    "transform": (transform, "1 次変換の表現行列・合成・点の像。args: {\"sequence\": [\"rot:90\", \"refl_x\"]（行う順。先にする変換が先頭。行列だけなら []）, \"point\": [1,2] または null, \"points\": null（図形の頂点など複数の点の像は [[0,0],[1,0],[1,1]] のようにまとめて 1 つの計算で）, \"matrix\": [[2,1],[1,3]] または null（行列で与えられた変換。行列で与えられた変換が 2 つ以上続くとき（「A で表される f のあと B で表される g」など）は、行う順に並べて [[[1,2],[1,3]], [[2,0],[1,1]]]（「A で表される f のあと B で表される g」なら、先頭が A の行列、次が B の行列）。1 つだけ渡して残りを落とさない）, \"preimage\": null（「像が (4,1) になる元の点」を聞かれたら [4,1]。このとき point は null）}。"
                   "使える変換：rot:角度（原点のまわりの回転、度）、refl_x（x 軸に関して対称）、refl_y、refl_origin、refl_yx（直線 y=x）、refl_y-x、scale:k、"
                   "空間：refl_xy（xy 平面に関して対称）、refl_yz、refl_zx、refl_origin3、rot_x:角度、rot_y:角度、rot_z:角度"),
     "matrix_expr": (matrix_expr, "行列の式（2A−3B、AB−BA、A^2、(A+B)^2、行ベクトル×列ベクトル、行列式 |AB|・|A − λE|（λ の式）など）。args: {\"matrices\": {\"A\": [[1,0,2],[-1,3,1]], \"B\": [[0,1,1],[2,0,-1]]}, \"expr\": \"2A-3B\"}（複数なら \"AB, BA\"。1 行の行列も 1 列の行列も [[…]] で書く）"),
@@ -2993,13 +3010,15 @@ TOOLS = {
 
 # 行列の計算エンジン（問いの分解でだけ選ばせる。calc_tools の pick は行列の計算を別の係に任せる）
 ENGINE_TOOLS = {
-    "matrix_op": (matrix_op, "行列の計算エンジン（行列式・逆行列・連立 1 次方程式・階数・簡約化・固有値・対角化・累乗・転置・1 次独立）。"
-                  "args: {\"operation\": \"det\"|\"inverse\"|\"solve\"|\"rank\"|\"rref\"|\"eigen\"|\"diagonalize\"|\"power\"|\"transpose\"|\"independence\", "
-                  "\"A\": [[..]]（independence では使わない）, \"b\": [..]（solve の右辺。無ければ null）, \"vectors\": [[..],[..]]（independence のベクトル。無ければ null）, "
+    "matrix_op": (matrix_op, "行列の計算エンジン（行列式・逆行列・連立 1 次方程式・階数・簡約化・固有値・対角化・累乗・転置・1 次独立・LU 分解・グラム・シュミットの直交化・ケイリー・ハミルトンの定理の確かめ・ジョルダン標準形）。"
+                  "args: {\"operation\": \"det\"|\"inverse\"|\"solve\"|\"rank\"|\"rref\"|\"eigen\"|\"diagonalize\"|\"power\"|\"transpose\"|\"independence\"|\"lu\"|\"gram_schmidt\"|\"cayley_hamilton\"|\"jordan\", "
+                  "\"A\": [[..]]（independence・gram_schmidt では使わない）, \"b\": [..]（solve の右辺。無ければ null）, \"vectors\": [[..],[..]]（independence・gram_schmidt のベクトル。無ければ null）, "
                   "\"n\": 5（power の指数。Aⁿ のように文字なら \"n\"。無ければ null）, \"polar\": false（固有値を極形式でも聞かれたら true）, \"method\": null|\"sarrus\"|\"cofactor\"|\"row_reduction\"|\"textbook\"|\"cramer\"|\"inverse_method\"}。"
                   "method：サラス → sarrus、余因子展開・余因子で → cofactor、掃き出し・上三角 → row_reduction、"
                   "くくり出し、または基本変形と余因子展開の組み合わせ（0 を作ってから展開・次数を下げる）→ textbook、クラメル → cramer、逆行列を使って解く → inverse_method。"
-                  "「P を求める」「対角化」「P の列をそろえる」→ diagonalize、固有値・固有ベクトルだけ → eigen。"),
+                  "「P を求める」「対角化」「P の列をそろえる」→ diagonalize、固有値・固有ベクトルだけ → eigen。"
+                  "A = LU（下三角 L と上三角 U の積）に分ける → lu、正規直交基底・直交化 → gram_schmidt、"
+                  "ケイリー・ハミルトンの定理が成り立つかの確かめ → cayley_hamilton、ジョルダン標準形 → jordan。"),
 }
 # 前の書き方（係数を書き出す）の道具。モデルには見せない（係数・行列の書き写しで誤った：h071, h114）。記録した分解の再実行のために残す
 LEGACY_TOOLS = {
@@ -3136,15 +3155,22 @@ def describe(choice: dict, tool: Tool | None = None) -> str:
     # 道具の答えに書いてある量をすべて書く（7 つ目の 300 問：表現行列と点の像を両方出した transform を「点の像」とだけ説明し、
     # 表現行列の問いを「確かめられなかった」にした i102・i103、成分も手順に出した |b − a| を「大きさ」とだけ説明した i008）
     if t == "transform":
-        seq = "→".join(map(str, a.get("sequence") or [])) or "（行列で与えた変換）"
+        gm = a.get("matrix")
+        gl = (gm if gm and isinstance(gm[0], list) and gm[0] and isinstance(gm[0][0], list) else [gm]) if gm else []
+        parts = [str(x) for x in a.get("sequence") or []] + [f"行列 {M} で表される変換" for M in gl]
+        seq = "→".join(parts) or "（行列で与えた変換）"
+        if len(parts) > 1:
+            seq += "（この順に行う合成）"
+        elif gl and not a.get("sequence"):
+            seq = f"（{parts[0]} だけ）"
         if a.get("points"):
             return f"1 次変換 {seq} による各点 {a.get('points')} の像" + ("と表現行列" if a.get("sequence") else "")
         if a.get("preimage") is not None:
             return f"1 次変換 {seq} で像が {a.get('preimage')} になる元の点"
         if a.get("point") is None:
             return f"1 次変換 {seq} の表現行列"
-        return (f"1 次変換 {seq} の表現行列と、点 {a.get('point')} の像" if a.get("sequence")
-                else f"行列で与えた 1 次変換による点 {a.get('point')} の像")
+        return (f"1 次変換 {seq} の表現行列と、点 {a.get('point')} の像" if a.get("sequence") or len(gl) > 1
+                else f"1 次変換 {seq} による点 {a.get('point')} の像")
     if t == "vector_expr":
         ex = str(a.get("expr") or "")
         if re.search(r"×|cross", ex) and not a.get("norm") and "|" not in ex:
