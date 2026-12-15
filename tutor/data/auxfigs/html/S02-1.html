@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>a+b と b+a</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  #wrap{max-width:560px;margin:0 auto;padding:10px 10px 18px;box-sizing:border-box;overflow-x:hidden;}
+  h1{font-size:18px;margin:4px 0 6px;font-weight:700;}
+  #point{font-size:13px;margin:0 0 8px;line-height:1.4;}
+  #vals{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:14px;margin:0 0 4px;}
+  #vals span{white-space:nowrap;}
+  .cA{color:#111;} .cB{color:#1a5fb4;} .cS{color:#b3261e;}
+  #fig{width:100%;height:auto;display:block;}
+  #ctrl{margin-top:10px;text-align:center;}
+  button{font-size:16px;min-height:44px;padding:10px 18px;border:2px solid #111;
+    background:#fff;color:#111;border-radius:6px;cursor:pointer;width:100%;max-width:300px;}
+  #state{font-size:14px;margin:10px 0 0;text-align:center;}
+  /* 有向線分の記号（文字の上に右向き矢印） */
+  .ar{position:relative;display:inline-block;padding-top:5px;line-height:1;}
+  .ar::before{content:"";position:absolute;left:0;right:3px;top:2px;border-top:1.3px solid currentColor;}
+  .ar::after{content:"";position:absolute;right:0;top:-0.5px;border-left:5px solid currentColor;
+             border-top:3px solid transparent;border-bottom:3px solid transparent;}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1><b>a</b>+<b>b</b> と <b>b</b>+<b>a</b></h1>
+  <p id="point">見るポイント：つなぐ順を変えても、矢印の先は同じ点Cに着く</p>
+
+  <div id="vals">
+    <span class="cA"><b>a</b> = (4, 1)</span>
+    <span class="cB"><b>b</b> = (1, 3)</span>
+    <span class="cS">和 = (5, 4)</span>
+  </div>
+
+  <svg id="fig" viewBox="0 0 360 322" role="img" aria-label="平行四辺形ABCDとベクトルの和の図"></svg>
+
+  <div id="ctrl">
+    <button id="swap" type="button">順を入れかえる</button>
+  </div>
+  <p id="state"></p>
+</div>
+
+<script>
+(function(){
+  // ---- データ ----
+  var a = [4,1], b = [1,3];
+  var sum = [a[0]+b[0], a[1]+b[1]];   // = (5,4) をコードで計算
+
+  var A = [0,0];
+  var B = [A[0]+a[0], A[1]+a[1]];     // A + a
+  var D = [A[0]+b[0], A[1]+b[1]];     // A + b
+  var C = [A[0]+sum[0], A[1]+sum[1]]; // 終点（どちらの順でも同じ）
+  document.querySelector('#vals .cS').textContent = "和 = (" + sum[0] + ", " + sum[1] + ")";
+
+  // ---- 座標変換 0<=x<=8, 0<=y<=7（縦横同じ目盛り幅） ----
+  var U=38, PL=34, PT=28;
+  var W=360, H=322;
+  function X(x){ return PL + x*U; }
+  function Y(y){ return PT + (7-y)*U; }
+
+  var svg=document.getElementById('fig');
+  var NS="http://www.w3.org/2000/svg";
+  function el(n,at){var e=document.createElementNS(NS,n);for(var k in at)e.setAttribute(k,at[k]);return e;}
+  function txt(x,y,s,at){var t=el('text',at||{});t.setAttribute('x',x);t.setAttribute('y',y);t.textContent=s;svg.appendChild(t);return t;}
+
+  var C1="#111111";   // 黒：a（実線）
+  var C2="#1a5fb4";   // 青：b（破線）
+  var C3="#b3261e";   // 赤：和（太い実線）
+
+  // ---- 格子・軸 ----
+  for(var i=0;i<=8;i++){
+    svg.appendChild(el('line',{x1:X(i),y1:Y(0),x2:X(i),y2:Y(7),stroke:"#e2e2e2","stroke-width":1}));
+  }
+  for(var j=0;j<=7;j++){
+    svg.appendChild(el('line',{x1:X(0),y1:Y(j),x2:X(8),y2:Y(j),stroke:"#e2e2e2","stroke-width":1}));
+  }
+  svg.appendChild(el('line',{x1:X(0),y1:Y(0),x2:X(8),y2:Y(0),stroke:"#777","stroke-width":1.5}));
+  svg.appendChild(el('line',{x1:X(0),y1:Y(0),x2:X(0),y2:Y(7),stroke:"#777","stroke-width":1.5}));
+  txt(X(8)+6,Y(0)+5,"x",{"font-size":"14",fill:"#555","font-style":"italic"});
+  txt(X(0),Y(7)-9,"y",{"font-size":"14",fill:"#555","font-style":"italic","text-anchor":"middle"});
+  [2,4,6,8].forEach(function(v){ txt(X(v),Y(0)+19,String(v),{"font-size":"13",fill:"#555","text-anchor":"middle"}); });
+  [2,4,6].forEach(function(v){ txt(X(0)-7,Y(v)+5,String(v),{"font-size":"13",fill:"#555","text-anchor":"end"}); });
+
+  // ---- 平行四辺形 ABCD の4辺（常に薄く表示） ----
+  svg.appendChild(el('polygon',{
+    points:[A,B,C,D].map(function(p){return X(p[0])+","+Y(p[1]);}).join(" "),
+    fill:"none",stroke:"#9a9a9a","stroke-width":1.4}));
+
+  // ---- 矢印（線＋三角の頭。頭の大きさは線の太さによらない） ----
+  function makeArrow(color,width,dash,hl,hw){
+    var g=el('g',{});
+    var ln=el('line',{stroke:color,"stroke-width":width,"stroke-linecap":"butt"});
+    if(dash) ln.setAttribute("stroke-dasharray",dash);
+    var hd=el('polygon',{fill:color});
+    g.appendChild(ln); g.appendChild(hd);
+    g.set=function(p,q,shorten){
+      var x1=X(p[0]),y1=Y(p[1]),x2=X(q[0]),y2=Y(q[1]);
+      var dx=x2-x1,dy=y2-y1,L=Math.sqrt(dx*dx+dy*dy),ux=dx/L,uy=dy/L;
+      x2-=ux*(shorten||0); y2-=uy*(shorten||0);
+      var bx=x2-ux*hl,by=y2-uy*hl;
+      ln.setAttribute('x1',x1);ln.setAttribute('y1',y1);ln.setAttribute('x2',bx+ux*1);ln.setAttribute('y2',by+uy*1);
+      hd.setAttribute('points',x2+","+y2+" "+(bx-uy*hw)+","+(by+ux*hw)+" "+(bx+uy*hw)+","+(by-ux*hw));
+    };
+    return g;
+  }
+  var segS=makeArrow(C3,5,null,15,7.5);     // 和（A→C）
+  var segA=makeArrow(C1,3,null,12,5.5);     // a
+  var segB=makeArrow(C2,3,"7 5",12,5.5);    // b
+  svg.appendChild(segS); svg.appendChild(segA); svg.appendChild(segB);
+  // 和の矢印は C の少し手前で止め、C に着く a・b の矢じりと重ならないようにする
+  segS.set(A,C,11);
+
+  // ---- 頂点 ----
+  [A,B,C,D].forEach(function(p){ svg.appendChild(el('circle',{cx:X(p[0]),cy:Y(p[1]),r:4,fill:"#111"})); });
+  txt(X(A[0])-6,Y(A[1])+17,"A",{"font-size":"15",fill:"#111","font-weight":"700","text-anchor":"end"});
+  txt(X(B[0])+8,Y(B[1])+18,"B",{"font-size":"15",fill:"#111","font-weight":"700"});
+  txt(X(D[0])-9,Y(D[1])-6,"D",{"font-size":"15",fill:"#111","font-weight":"700","text-anchor":"end"});
+  txt(X(C[0])+9,Y(C[1])-7,"C",{"font-size":"15",fill:"#111","font-weight":"700"});
+  txt(X(C[0])-4,Y(C[1])-30,"ここは変わらない",{"font-size":"13",fill:C3});
+
+  // ---- 矢印のラベル ----
+  var labA=txt(0,0,"a",{"font-size":"16",fill:C1,"font-weight":"700","text-anchor":"middle"});
+  var labB=txt(0,0,"b",{"font-size":"16",fill:C2,"font-weight":"700","text-anchor":"middle"});
+  var labS=txt(0,0,"a+b",{"font-size":"16",fill:C3,"font-weight":"700","text-anchor":"middle"});
+  // ラベルを線分の中点から、指定した側へ垂直に off だけずらす（side=+1 で進行方向の左側）
+  function placeLab(lab,p,q,side,off){
+    var x1=X(p[0]),y1=Y(p[1]),x2=X(q[0]),y2=Y(q[1]);
+    var dx=x2-x1,dy=y2-y1,L=Math.sqrt(dx*dx+dy*dy);
+    var nx=dy/L*side, ny=-dx/L*side;
+    lab.setAttribute('x',(x1+x2)/2+nx*off); lab.setAttribute('y',(y1+y2)/2+ny*off+5);
+  }
+  placeLab(labS,A,C,-1,17);
+
+  // ---- アニメーション ----
+  // 状態0: a は A→B, b は B→C ／ 状態1: b は A→D, a は D→C（どちらも平行移動するだけ）
+  function lerp(p,q,t){ return [p[0]+(q[0]-p[0])*t, p[1]+(q[1]-p[1])*t]; }
+  function frame(t){
+    var aS = lerp(A,D,t), aE=[aS[0]+a[0], aS[1]+a[1]];
+    var bS = lerp(B,A,t), bE=[bS[0]+b[0], bS[1]+b[1]];
+    segA.set(aS,aE); segB.set(bS,bE);
+    // a は上側、b は状態0で外側（右）・状態1で内側（右）
+    placeLab(labA,aS,aE,1,14);
+    placeLab(labB,bS,bE,-1,15);
+  }
+  frame(0);
+
+  var state=0, busy=false;
+  var btn=document.getElementById('swap'), info=document.getElementById('state');
+  function ar(s){ return '<span class="ar">'+s+'</span>'; }
+  function showState(){
+    labS.textContent = state===0 ? "a+b" : "b+a";
+    info.innerHTML = state===0
+      ? '<b>a</b>+<b>b</b> = '+ar('AB')+' + '+ar('BC')+' = '+ar('AC')
+      : '<b>b</b>+<b>a</b> = '+ar('AD')+' + '+ar('DC')+' = '+ar('AC');
+  }
+  showState();
+
+  btn.addEventListener('click',function(){
+    if(busy) return;
+    busy=true; btn.disabled=true;
+    var from=state, to=1-state, dur=900, t0=null;
+    function step(ts){
+      if(t0===null) t0=ts;
+      var u=Math.min(1,(ts-t0)/dur);
+      var e=u<0.5?2*u*u:1-2*(1-u)*(1-u);      // なめらかに
+      frame(from+(to-from)*e);
+      if(u<1){ requestAnimationFrame(step); }
+      else{ state=to; showState(); busy=false; btn.disabled=false; }
+    }
+    requestAnimationFrame(step);
+  });
+})();
+</script>
+</body>
+</html>

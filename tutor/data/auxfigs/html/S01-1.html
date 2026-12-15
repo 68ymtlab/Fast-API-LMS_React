@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>矢印を動かしても同じベクトル</title>
+<style>
+  :root{
+    --ink:#15202b;      /* 文字・軸 */
+    --vec:#1552c8;      /* ベクトル a */
+    --leg:#b03a10;      /* 点線（x方向・y方向の移動） */
+    --grid:#dde2e8;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:#fff;}
+  body{
+    color:var(--ink);
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;
+    font-size:14px; line-height:1.5;
+    padding:10px 10px 18px;
+    max-width:460px; margin:0 auto;
+    overflow-x:hidden;
+    -webkit-text-size-adjust:100%;
+  }
+  h1{font-size:17px; margin:0 0 4px; font-weight:700;}
+  .point{font-size:13px; margin:0 0 8px;}
+  .readout{
+    border:1px solid var(--ink); border-radius:6px;
+    padding:6px 10px; margin:0 0 6px; font-size:15px;
+  }
+  .readout div{white-space:nowrap;}
+  .readout .sub{font-size:14px;}
+  .row1{display:flex; flex-wrap:wrap; gap:2px 18px;}
+  b.v{font-weight:700; font-style:normal;}
+  /* 有向線分の記号（文字の上に右向き矢印） */
+  .ar{position:relative; display:inline-block; padding-top:5px; line-height:1;}
+  .ar::before{content:""; position:absolute; left:0; right:3px; top:2px; border-top:1.3px solid currentColor;}
+  .ar::after{content:""; position:absolute; right:0; top:-0.5px; border-left:5px solid currentColor;
+             border-top:3px solid transparent; border-bottom:3px solid transparent;}
+  svg{display:block; width:100%; height:auto; touch-action:none;}
+  .hint{font-size:13px; margin:4px 0 0; text-align:center;}
+  .ctrl{margin-top:8px;}
+  button{
+    font:inherit; font-size:15px; color:var(--ink);
+    background:#fff; border:2px solid var(--ink); border-radius:8px;
+    min-height:44px; padding:0 18px; width:100%;
+  }
+  text{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif;}
+</style>
+</head>
+<body>
+
+<h1>矢印を動かしても同じベクトル</h1>
+<p class="point">見るポイント：矢印をどこへ動かしても、成分 (a<sub>1</sub>, a<sub>2</sub>) は変わらない</p>
+
+<div class="readout">
+  <div class="row1">
+    <span>成分 <b class="v">a</b> = <span id="comp">(3, 2)</span></span>
+    <span>大きさ |<b class="v">a</b>| = <span id="norm">√13</span></span>
+  </div>
+  <div class="sub" id="pts"></div>
+  <div class="sub" id="diff"></div>
+</div>
+
+<svg id="fig" viewBox="0 0 360 348" role="img" aria-label="座標平面上のベクトル a を平行移動する図">
+  <g id="grid"></g>
+  <g id="axes"></g>
+  <g id="ghost"></g>
+  <g id="legs"></g>
+  <g id="arrow"></g>
+  <g id="hit"></g>
+</svg>
+<p class="hint">青い矢印（●の部分）を指でドラッグして動かせます</p>
+
+<div class="ctrl">
+  <button id="reset" type="button">始点を原点にもどす</button>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---- ベクトル a の成分 ---- */
+  var A1 = 3, A2 = 2;
+
+  /* ---- 座標変換（viewBox 360 幅、表示幅 約340px → 文字は 13 以上で 12px 以上） ---- */
+  var U = 25, OX = 182, OY = 172, LIM = 6, FS = 13;
+  function X(mx){ return OX + mx * U; }
+  function Y(my){ return OY - my * U; }
+
+  /* ---- 状態：始点（格子点） ---- */
+  var sx = 0, sy = 0;
+
+  var SVG = "http://www.w3.org/2000/svg";
+  var fig = document.getElementById("fig");
+  function el(name, attrs, txt){
+    var n = document.createElementNS(SVG, name);
+    for(var k in attrs) n.setAttribute(k, attrs[k]);
+    if(txt !== undefined) n.textContent = txt;
+    return n;
+  }
+  function clear(g){ while(g.firstChild) g.removeChild(g.firstChild); }
+  function num(v){ v = Math.round(v); return v < 0 ? "−" + (-v) : String(v); }
+  function par(v){ return v < 0 ? "(" + num(v) + ")" : num(v); }
+
+  var tickBoxes = [];
+  /* ---- 方眼と軸（固定）。目盛の数字は方眼の外側に置き、矢印のラベルと重ならないようにする ---- */
+  (function(){
+    var g = document.getElementById("grid"), a = document.getElementById("axes"), i;
+    for(i = -LIM; i <= LIM; i++){
+      g.appendChild(el("line",{x1:X(i),y1:Y(-LIM),x2:X(i),y2:Y(LIM),stroke:"var(--grid)","stroke-width":1}));
+      g.appendChild(el("line",{x1:X(-LIM),y1:Y(i),x2:X(LIM),y2:Y(i),stroke:"var(--grid)","stroke-width":1}));
+    }
+    a.appendChild(el("line",{x1:X(-LIM),y1:Y(0),x2:X(LIM),y2:Y(0),stroke:"var(--ink)","stroke-width":1.6}));
+    a.appendChild(el("line",{x1:X(0),y1:Y(-LIM),x2:X(0),y2:Y(LIM),stroke:"var(--ink)","stroke-width":1.6}));
+    a.appendChild(el("text",{x:X(LIM)+5,y:Y(0)+5,"font-size":FS+1,fill:"var(--ink)","font-style":"italic"},"x"));
+    a.appendChild(el("text",{x:X(0),y:Y(LIM)-7,"font-size":FS+1,fill:"var(--ink)","font-style":"italic","text-anchor":"middle"},"y"));
+    tickBoxes.push(box(X(LIM)+5, Y(0)+5, "x", FS+1, "start"), box(X(0), Y(LIM)-7, "y", FS+1, "middle"));
+    var ticks = [-6,-4,-2,2,4,6];
+    for(i = 0; i < ticks.length; i++){
+      var t = ticks[i];
+      a.appendChild(el("text",{x:X(t),y:Y(-LIM)+19,"font-size":FS,fill:"var(--ink)","text-anchor":"middle"},num(t)));
+      a.appendChild(el("text",{x:X(-LIM)-5,y:Y(t)+4.5,"font-size":FS,fill:"var(--ink)","text-anchor":"end"},num(t)));
+      tickBoxes.push(box(X(t), Y(-LIM)+19, num(t), FS, "middle"), box(X(-LIM)-5, Y(t)+4.5, num(t), FS, "end"));
+    }
+  })();
+
+  /* ---- 矢印を描く ---- */
+  function drawArrow(g, x1, y1, x2, y2, color, width, op){
+    var dx = x2 - x1, dy = y2 - y1, L = Math.sqrt(dx*dx + dy*dy);
+    if(L < 1e-6) return;
+    var ux = dx/L, uy = dy/L, hl = 12, hw = 6.5;
+    var bx = x2 - ux*hl, by = y2 - uy*hl;
+    g.appendChild(el("line",{x1:x1,y1:y1,x2:bx,y2:by,stroke:color,"stroke-width":width,
+                             "stroke-linecap":"round","opacity":op}));
+    g.appendChild(el("polygon",{points:
+      x2+","+y2+" "+(bx - uy*hw)+","+(by + ux*hw)+" "+(bx + uy*hw)+","+(by - ux*hw),
+      fill:color,"opacity":op}));
+  }
+
+  /* ---- ラベルの重なり判定（文字幅は概算） ---- */
+  function box(x, y, s, fs, anchor){
+    var w = 0;
+    for(var i = 0; i < s.length; i++) w += (s.charCodeAt(i) > 255 ? 1 : 0.62) * fs;
+    var x0 = anchor === "end" ? x - w : (anchor === "middle" ? x - w/2 : x);
+    return {x0:x0, x1:x0 + w, y0:y - fs*0.8, y1:y + fs*0.2};
+  }
+  function hit(a, b){ return a.x0 < b.x1 + 2 && b.x0 < a.x1 + 2 && a.y0 < b.y1 + 2 && b.y0 < a.y1 + 2; }
+  function inside(a){ return a.x0 >= 2 && a.x1 <= 358 && a.y0 >= 2 && a.y1 <= 346; }
+
+  /* ---- ゴースト（原点を始点とする元の位置 OP） ---- */
+  (function(){
+    var g = document.getElementById("ghost");
+    drawArrow(g, X(0), Y(0), X(A1), Y(A2), "var(--vec)", 3, 0.25);
+    g.appendChild(el("circle",{cx:X(A1),cy:Y(A2),r:3,fill:"var(--vec)",opacity:0.35}));
+  })();
+
+  /* ---- 描き直し ---- */
+  var gLegs = document.getElementById("legs"),
+      gArr  = document.getElementById("arrow"),
+      gHit  = document.getElementById("hit"),
+      comp  = document.getElementById("comp"),
+      norm  = document.getElementById("norm"),
+      pts   = document.getElementById("pts"),
+      diff  = document.getElementById("diff");
+
+  function render(){
+    var ex = sx + A1, ey = sy + A2;           /* 終点 = 始点 + (3, 2) */
+    var x1 = X(sx), y1 = Y(sy), x2 = X(ex), y2 = Y(ey);
+    var cx = X(ex), cy = Y(sy);               /* 直角の頂点 */
+    var atO = (Math.abs(sx) < 1e-9 && Math.abs(sy) < 1e-9);
+    var placed = tickBoxes.slice();
+    /* 線もラベルの障害物として扱う（ゴースト OP・本体の矢印・y 軸） */
+    function seg(ax, ay, bx, by){
+      var n = Math.ceil(Math.hypot(bx-ax, by-ay)/4);
+      for(var i = 0; i <= n; i++){ var t = i/n, qx = ax+(bx-ax)*t, qy = ay+(by-ay)*t;
+        placed.push({x0:qx-1.5, x1:qx+1.5, y0:qy-1.5, y1:qy+1.5}); }
+    }
+    seg(X(0), Y(0), X(A1), Y(A2));
+    seg(x1, y1, x2, y2);
+    seg(X(0), Y(-LIM), X(0), Y(LIM));
+    seg(X(-LIM), Y(0), X(LIM), Y(0));
+    seg(x1, y1, X(ex), Y(sy));
+    seg(X(ex), Y(sy), x2, y2);
+
+    /* 点線の直角2辺（x 方向の移動・y 方向の移動） */
+    clear(gLegs);
+    gLegs.appendChild(el("line",{x1:x1,y1:y1,x2:cx,y2:cy,stroke:"var(--leg)","stroke-width":1.8,
+                                 "stroke-dasharray":"5 4",opacity:0.8}));
+    gLegs.appendChild(el("line",{x1:cx,y1:cy,x2:x2,y2:y2,stroke:"var(--leg)","stroke-width":1.8,
+                                 "stroke-dasharray":"5 4",opacity:0.8}));
+
+    function putLabel(g, cands, s, fs, color, weight){
+      for(var i = 0; i < cands.length; i++){
+        var c = cands[i];
+        var at = {x:c[0], y:c[1], "font-size":fs, fill:color, "text-anchor":c[2]};
+        if(weight) at["font-weight"] = weight;
+        var t = el("text", at, s);
+        g.appendChild(t);
+        var bb = t.getBBox(), b = {x0:bb.x, x1:bb.x+bb.width, y0:bb.y+1, y1:bb.y+bb.height-1}, ok = inside(b);
+        for(var j = 0; ok && j < placed.length; j++) if(hit(b, placed[j])) ok = false;
+        if(ok || i === cands.length - 1){ placed.push(b); return; }
+        g.removeChild(t);
+      }
+    }
+    /* 原点 O のラベル（矢印と重ならない側に置く） */
+    putLabel(gLegs, [[X(0)-5, Y(0)+15, "end"], [X(0)-5, Y(0)-6, "end"], [X(0)+5, Y(0)+15, "start"], [X(0)+5, Y(0)-6, "start"], [X(0)-5, Y(0)+20, "end"]], "O", FS, "var(--ink)");
+    /* 原点始点の終点 P のラベル */
+    var PX = X(A1), PY = Y(A2), ps = "P(" + A1 + ", " + A2 + ")";
+    putLabel(gLegs, [[PX+7, PY-8, "start"], [PX+8, PY+16, "start"], [PX+9, PY+5, "start"], [PX-7, PY-8, "end"], [PX-4, PY-10, "end"], [PX+7, PY+22, "start"], [PX+31, PY+5, "start"], [PX-4, PY-26, "end"]], ps, FS, "#5a6470");
+    /* 本体の矢印 */
+    clear(gArr);
+    drawArrow(gArr, x1, y1, x2, y2, "var(--vec)", 3.6, 1);
+    var dx = x2-x1, dy = y2-y1, L = Math.sqrt(dx*dx+dy*dy), ux = dx/L, uy = dy/L;
+    var px = uy, py = -ux;                    /* 矢印の左上側 */
+
+    /* 始点 A・終点 B のラベル（原点にいるときは O・P と同じなので出さない） */
+    if(!atO){
+      putLabel(gArr, [[x1 - 9, y1 + 17, "end"], [x1 - 9, y1 - 6, "end"], [x1 + 9, y1 + 17, "start"]], "A", FS+1, "var(--ink)", "700");
+      putLabel(gArr, [[x2 + 8, y2 - 7, "start"], [x2 - 8, y2 - 7, "end"], [x2 + 10, y2 + 5, "start"], [x2 + 8, y2 + 16, "start"]], "B", FS+1, "var(--ink)", "700");
+    }
+
+    /* 「3」は横の点線の下（だめなら上）、「2」は縦の点線の右（だめなら左） */
+    var mx = (x1 + cx)/2, my = (cy + y2)/2 + 5;
+    var c3 = [], c2 = [], tt = [0.5, 0.3, 0.7, 0.15, 0.85], q;
+    for(q = 0; q < tt.length; q++) c3.push([x1 + (cx-x1)*tt[q], y1+17, "middle"]);
+    for(q = 0; q < tt.length; q++) c3.push([x1 + (cx-x1)*tt[q], y1-7, "middle"]);
+    for(q = 0; q < tt.length; q++) c2.push([cx+7, cy + (y2-cy)*tt[q] + 5, "start"]);
+    for(q = 0; q < tt.length; q++) c2.push([cx-7, cy + (y2-cy)*tt[q] + 5, "end"]);
+    putLabel(gLegs, c3, String(A1), FS+1, "var(--leg)");
+    putLabel(gLegs, c2, String(A2), FS+1, "var(--leg)");
+
+    var ac = [], ts = [0.5, 0.35, 0.65, 0.22, 0.78];
+    for(var q = 0; q < ts.length; q++){
+      var qx = x1 + dx*ts[q], qy = y1 + dy*ts[q];
+      ac.push([qx + px*15, qy + py*15 + 6, "middle"]);
+    }
+    for(q = 0; q < ts.length; q++){
+      qx = x1 + dx*ts[q]; qy = y1 + dy*ts[q];
+      ac.push([qx - px*15, qy - py*15 + 6, "middle"]);
+    }
+    putLabel(gArr, ac, "a", 17, "var(--vec)", "700");
+
+    /* つかむところ（始点の● と矢印本体） */
+    gArr.appendChild(el("circle",{cx:x1,cy:y1,r:7,fill:"var(--vec)",stroke:"#fff","stroke-width":2}));
+    clear(gHit);
+    gHit.appendChild(el("line",{x1:x1,y1:y1,x2:x2,y2:y2,stroke:"#000",opacity:0,
+      "stroke-width":44,"stroke-linecap":"round",style:"cursor:grab"}));
+    gHit.appendChild(el("circle",{cx:x1,cy:y1,r:24,fill:"#000",opacity:0,style:"cursor:grab"}));
+
+    /* 数値はすべて 終点 − 始点 から計算して表示 */
+    var d1 = ex - sx, d2 = ey - sy;
+    comp.textContent = "(" + num(d1) + ", " + num(d2) + ")";
+    var sq = d1*d1 + d2*d2, r = Math.sqrt(sq);
+    norm.textContent = (Math.abs(r - Math.round(r)) < 1e-9) ? String(Math.round(r)) : "√" + Math.round(sq);
+    var nA = atO ? "O" : "A", nB = atO ? "P" : "B";
+    pts.textContent = "始点 " + nA + "(" + num(sx) + ", " + num(sy) + ")　終点 " + nB + "(" + num(ex) + ", " + num(ey) + ")";
+    diff.innerHTML = '<span class="ar">' + nA + nB + '</span> = 終点 − 始点 = (' +
+      num(ex) + "−" + par(sx) + ", " + num(ey) + "−" + par(sy) + ") = (" + num(d1) + ", " + num(d2) + ")";
+  }
+
+  /* ---- ドラッグ（向きと長さを保ったまま平行移動、格子点にそろえる） ---- */
+  function toMath(evt){
+    var r = fig.getBoundingClientRect(), k = 360 / r.width;
+    return { x: ((evt.clientX - r.left) * k - OX) / U,
+             y: (OY - (evt.clientY - r.top) * k) / U };
+  }
+  function clamp(v, lo, hi){ return v < lo ? lo : (v > hi ? hi : v); }
+
+  var dragging = false, offx = 0, offy = 0, anim = null;
+  fig.addEventListener("pointerdown", function(e){
+    if(e.target.parentNode !== gHit) return;
+    var m = toMath(e);
+    dragging = true; offx = m.x - sx; offy = m.y - sy;
+    anim = null;
+    fig.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  fig.addEventListener("pointermove", function(e){
+    if(!dragging) return;
+    var m = toMath(e);
+    var nx = clamp(Math.round(m.x - offx), -LIM + 1, LIM - A1);
+    var ny = clamp(Math.round(m.y - offy), -LIM + 1, LIM - A2);
+    if(nx !== sx || ny !== sy){ sx = nx; sy = ny; render(); }
+    e.preventDefault();
+  });
+  function end(e){ if(dragging){ dragging = false; try{ fig.releasePointerCapture(e.pointerId); }catch(err){} } }
+  fig.addEventListener("pointerup", end);
+  fig.addEventListener("pointercancel", end);
+
+  /* ---- もどす（切り替わるときだけ動かす） ---- */
+  document.getElementById("reset").addEventListener("click", function(){
+    var x0 = sx, y0 = sy, t0 = null, D = 320;
+    if(x0 === 0 && y0 === 0) return;
+    anim = {};
+    var self = anim;
+    function step(ts){
+      if(anim !== self) return;
+      if(t0 === null) t0 = ts;
+      var p = Math.min(1, (ts - t0) / D), e = p < 0.5 ? 2*p*p : 1 - 2*(1-p)*(1-p);
+      sx = x0 * (1 - e); sy = y0 * (1 - e);
+      render();
+      if(p < 1) requestAnimationFrame(step); else { sx = 0; sy = 0; render(); anim = null; }
+    }
+    requestAnimationFrame(step);
+  });
+
+  /* 確認用（画面には出ない） */
+  window.__setStart = function(x, y){ sx = x; sy = y; render(); };
+
+  render();
+})();
+</script>
+</body>
+</html>

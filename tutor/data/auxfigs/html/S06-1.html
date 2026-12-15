@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>(1,2,3) はどこへ行く矢印か</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN",sans-serif;}
+  .wrap{max-width:480px;margin:0 auto;padding:10px 10px 20px;overflow-x:hidden;}
+  h1{font-size:17px;margin:4px 0 6px;}
+  .pt{font-size:13px;margin:0 0 6px;}
+  svg{width:100%;height:auto;display:block;touch-action:none;}
+  .vals{font-size:15px;margin:4px 2px 4px;letter-spacing:.02em;}
+  .steps{font-size:14px;margin:0 2px 8px;min-height:1.5em;color:#b4231f;}
+  button{width:100%;min-height:44px;font-size:16px;background:#fff;
+    border:2px solid #111;border-radius:8px;color:#111;}
+  button:active{background:#eee;}
+  .hint{font-size:13px;color:#444;margin:8px 2px 0;}
+  i{font-style:italic;}
+</style>
+<div class="wrap">
+  <h1>(1, 2, 3) はどこへ行く矢印か</h1>
+  <p class="pt">見るポイント：<i>x</i>→<i>y</i>→<i>z</i> の順に3回移動すると、ちょうど矢印の先に着く</p>
+  <svg id="sv" viewBox="0 0 360 340" role="img" aria-label="座標空間の立体図"></svg>
+  <div class="vals"><b>a</b> = (1, 2, 3)　‖<b>a</b>‖ = √14</div>
+  <div class="steps" id="steps"></div>
+  <button id="btn">1段すすめる</button>
+  <p class="hint">図をドラッグすると視点が回ります</p>
+</div>
+<script>
+(function(){
+var sv=document.getElementById("sv"), btn=document.getElementById("btn"), stepsEl=document.getElementById("steps");
+var W=360,H=340;
+// 最初の視点：手前に x 軸、右に y 軸、上に z 軸（右手系）
+var az=35*Math.PI/180, el=28*Math.PI/180;
+var step=0, anim=1;   // anim: 現在の段の伸び具合 0..1
+var DARK="#111", BLUE="#1240c4", RED="#b4231f", GRID="#c9c9c9";
+var NS="http://www.w3.org/2000/svg";
+
+var P=[1,2,3];
+var segs=[[[0,0,0],[1,0,0]],[[1,0,0],[1,2,0]],[[1,2,0],[1,2,3]]];
+var segLab=["1","2","3"];
+var stepText=["","<i>x</i> 方向に 1","<i>x</i> 方向に 1 → <i>y</i> 方向に 2","<i>x</i> 方向に 1 → <i>y</i> 方向に 2 → <i>z</i> 方向に 3 で P に着く"];
+var AX=4.7;           // 軸の矢印の長さ（目盛 4 のラベルが矢じりと重ならないように 4 より長く）
+var NORM=Math.sqrt(P[0]*P[0]+P[1]*P[1]+P[2]*P[2]);   // √14（表示と照合用）
+
+// 回転の中心と縮尺は固定（どの向きに回しても図が枠からはみ出さない値を計算で求めてある）
+var CEN=[1.5,1.5,1.5], SC=37, CX=W/2, CY=H/2+4;
+function raw(p){
+  var ct=Math.cos(az),st=Math.sin(az),cf=Math.cos(el),sf=Math.sin(el);
+  var sx=p[0]*(-st)+p[1]*ct;
+  var sy=p[0]*(-sf*ct)+p[1]*(-sf*st)+p[2]*cf;
+  return [sx,-sy];
+}
+var c0;
+function pr(p){var q=raw(p);return [CX+(q[0]-c0[0])*SC, CY+(q[1]-c0[1])*SC];}
+function lerp(a,b,t){return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];}
+
+function el2(n,at){var e=document.createElementNS(NS,n);
+  for(var k in at)e.setAttribute(k,at[k]); return e;}
+function line(g,a,b,col,w,dash){
+  var A=pr(a),B=pr(b);
+  var o={x1:A[0],y1:A[1],x2:B[0],y2:B[1],stroke:col,"stroke-width":w,"stroke-linecap":"round"};
+  if(dash)o["stroke-dasharray"]=dash;
+  g.appendChild(el2("line",o)); obst(A,B);
+}
+function arrow(g,a,b,col,w,head){
+  var A=pr(a),B=pr(b);
+  var dx=B[0]-A[0],dy=B[1]-A[1],L=Math.hypot(dx,dy); if(L<1e-6)return;
+  dx/=L;dy/=L;
+  var bx=B[0]-dx*head, by=B[1]-dy*head;
+  g.appendChild(el2("line",{x1:A[0],y1:A[1],x2:bx+dx,y2:by+dy,stroke:col,"stroke-width":w}));
+  var nx=-dy,ny=dx,hw=head*0.42;
+  g.appendChild(el2("polygon",{points:B[0]+","+B[1]+" "+(bx+nx*hw)+","+(by+ny*hw)+" "+(bx-nx*hw)+","+(by-ny*hw),fill:col}));
+  obst(A,B);
+}
+
+// ---- ラベル配置：線やほかのラベルと重ならない候補を選ぶ ----
+var placed=[], gLab;
+function obst(A,B){
+  var n=Math.max(1,Math.ceil(Math.hypot(B[0]-A[0],B[1]-A[1])/4));
+  for(var i=0;i<=n;i++){var t=i/n,x=A[0]+(B[0]-A[0])*t,y=A[1]+(B[1]-A[1])*t;placed.push({x0:x-2,x1:x+2,y0:y-2,y1:y+2});}
+}
+function hit(a,b){return a.x0<b.x1+1.5&&b.x0<a.x1+1.5&&a.y0<b.y1+1.5&&b.y0<a.y1+1.5;}
+function label(s,candFn,col,size,weight,style,optional){
+  var t=el2("text",{x:0,y:0,fill:col,"font-size":size,"text-anchor":"middle","font-family":"system-ui,sans-serif"});
+  if(weight)t.setAttribute("font-weight",weight);
+  if(style)t.setAttribute("font-style",style);
+  t.appendChild(document.createTextNode(s)); gLab.appendChild(t);
+  var bb=t.getBBox(), w=bb.width, h=bb.height-2, cy0=bb.y+bb.height/2;
+  var cands=candFn(w,h);
+  for(var i=0;i<cands.length;i++){
+    var c=cands[i], b={x0:c[0]-w/2,x1:c[0]+w/2,y0:c[1]-h/2,y1:c[1]+h/2};
+    var ok=b.x0>=1&&b.x1<=W-1&&b.y0>=1&&b.y1<=H-1;
+    for(var j=0;ok&&j<placed.length;j++) if(hit(b,placed[j])) ok=false;
+    if(ok||(i===cands.length-1&&!optional)){t.setAttribute("x",c[0]);t.setAttribute("y",c[1]-cy0);placed.push(b);return;}
+  }
+  gLab.removeChild(t);   // 目盛の数字は、置く場所がなければ出さない
+}
+// 点 Q のまわり：好みの向き pref から順に 12 方向、距離を少しずつ広げる
+function around(Q,pref,gap){
+  return function(w,h){
+    var out=[], base=Math.atan2(pref[1],pref[0]); if(!isFinite(base))base=0;
+    var ord=[0,1,-1,2,-2,3,-3,4,-4,5,-5,6];
+    [0,6,12,20,30].forEach(function(r){ ord.forEach(function(k){
+      var th=base+k*Math.PI/6, ux=Math.cos(th), uy=Math.sin(th);
+      var d=gap+r+Math.min(Math.abs(ux)>1e-6?w/2/Math.abs(ux):1e9, Math.abs(uy)>1e-6?h/2/Math.abs(uy):1e9);
+      out.push([Q[0]+ux*d,Q[1]+uy*d]);
+    }); });
+    return out;
+  };
+}
+function away(Q){var C=pr(CEN);return [Q[0]-C[0],Q[1]-C[1]];}
+
+function draw(){
+  c0=raw(CEN);
+  while(sv.firstChild)sv.removeChild(sv.firstChild);
+  placed=[];
+  var g=el2("g",{}); gLab=el2("g",{});
+  sv.appendChild(g); sv.appendChild(gLab);
+
+  // xy 平面の方眼
+  for(var i=0;i<=4;i++){
+    var A=pr([i,0,0]),B=pr([i,4,0]),C=pr([0,i,0]),D=pr([4,i,0]);
+    g.appendChild(el2("line",{x1:A[0],y1:A[1],x2:B[0],y2:B[1],stroke:GRID,"stroke-width":1}));
+    g.appendChild(el2("line",{x1:C[0],y1:C[1],x2:D[0],y2:D[1],stroke:GRID,"stroke-width":1}));
+  }
+  // 階段状の経路（点線）
+  var stepEnds=[];
+  for(var s=0;s<step;s++){
+    var a=segs[s][0], b=segs[s][1];
+    var t=(s===step-1)?anim:1;
+    var e=lerp(a,b,t);
+    line(g,a,e,RED,3.5,"7 5");
+    var E=pr(e);
+    g.appendChild(el2("circle",{cx:E[0],cy:E[1],r:3.5,fill:RED}));
+    stepEnds.push([s,a,e,t]);
+  }
+  // 座標軸
+  var axes=[[AX,0,0],[0,AX,0],[0,0,AX]];
+  axes.forEach(function(p){arrow(g,[0,0,0],p,DARK,1.8,10);});
+  // ベクトル a（太い矢印）
+  arrow(g,[0,0,0],P,BLUE,4.5,14);
+  var qp=pr(P);
+  if(step===3 && anim>=1){
+    g.appendChild(el2("circle",{cx:qp[0],cy:qp[1],r:8,fill:"none",stroke:RED,"stroke-width":2}));
+  }
+  var O=pr([0,0,0]);
+  placed.push({x0:O[0]-3,x1:O[0]+3,y0:O[1]-3,y1:O[1]+3});
+  placed.push({x0:qp[0]-10,x1:qp[0]+10,y0:qp[1]-10,y1:qp[1]+10});   // P の印
+
+  // 目盛（点）と目盛の数字：軸に垂直な向き（図の中心から遠い側）へずらす
+  var names=["x","y","z"];
+  for(var j=0;j<3;j++){
+    var T=pr(axes[j]), dx=T[0]-O[0], dy=T[1]-O[1], L=Math.hypot(dx,dy)||1; dx/=L; dy/=L;
+    var n=[-dy,dx], C=pr(CEN), M=pr(lerp([0,0,0],axes[j],0.5));
+    if(n[0]*(M[0]-C[0])+n[1]*(M[1]-C[1])<0) n=[dy,-dx];
+    for(var k=1;k<=4;k++){
+      var u=[0,0,0]; u[j]=k; var q=pr(u);
+      g.appendChild(el2("circle",{cx:q[0],cy:q[1],r:2,fill:DARK}));
+    }
+    // 軸の名前：矢じりの先
+    label(names[j],around(T,[dx,dy],3),DARK,16,null,"italic");
+  }
+  label("P(1, 2, 3)",around(qp,away(qp),6),BLUE,14,"600");
+  var la=pr(lerp([0,0,0],P,0.5)), d=[qp[0]-O[0],qp[1]-O[1]];
+  label("a",around(la,[d[1],-d[0]],4),BLUE,17,"700");
+  // 段の移動量
+  stepEnds.forEach(function(it){
+    if(it[3]<0.55) return;
+    var A=pr(it[1]), B=pr(it[2]), mid=[(A[0]+B[0])/2,(A[1]+B[1])/2];
+    // 目盛の数字と反対側へ：1段目は +y 側、2段目は +x 側（手前）、3段目は +y 側（右）
+    var wm=lerp(it[1],it[2],0.5), wp=[[0,1,0],[1,0,0],[0,1,0]][it[0]];
+    var Q=pr([wm[0]+wp[0]*0.4,wm[1]+wp[1]*0.4,wm[2]+wp[2]*0.4]);
+    label(segLab[it[0]],around(mid,[Q[0]-mid[0],Q[1]-mid[1]],4),RED,15,"700");
+  });
+  label("O",around(O,away(O),4),DARK,14);
+  for(var j2=0;j2<3;j2++){
+    var T2=pr(axes[j2]), ex=T2[0]-O[0], ey=T2[1]-O[1], L2=Math.hypot(ex,ey)||1; ex/=L2; ey/=L2;
+    var n2=[-ey,ex], C2=pr(CEN), M2=pr(lerp([0,0,0],axes[j2],0.5));
+    if(n2[0]*(M2[0]-C2[0])+n2[1]*(M2[1]-C2[1])<0) n2=[ey,-ex];
+    for(var k2=1;k2<=4;k2++){
+      var u2=[0,0,0]; u2[j2]=k2; var q2=pr(u2);
+      label(String(k2),around(q2,n2,4),DARK,13,null,null,true);
+    }
+  }
+}
+
+var raf=null;
+function run(){
+  var t0=null;
+  if(raf)cancelAnimationFrame(raf);
+  function fr(ts){
+    if(t0===null)t0=ts;
+    anim=Math.min(1,(ts-t0)/480);
+    draw();
+    if(anim<1)raf=requestAnimationFrame(fr); else raf=null;
+  }
+  raf=requestAnimationFrame(fr);
+}
+function ui(){
+  stepsEl.innerHTML=stepText[step];
+  btn.textContent=(step>=3)?"最初にもどす":"1段すすめる";
+}
+btn.addEventListener("click",function(){
+  if(step>=3){step=0;anim=1;draw();}
+  else{step++;anim=0;run();}
+  ui();
+});
+
+// ドラッグで視点回転（縮尺と中心は固定）
+var drag=false,px=0,py=0;
+sv.addEventListener("pointerdown",function(e){drag=true;px=e.clientX;py=e.clientY;sv.setPointerCapture(e.pointerId);});
+sv.addEventListener("pointermove",function(e){
+  if(!drag)return;
+  az+=(e.clientX-px)*0.009;
+  el+=(e.clientY-py)*0.007;
+  if(el<0.09)el=0.09; if(el>1.35)el=1.35;
+  px=e.clientX;py=e.clientY;
+  draw();
+});
+sv.addEventListener("pointerup",function(){drag=false;});
+sv.addEventListener("pointercancel",function(){drag=false;});
+
+window.__view=function(a,e,s){az=a*Math.PI/180;el=e*Math.PI/180;if(s!==undefined){step=s;anim=1;ui();}draw();};  // 確認用
+ui();
+draw();
+})();
+</script>
+</html>

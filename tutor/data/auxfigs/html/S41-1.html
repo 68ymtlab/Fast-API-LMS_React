@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2焦点からの距離の和は一定</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:420px;margin:0 auto;padding:10px 12px 24px;box-sizing:border-box;}
+  h1{font-size:18px;margin:4px 0 2px;}
+  .pt{font-size:13px;margin:0 0 8px;}
+  svg{width:100%;height:auto;display:block;touch-action:none;}
+  .hint{font-size:12px;color:#444;margin:2px 0 0;}
+  .vals{margin-top:6px;font-size:15px;line-height:1.7;}
+  .sum{font-size:26px;font-weight:bold;margin-top:2px;}
+  .eq{font-size:15px;margin-top:2px;}
+  .btn{margin-top:10px;height:44px;min-width:140px;font-size:15px;
+    background:#fff;color:#111;border:2px solid #111;border-radius:6px;}
+  .num{font-variant-numeric:tabular-nums;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>2焦点からの距離の和は一定</h1>
+  <p class="pt">見るポイント：どこへ動かしても PF' + PF = 6（= 2a）のまま</p>
+
+  <svg id="fig" viewBox="0 0 360 296" role="img" aria-label="楕円と2焦点からの距離">
+    <g id="grid" stroke="#d0d0d0" stroke-width="1"></g>
+    <g id="axes" stroke="#111" stroke-width="1.5"></g>
+    <path id="ell" fill="none" stroke="#111" stroke-width="2.2"/>
+    <line id="s1" stroke="#c00000" stroke-width="2.6" stroke-dasharray="8 5"/>
+    <line id="s2" stroke="#c00000" stroke-width="2.6"/>
+    <g id="dots"></g>
+    <circle id="P" r="7" fill="#c00000"/>
+    <circle id="Phit" r="24" fill="transparent" style="cursor:grab"/>
+    <g id="labs"></g>
+  </svg>
+  <p class="hint">赤い点 P をドラッグ（楕円の上を動きます）</p>
+
+  <div class="vals">
+    <div>PF' = <span id="d1" class="num"></span>　　PF = <span id="d2" class="num"></span></div>
+    <div class="sum">PF' + PF = <span id="ds" class="num"></span></div>
+    <div class="eq">x²/9 + y²/5 = 1</div>
+  </div>
+  <button id="reset" class="btn">はじめの位置へ</button>
+</div>
+
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  var A=3, B=Math.sqrt(5), C=2;                 // 例題B.2：a=3, c=2, b=√(a²−c²)=√5
+  var S=32, OX=180, OY=148, VBW=360, VBH=296;
+  function X(x){return OX+x*S;}
+  function Y(y){return OY-y*S;}
+  function el(n,a){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);return e;}
+  function txt(s,c,sz){var t=el('text',{fill:c||'#111','font-size':sz||14});t.textContent=s;return t;}
+
+  // ---- ラベル配置（線・点・他のラベルと重ならない候補を選ぶ）----
+  function Placer(){this.obs=[];this.boxes=[];}
+  Placer.prototype.line=function(pts){
+    for(var i=1;i<pts.length;i++){var a=pts[i-1],b=pts[i],dx=b[0]-a[0],dy=b[1]-a[1],
+      n=Math.max(1,Math.ceil(Math.sqrt(dx*dx+dy*dy)/2));
+      for(var k=0;k<=n;k++)this.obs.push([a[0]+dx*k/n,a[1]+dy*k/n]);}
+  };
+  Placer.prototype.dot=function(x,y,r){this.boxes.push({x:x-r,y:y-r,w:2*r,h:2*r});};
+  Placer.prototype.score=function(r){
+    var s=0;
+    if(r.x<2||r.y<2||r.x+r.w>VBW-2||r.y+r.h>VBH-2)s+=1e4;
+    for(var i=0;i<this.boxes.length;i++){var q=this.boxes[i];
+      if(r.x<q.x+q.w&&q.x<r.x+r.w&&r.y<q.y+q.h&&q.y<r.y+r.h)s+=1e3;}
+    for(var j=0;j<this.obs.length;j++){var o=this.obs[j];
+      if(o[0]>r.x&&o[0]<r.x+r.w&&o[1]>r.y&&o[1]<r.y+r.h)s+=1;}
+    return s;
+  };
+  function setPos(t,c){t.setAttribute('x',c[0]);t.setAttribute('y',c[1]);t.setAttribute('text-anchor',c[2]||'start');
+    var ts=t.getElementsByTagName('tspan');for(var i=0;i<ts.length;i++)ts[i].setAttribute('x',c[0]);}
+  function txt2(a,b,c,sz){var t=el('text',{fill:c||'#111','font-size':sz||14}),t1=el('tspan',{}),t2=el('tspan',{dy:'1.2em'});
+    t1.textContent=a;t2.textContent=b;t.appendChild(t1);t.appendChild(t2);return t;}
+  function rectOf(t,pad){var b=t.getBBox();return {x:b.x-pad,y:b.y-pad,w:b.width+2*pad,h:b.height+2*pad};}
+  Placer.prototype.put=function(t,cands){
+    var best=cands[0],bs=1e9,br=null;
+    for(var i=0;i<cands.length;i++){setPos(t,cands[i]);var r=rectOf(t,2),s=this.score(r);
+      if(s<bs){bs=s;best=cands[i];br=r;} if(s===0)break;}
+    setPos(t,best);this.boxes.push(br);
+  };
+  function ring(cx,cy,r,px,py){                 // (px,py) の向きに近い順
+    var out=[];
+    for(var i=0;i<16;i++){var a=i*Math.PI/8,c=Math.cos(a),s=Math.sin(a);
+      out.push({k:(px||py)?-(c*px+s*py):i,v:[cx+c*r,cy+s*r+5,c>0.3?'start':(c<-0.3?'end':'middle')]});}
+    out.sort(function(u,w){return u.k-w.k;});
+    return out.map(function(u){return u.v;});
+  }
+
+  // 方眼・軸
+  var g=document.getElementById('grid'), gs='';
+  for(var i=-5;i<=5;i++) gs+='<line x1="'+X(i)+'" y1="'+Y(4)+'" x2="'+X(i)+'" y2="'+Y(-4)+'"/>';
+  for(var j=-4;j<=4;j++) gs+='<line x1="'+X(-5)+'" y1="'+Y(j)+'" x2="'+X(5)+'" y2="'+Y(j)+'"/>';
+  g.innerHTML=gs;
+  document.getElementById('axes').innerHTML=
+    '<line x1="'+X(-5)+'" y1="'+Y(0)+'" x2="'+X(5)+'" y2="'+Y(0)+'"/>'+
+    '<line x1="'+X(0)+'" y1="'+Y(4)+'" x2="'+X(0)+'" y2="'+Y(-4)+'"/>';
+
+  // 楕円 x²/9 + y²/5 = 1
+  var ept=[], ed='';
+  for(var k=0;k<=240;k++){var tt=2*Math.PI*k/240, ex=X(A*Math.cos(tt)), ey=Y(B*Math.sin(tt));
+    ept.push([ex,ey]); ed+=(k?'L':'M')+ex.toFixed(2)+' '+ey.toFixed(2);}
+  document.getElementById('ell').setAttribute('d',ed+'Z');
+
+  // 焦点（黒）と切片（小さい点）
+  document.getElementById('dots').innerHTML=
+    '<circle cx="'+X(-C)+'" cy="'+Y(0)+'" r="5" fill="#111"/>'+
+    '<circle cx="'+X(C)+'" cy="'+Y(0)+'" r="5" fill="#111"/>'+
+    '<circle cx="'+X(A)+'" cy="'+Y(0)+'" r="3.5" fill="#111"/>'+
+    '<circle cx="'+X(-A)+'" cy="'+Y(0)+'" r="3.5" fill="#111"/>'+
+    '<circle cx="'+X(0)+'" cy="'+Y(B)+'" r="3.5" fill="#111"/>'+
+    '<circle cx="'+X(0)+'" cy="'+Y(-B)+'" r="3.5" fill="#111"/>';
+
+  var svg=document.getElementById('fig');
+  var P=document.getElementById('P'), Phit=document.getElementById('Phit');
+  var s1=document.getElementById('s1'), s2=document.getElementById('s2');
+  var gL=document.getElementById('labs');
+  var d1=document.getElementById('d1'), d2=document.getElementById('d2'), ds=document.getElementById('ds');
+  var T0=0.9, t=T0;
+
+  function segLabel(pl,label,ax,ay,bx,by){
+    var dx=bx-ax, dy=by-ay, L=Math.sqrt(dx*dx+dy*dy)||1, nx=-dy/L, ny=dx/L, c=[];
+    [0.5,0.38,0.62,0.25,0.75].forEach(function(f){
+      [14,-14,24,-24].forEach(function(o){
+        c.push([ax+dx*f+nx*o, ay+dy*f+ny*o+5, (o*nx>4)?'start':((o*nx<-4)?'end':'middle')]);
+      });
+    });
+    c=c.concat(ring(ax+dx/2,ay+dy/2,32)).concat(ring(ax+dx/2,ay+dy/2,44));
+    var t=txt(label,'#c00000',15); gL.appendChild(t); pl.put(t,c);
+  }
+
+  function draw(){
+    var px=A*Math.cos(t), py=B*Math.sin(t);
+    var r1=Math.sqrt((px+C)*(px+C)+py*py);   // PF'
+    var r2=Math.sqrt((px-C)*(px-C)+py*py);   // PF
+    var X0=X(px), Y0=Y(py);
+
+    s1.setAttribute('x1',X(-C)); s1.setAttribute('y1',Y(0)); s1.setAttribute('x2',X0); s1.setAttribute('y2',Y0);
+    s2.setAttribute('x1',X(C));  s2.setAttribute('y1',Y(0)); s2.setAttribute('x2',X0); s2.setAttribute('y2',Y0);
+    P.setAttribute('cx',X0); P.setAttribute('cy',Y0);
+    Phit.setAttribute('cx',X0); Phit.setAttribute('cy',Y0);
+
+    // ラベル
+    while(gL.firstChild)gL.removeChild(gL.firstChild);
+    var pl=new Placer();
+    pl.line(ept);
+    pl.line([[X(-5),Y(0)],[X(5),Y(0)]]); pl.line([[X(0),Y(4)],[X(0),Y(-4)]]);
+    pl.line([[X(-C),Y(0)],[X0,Y0]]); pl.line([[X(C),Y(0)],[X0,Y0]]);
+    pl.dot(X0,Y0,9); pl.dot(X(C),Y(0),6); pl.dot(X(-C),Y(0),6);
+    pl.dot(X(A),Y(0),5); pl.dot(X(-A),Y(0),5); pl.dot(X(0),Y(B),5); pl.dot(X(0),Y(-B),5);
+
+    // P は楕円の外側に
+    var ox=px/A, oy=py/B, on=Math.sqrt(ox*ox+oy*oy)||1; ox/=on; oy/=on;
+    var tp=txt('P','#c00000',16); gL.appendChild(tp);
+    pl.put(tp,ring(X0,Y0,18,ox,-oy).concat(ring(X0,Y0,30,ox,-oy)));
+
+    // 焦点の名前（P と反対側を優先）。F には c=2 を添える
+    function focusCands(fx,h){
+      var dn=[Y(0)+22], up=[Y(0)-12-h], c=[], ys=(py>=0)?dn.concat(up):up.concat(dn);
+      ys.forEach(function(yy){[[0,'middle'],[-14,'start'],[14,'end'],[-24,'start'],[24,'end'],[8,'start'],[-8,'end']].forEach(function(o){
+        c.push([fx+o[0],yy,o[1]]);});});
+      return c;
+    }
+    var tF=txt2('F(2, 0)','c=2','#111',13); gL.appendChild(tF); pl.put(tF,focusCands(X(C),16));
+    var tF2=txt("F'(−2, 0)",'#111',13); gL.appendChild(tF2); pl.put(tF2,focusCands(X(-C),0));
+
+    segLabel(pl,"PF'",X(-C),Y(0),X0,Y0);
+    segLabel(pl,'PF',X(C),Y(0),X0,Y0);
+
+    // a, b, c（軸の上に小さく）
+    var ta=txt('a=3','#111',14); gL.appendChild(ta);
+    pl.put(ta,[[X(A)+6,Y(0)-8,'start'],[X(A)+6,Y(0)+19,'start'],[X(A)+30,Y(0)-7,'start'],[X(A)+30,Y(0)+19,'start']]);
+    var tb=txt('b=√5','#111',14); gL.appendChild(tb);
+    pl.put(tb,[[X(0)+6,Y(B)-8,'start'],[X(0)-6,Y(B)-8,'end'],[X(0)+6,Y(B)-22,'start'],[X(0)-6,Y(B)-22,'end'],
+               [X(0)+6,Y(-B)+20,'start'],[X(0)-6,Y(-B)+20,'end']]);
+    var tx=txt('x','#111',14); gL.appendChild(tx); pl.put(tx,[[X(5)-3,Y(0)-7,'end'],[X(5)-3,Y(0)+19,'end']]);
+    var ty=txt('y','#111',14); gL.appendChild(ty); pl.put(ty,[[X(0)+7,Y(4)+14,'start'],[X(0)-7,Y(4)+14,'end']]);
+
+    d1.textContent=r1.toFixed(2);
+    d2.textContent=r2.toFixed(2);
+    ds.textContent=(r1+r2).toFixed(2);
+  }
+
+  function toUser(e){
+    var r=svg.getBoundingClientRect(), k=VBW/r.width;
+    return {x:((e.clientX-r.left)*k-OX)/S, y:(OY-(e.clientY-r.top)*k)/S};
+  }
+  var dragging=false;
+  function moveTo(e){ var u=toUser(e); t=Math.atan2(u.y/B, u.x/A); draw(); }
+  svg.addEventListener('pointerdown',function(e){
+    dragging=true; try{svg.setPointerCapture(e.pointerId);}catch(err){}
+    moveTo(e); e.preventDefault();
+  });
+  svg.addEventListener('pointermove',function(e){ if(!dragging)return; moveTo(e); e.preventDefault(); });
+  svg.addEventListener('pointerup',function(){dragging=false;});
+  svg.addEventListener('pointercancel',function(){dragging=false;});
+
+  document.getElementById('reset').addEventListener('click',function(){ t=T0; draw(); });
+
+  draw();
+})();
+</script>
+</body>
+</html>

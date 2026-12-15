@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>a−b は BA</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:420px;margin:0 auto;padding:10px 10px 18px;box-sizing:border-box;overflow-x:hidden;}
+  h1{font-size:17px;margin:4px 0 4px;font-weight:700;}
+  .point{font-size:13px;margin:0 0 6px;line-height:1.5;}
+  .hint{font-size:13px;margin:0 0 2px;}
+  svg{display:block;width:100%;height:auto;touch-action:none;}
+  .ctrl{margin-top:6px;}
+  button{font-size:14px;min-height:44px;padding:0 14px;width:100%;
+    background:#fff;color:#111;border:2px solid #111;border-radius:6px;}
+  .readout{margin-top:10px;font-size:14px;line-height:2;}
+  .readout b{font-weight:700;}
+  .ca{color:#1a56b0;} .cb{color:#b03a0f;} .cd{color:#111;}
+  .dotgroup{transition:opacity .35s ease;}
+  text{font-family:inherit;}
+  /* 有向線分の記号（文字の上に右向き矢印） */
+  .ar{position:relative;display:inline-block;padding-top:5px;line-height:1;}
+  .ar::before{content:"";position:absolute;left:0;right:3px;top:2px;border-top:1.3px solid currentColor;}
+  .ar::after{content:"";position:absolute;right:0;top:-0.5px;border-left:5px solid currentColor;
+             border-top:3px solid transparent;border-bottom:3px solid transparent;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><b>a</b>−<b>b</b> は <span class="ar">BA</span></h1>
+  <p class="point">見るポイント：B から A へ向く矢印が <b>a</b>−<b>b</b> ：引く方が始点</p>
+  <p class="hint">点 A・B は指でドラッグして動かせます</p>
+
+  <svg id="fig" viewBox="0 0 340 344" role="img" aria-label="ベクトルの差の図">
+    <g id="grid"></g>
+    <g id="dots" class="dotgroup"></g>
+    <g id="main"></g>
+    <g id="labs"></g>
+  </svg>
+
+  <div class="ctrl">
+    <button id="tog" type="button">経路（−b の後に a）を隠す</button>
+  </div>
+
+  <div class="readout">
+    <div class="ca"><b>a</b> = <span class="ar">OA</span> = <span id="va"></span>（細い実線）</div>
+    <div class="cb"><b>b</b> = <span class="ar">OB</span> = <span id="vb"></span>（破線）</div>
+    <div class="cd"><b>a</b>−<b>b</b> = <span class="ar">BA</span> = <span id="vd"></span>（太い実線）</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var S=30, CX=170, CY=172, R=5;
+  var CA="#1a56b0", CB="#b03a0f", CD="#111";
+  var A={x:3,y:1}, B={x:1,y:3};
+  var showPath=true, drag=null;
+  var NS="http://www.w3.org/2000/svg";
+
+  var svg=document.getElementById("fig");
+  var gGrid=document.getElementById("grid");
+  var gDots=document.getElementById("dots");
+  var gMain=document.getElementById("main");
+  var gLabs=document.getElementById("labs");
+
+  function sx(u){return CX+u*S;}
+  function sy(v){return CY-v*S;}
+  function num(v){return v<0?"−"+(-v):String(v);}
+  function par(v){return v<0?"("+num(v)+")":num(v);}
+
+  /* ---- 方眼と軸（1回だけ） ---- */
+  var fixedBoxes=[];
+  (function(){
+    var s=[];
+    for(var i=-R;i<=R;i++){
+      s.push('<line x1="'+sx(i)+'" y1="'+sy(-R)+'" x2="'+sx(i)+'" y2="'+sy(R)+'" stroke="#d8d8d8" stroke-width="1"/>');
+      s.push('<line x1="'+sx(-R)+'" y1="'+sy(i)+'" x2="'+sx(R)+'" y2="'+sy(i)+'" stroke="#d8d8d8" stroke-width="1"/>');
+    }
+    s.push('<line x1="'+sx(-R)+'" y1="'+sy(0)+'" x2="'+sx(R)+'" y2="'+sy(0)+'" stroke="#8a8a8a" stroke-width="1.6"/>');
+    s.push('<line x1="'+sx(0)+'" y1="'+sy(-R)+'" x2="'+sx(0)+'" y2="'+sy(R)+'" stroke="#8a8a8a" stroke-width="1.6"/>');
+    s.push('<text x="'+(sx(R)+6)+'" y="'+(sy(0)+5)+'" font-size="14" font-style="italic" fill="#555">x</text>');
+    s.push('<text x="'+sx(0)+'" y="'+(sy(R)-7)+'" font-size="14" font-style="italic" fill="#555" text-anchor="middle">y</text>');
+    gGrid.innerHTML=s.join("");
+    fixedBoxes.push({x0:sx(R)+4,x1:sx(R)+16,y0:sy(0)-8,y1:sy(0)+7});
+  })();
+
+  /* ---- 矢印（線＋先端の三角形） ---- */
+  function arrow(p,q,color,w,head,dash,op){
+    var dx=q[0]-p[0], dy=q[1]-p[1], L=Math.sqrt(dx*dx+dy*dy);
+    if(L<1) return "";
+    var ux=dx/L, uy=dy/L, h=Math.min(head,L*0.5), hw=h*0.46;
+    var bx=q[0]-ux*h, by=q[1]-uy*h;
+    var out='<line x1="'+p[0]+'" y1="'+p[1]+'" x2="'+(bx+ux)+'" y2="'+(by+uy)+'" stroke="'+color+
+      '" stroke-width="'+w+'" stroke-linecap="butt" opacity="'+op+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+'/>';
+    out+='<polygon points="'+q[0]+','+q[1]+' '+(bx-uy*hw)+','+(by+ux*hw)+' '+(bx+uy*hw)+','+(by-ux*hw)+
+      '" fill="'+color+'" opacity="'+op+'"/>';
+    return out;
+  }
+
+  /* ---- ラベル配置：候補を順に試し、線・他のラベルと重ならない最初の位置に置く ---- */
+  var placed=[];
+  function obstacleSeg(p,q){
+    var n=Math.max(1,Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])/4));
+    for(var i=0;i<=n;i++){var t=i/n,x=p[0]+(q[0]-p[0])*t,y=p[1]+(q[1]-p[1])*t;
+      placed.push({x0:x-2,x1:x+2,y0:y-2,y1:y+2});}
+  }
+  function hit(a,b){return a.x0<b.x1+2&&b.x0<a.x1+2&&a.y0<b.y1+2&&b.y0<a.y1+2;}
+  function putLabel(txt,candFn,color,fs,bold){
+    var t=document.createElementNS(NS,"text");
+    t.setAttribute("x",0); t.setAttribute("y",0);
+    t.setAttribute("font-size",fs); t.setAttribute("font-weight",bold?700:600);
+    t.setAttribute("fill",color); t.setAttribute("text-anchor","middle");
+    t.textContent=txt; gLabs.appendChild(t);
+    var bb0=t.getBBox(), w=bb0.width, h=bb0.height-2, cy0=bb0.y+bb0.height/2;
+    var cands=candFn(w,h), c0=cands[0];
+    /* どれもだめなら、最初の候補のまわりを少しずつ広げて探す */
+    for(var r=10;r<=70;r+=6) for(var k=0;k<16;k++){
+      var th=k*Math.PI/8; cands.push([c0[0]+Math.cos(th)*r, c0[1]+Math.sin(th)*r]);
+    }
+    cands.push(c0);
+    for(var i=0;i<cands.length;i++){
+      var c=cands[i];
+      var b={x0:c[0]-w/2,x1:c[0]+w/2,y0:c[1]-h/2,y1:c[1]+h/2};
+      var ok=b.x0>=2&&b.x1<=338&&b.y0>=2&&b.y1<=342;
+      for(var j=0;ok&&j<placed.length;j++) if(hit(b,placed[j])) ok=false;
+      if(ok||i===cands.length-1){
+        t.setAttribute("x",c[0]); t.setAttribute("y",c[1]-cy0);
+        placed.push(b); return;
+      }
+    }
+  }
+  /* 点 p のまわり 8 方向（pref の向きから近い順）。ラベルの大きさぶん離す */
+  function around(p,pref,gap){
+    return function(w,h){
+      var out=[], base=Math.atan2(pref[1],pref[0]);
+      if(!isFinite(base)) base=-Math.PI/2;
+      var order=[0,1,-1,2,-2,3,-3,4];
+      for(var r=0;r<3;r++) order.forEach(function(k){
+        var th=base+k*Math.PI/4, ux=Math.cos(th), uy=Math.sin(th);
+        var dd=gap+r*8+Math.min(Math.abs(ux)>1e-6?w/2/Math.abs(ux):1e9, Math.abs(uy)>1e-6?h/2/Math.abs(uy):1e9);
+        out.push([p[0]+ux*dd,p[1]+uy*dd]);
+      });
+      return out;
+    };
+  }
+  /* 線分 p→q の横（side=+1 は進行方向の右、数学座標で）に、いくつかの位置で並べる */
+  function along(p,q,sides,gap){
+    return function(w,h){
+      var dx=q[0]-p[0],dy=q[1]-p[1],L=Math.hypot(dx,dy),out=[];
+      if(L<1) return around(p,[0,-1],gap)(w,h);
+      var nx=-dy/L, ny=dx/L;
+      var d=gap+Math.abs(nx)*w/2+Math.abs(ny)*h/2;
+      sides.forEach(function(s){
+        [0,8,14,22].forEach(function(extra){
+          [0.5,0.38,0.62,0.27,0.73].forEach(function(t){
+            out.push([p[0]+dx*t+nx*s*(d+extra), p[1]+dy*t+ny*s*(d+extra)]);
+          });
+        });
+      });
+      return out;
+    };
+  }
+
+  function render(){
+    var O=[sx(0),sy(0)], a=[sx(A.x),sy(A.y)], b=[sx(B.x),sy(B.y)];
+    var s=[];
+
+    /* 向き：cr>0 なら B は OA の左側（画面座標で） */
+    var cr=A.x*B.y-A.y*B.x, sideB = cr>=0?1:-1;
+    /* 画面上の法線 n(p→q) = (−dy, dx)/L。数学座標で「左」が画面では n の向き */
+    function nrm(p,q){var dx=q[0]-p[0],dy=q[1]-p[1],L=Math.hypot(dx,dy)||1;return [dy/L,-dx/L];}
+
+    /* 補助の経路：B →(−b)→ O →(a)→ A を、主役の矢印から 9px ずらして描く（三角形の外側） */
+    var OFF=9, dsub="";
+    var nb=nrm(O,b), na=nrm(O,a);           /* 数学座標で左向きの法線（画面座標） */
+    var sb=sideB, sa=-sideB;               /* +1 が数学座標で左。OB の外側＝A と反対側、OA の外側＝B と反対側 */
+    var bo1=[b[0]+nb[0]*sb*OFF,b[1]+nb[1]*sb*OFF], bo2=[O[0]+nb[0]*sb*OFF,O[1]+nb[1]*sb*OFF];
+    var oa1=[O[0]+na[0]*sa*OFF,O[1]+na[1]*sa*OFF], oa2=[a[0]+na[0]*sa*OFF,a[1]+na[1]*sa*OFF];
+    dsub+=arrow(bo1,bo2,CB,2.2,11,"2 4",1);
+    dsub+=arrow(oa1,oa2,CA,2.2,11,"2 4",1);
+    gDots.innerHTML=dsub;
+    gDots.style.opacity=showPath?1:0;
+
+    /* 主役：a, b, a−b */
+    s.push(arrow(O,a,CA,2.2,13,null,1));
+    s.push(arrow(O,b,CB,2.2,13,"8 5",1));
+    s.push(arrow(b,a,CD,5,19,null,1));
+
+    /* 点 */
+    s.push('<circle cx="'+O[0]+'" cy="'+O[1]+'" r="3.5" fill="#111"/>');
+    s.push('<circle cx="'+a[0]+'" cy="'+a[1]+'" r="9" fill="#fff" stroke="'+CA+'" stroke-width="2.5"/>');
+    s.push('<circle cx="'+b[0]+'" cy="'+b[1]+'" r="9" fill="#fff" stroke="'+CB+'" stroke-width="2.5" stroke-dasharray="4 3"/>');
+    if(A.x===B.x&&A.y===B.y)
+      s.push('<circle cx="'+a[0]+'" cy="'+a[1]+'" r="5" fill="'+CD+'"/>');
+    gMain.innerHTML=s.join("");
+
+    /* ---- ラベル ---- */
+    gLabs.innerHTML=""; placed=fixedBoxes.slice();
+    obstacleSeg([sx(-R),sy(0)],[sx(R),sy(0)]); obstacleSeg([sx(0),sy(-R)],[sx(0),sy(R)]);
+    obstacleSeg(O,a); obstacleSeg(O,b); obstacleSeg(b,a);
+    if(showPath){obstacleSeg(bo1,bo2); obstacleSeg(oa1,oa2);}
+    placed.push({x0:O[0]-4,x1:O[0]+4,y0:O[1]-4,y1:O[1]+4});
+    [a,b].forEach(function(p){placed.push({x0:p[0]-10,x1:p[0]+10,y0:p[1]-10,y1:p[1]+10});});
+
+    var cen=[(O[0]+a[0]+b[0])/3,(O[1]+a[1]+b[1])/3];
+    function away(p){var v=[p[0]-cen[0],p[1]-cen[1]];return (Math.hypot(v[0],v[1])<1)?[0,-1]:v;}
+    putLabel("A",around(a,away(a),11),CA,15,true);
+    putLabel("B",around(b,away(b),11),CB,15,true);
+    putLabel("O",around(O,away(O),6),"#111",14,true);
+
+    /* a−b：O と反対側。a：B の側（三角形の内側）。b：A の側。−b：経路の外側 */
+    if(!(A.x===B.x&&A.y===B.y)){
+      var nd=nrm(b,a), sd=((O[0]-b[0])*nd[0]+(O[1]-b[1])*nd[1])>0?-1:1;
+      putLabel("a−b",along(b,a,[-sd,sd],6),CD,16,true);
+    } else {
+      putLabel("a−b = 0",around(a,[1,-1],12),CD,15,true);
+    }
+    /* along() の side=+1 は進行方向の右（数学座標）。a・b は三角形の内側、−b は経路のさらに外側 */
+    putLabel("a",along(O,a,[sa,-sa],4),CA,16,false);
+    putLabel("b",along(O,b,[sb,-sb],4),CB,16,false);
+    if(showPath) putLabel("−b",along(b,O,[sb,-sb],OFF+4),CB,16,false);
+
+    document.getElementById("va").textContent="("+num(A.x)+", "+num(A.y)+")";
+    document.getElementById("vb").textContent="("+num(B.x)+", "+num(B.y)+")";
+    document.getElementById("vd").textContent="("+num(A.x)+"−"+par(B.x)+", "+num(A.y)+"−"+par(B.y)+") = ("+num(A.x-B.x)+", "+num(A.y-B.y)+")";
+  }
+
+  /* ---- ドラッグ（格子点にそろえる） ---- */
+  function toLocal(e){
+    var r=svg.getBoundingClientRect();
+    return [(e.clientX-r.left)*(340/r.width),(e.clientY-r.top)*(344/r.height)];
+  }
+  function toUnit(p){
+    var u=Math.round((p[0]-CX)/S), v=Math.round((CY-p[1])/S);
+    return {x:Math.max(-R,Math.min(R,u)),y:Math.max(-R,Math.min(R,v))};
+  }
+  svg.addEventListener("pointerdown",function(e){
+    var p=toLocal(e);
+    var da=Math.hypot(p[0]-sx(A.x),p[1]-sy(A.y));
+    var db=Math.hypot(p[0]-sx(B.x),p[1]-sy(B.y));
+    if(Math.min(da,db)>30) return;
+    drag=(da<=db)?"A":"B";
+    svg.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  svg.addEventListener("pointermove",function(e){
+    if(!drag) return;
+    var u=toUnit(toLocal(e));
+    var t=(drag==="A")?A:B;
+    if(t.x!==u.x||t.y!==u.y){t.x=u.x;t.y=u.y;render();}
+    e.preventDefault();
+  });
+  function end(){drag=null;}
+  svg.addEventListener("pointerup",end);
+  svg.addEventListener("pointercancel",end);
+
+  document.getElementById("tog").addEventListener("click",function(){
+    showPath=!showPath;
+    this.textContent=showPath?"経路（−b の後に a）を隠す":"経路（−b の後に a）を見る";
+    render();
+  });
+
+  /* 確認用（画面には出ない） */
+  window.__set=function(ax,ay,bx,by){A.x=ax;A.y=ay;B.x=bx;B.y=by;render();};
+
+  render();
+})();
+</script>
+</body>
+</html>

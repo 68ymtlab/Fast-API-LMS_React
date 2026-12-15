@@ -1045,6 +1045,16 @@ def get_book_image(path: str, _: str = Depends(_auth)):
     return FileResponse(p)
 
 
+@app.get("/session/aux-figures/{fig_id}")
+def get_aux_figure(fig_id: str, _: str = Depends(_auth)):
+    """補足の図（事前に作って点検した図の HTML）。対応表にある図だけを返す。画面は sandbox の iframe に入れて出す。"""
+    from v2 import auxfig as AX
+    p = AX.html_path(fig_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return FileResponse(p, media_type="text/html; charset=utf-8")
+
+
 # ---- 教員／管理用（LMS backend が教員権限を確認してから呼ぶ） ----
 @app.get("/admin/stats")
 def admin_stats(days: int = Query(default=30, ge=1, le=365), course_id: int | None = None, _: None = Depends(_service_auth)):

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>固有値の符号で楕円か双曲線か</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;padding:12px;background:#fff;color:#1a1a1a;
+       font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  h1{font-size:17px;margin:0 0 6px;font-weight:bold;}
+  .point{font-size:13px;margin:0 0 10px;}
+  .eq{font-size:16px;margin:0 0 4px;font-weight:bold;}
+  .judge{font-size:14px;margin:0 0 4px;}
+  .note{font-size:13px;margin:0 0 8px;color:#0b4ea2;min-height:18px;}
+  .figwrap{width:100%;max-width:460px;margin:0 auto;}
+  svg{width:100%;height:auto;display:block;}
+  .ctrl{max-width:460px;margin:8px auto 0;}
+  .lab{font-size:14px;margin:0 0 2px;}
+  .lab sub{font-size:12px;}
+  input[type=range]{width:100%;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#bbb;border-radius:3px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:44px;border-radius:50%;
+    background:#0b4ea2;border:none;margin-top:-19px;}
+  input[type=range]::-moz-range-track{height:6px;background:#bbb;border-radius:3px;}
+  input[type=range]::-moz-range-thumb{width:44px;height:44px;border-radius:50%;background:#0b4ea2;border:none;}
+  @keyframes flash{from{stroke-width:5}to{stroke-width:2.6}}
+  .flash{animation:flash .5s ease-out 1;}
+</style>
+</head>
+<body>
+
+<h1>固有値の符号で楕円か双曲線か</h1>
+<p class="point">見るポイント：固有値が両方正なら楕円、符号が違えば双曲線</p>
+
+<p class="eq" id="eq"></p>
+<p class="judge" id="judge"></p>
+<p class="note" id="note"></p>
+
+<div class="figwrap">
+<svg id="fig" viewBox="0 0 320 320" role="img" aria-label="曲線のグラフ">
+  <defs><clipPath id="box"><rect x="20" y="20" width="280" height="280"/></clipPath></defs>
+  <g id="grid" stroke="#cccccc" stroke-width="1"></g>
+  <g stroke="#555555" stroke-width="1.6">
+    <line x1="18" y1="160" x2="302" y2="160"/>
+    <line x1="160" y1="302" x2="160" y2="18"/>
+  </g>
+  <g id="axlab" fill="#555555" font-size="13" font-family="sans-serif">
+    <text x="296" y="177">X</text>
+    <text x="167" y="28">Y</text>
+    <text x="60" y="177" text-anchor="middle">−5</text>
+    <text x="260" y="177" text-anchor="middle">5</text>
+    <text x="153" y="65" text-anchor="end">5</text>
+    <text x="153" y="265" text-anchor="end">−5</text>
+  </g>
+  <g id="asy" clip-path="url(#box)" fill="none" stroke="#888" stroke-width="1.3" stroke-dasharray="2 4"></g>
+  <g id="curve" clip-path="url(#box)" fill="none" stroke="#0b4ea2" stroke-width="2.6"></g>
+  <g id="marks"></g>
+</svg>
+</div>
+
+<div class="ctrl">
+  <p class="lab">固有値 λ<sub>1</sub> = <span id="l1v">2</span>　（λ<sub>2</sub> = 8 は固定）</p>
+  <input type="range" id="sl" min="-4" max="8" step="0.5" value="2" aria-label="λ1">
+</div>
+
+<script>
+var S = 20, CX = 160, CY = 160, NS='http://www.w3.org/2000/svg';
+function sx(x){ return CX + S*x; }
+function sy(y){ return CY - S*y; }
+
+/* 方眼 */
+var g = document.getElementById('grid'), gs = '';
+for (var k = -7; k <= 7; k++){
+  gs += '<line x1="'+sx(k)+'" y1="'+sy(-7)+'" x2="'+sx(k)+'" y2="'+sy(7)+'"/>';
+  gs += '<line x1="'+sx(-7)+'" y1="'+sy(k)+'" x2="'+sx(7)+'" y2="'+sy(k)+'"/>';
+}
+g.innerHTML = gs;
+
+var L2 = 8, R = 16;                 // λ1 X² + λ2 Y² = 16, λ2 = 8
+var curve = document.getElementById('curve'), asy = document.getElementById('asy');
+var marks = document.getElementById('marks');
+var eq = document.getElementById('eq'), judge = document.getElementById('judge'), note = document.getElementById('note');
+var sl = document.getElementById('sl'), l1v = document.getElementById('l1v');
+var lastType = null;
+
+function fmt(v){ var s = (Math.round(v) === v) ? String(v) : v.toFixed(1); return s.replace('-', '−'); }
+
+/* ---- ラベル配置（線・他の文字と重ならない候補を選ぶ）---- */
+function Placer(){ this.obs = []; this.boxes = []; }
+Placer.prototype.line = function(pts){
+  for (var i = 1; i < pts.length; i++){
+    var a = pts[i-1], b = pts[i], dx = b[0]-a[0], dy = b[1]-a[1], n = Math.max(1, Math.ceil(Math.sqrt(dx*dx+dy*dy)/2));
+    for (var k = 0; k <= n; k++){ var p = [a[0]+dx*k/n, a[1]+dy*k/n];
+      if (p[0] >= 18 && p[0] <= 302 && p[1] >= 18 && p[1] <= 302) this.obs.push(p); }
+  }
+};
+Placer.prototype.score = function(r){
+  var s = 0;
+  if (r.x < 20 || r.y < 20 || r.x + r.w > 300 || r.y + r.h > 300) s += 1e4;
+  for (var i = 0; i < this.boxes.length; i++){ var q = this.boxes[i];
+    if (r.x < q.x+q.w && q.x < r.x+r.w && r.y < q.y+q.h && q.y < r.y+r.h) s += 1e3; }
+  for (var j = 0; j < this.obs.length; j++){ var o = this.obs[j];
+    if (o[0] > r.x && o[0] < r.x+r.w && o[1] > r.y && o[1] < r.y+r.h) s += 1; }
+  return s;
+};
+
+function curvePts(l1){
+  var out = [], i, x, y, up, dn;
+  if (l1 > 0){                                  /* 楕円 */
+    var a = Math.sqrt(R/l1), b = Math.sqrt(R/L2), p = [];
+    for (i = 0; i <= 240; i++){ var t = 2*Math.PI*i/240; p.push([sx(a*Math.cos(t)), sy(b*Math.sin(t))]); }
+    out.push(p);
+  } else if (l1 === 0){                         /* 2本の平行直線 Y = ±√2 */
+    var c = Math.sqrt(R/L2);
+    out.push([[sx(-7), sy(c)], [sx(7), sy(c)]]);
+    out.push([[sx(-7), sy(-c)], [sx(7), sy(-c)]]);
+  } else {                                      /* 双曲線：Y = ±√((16 − λ1 X²)/8) */
+    up = []; dn = [];
+    for (i = 0; i <= 280; i++){
+      x = -7 + 14*i/280; y = Math.sqrt((R - l1*x*x)/L2);
+      up.push([sx(x), sy(y)]); dn.push([sx(x), sy(-y)]);
+    }
+    out.push(up); out.push(dn);
+  }
+  return out;
+}
+function toD(p){ return p.map(function(q, i){ return (i ? 'L' : 'M') + q[0].toFixed(2) + ' ' + q[1].toFixed(2); }).join(' '); }
+
+function draw(){
+  var l1 = parseFloat(sl.value);
+  l1v.textContent = fmt(l1);
+
+  /* 現在の式 λ1 X² + 8Y² = 16 */
+  var lead = (l1 === 0) ? '' : ((l1 === 1 ? '' : (l1 === -1 ? '−' : fmt(l1))) + 'X² + ');
+  eq.textContent = lead + '8Y² = 16';
+
+  var type;
+  if (l1 > 0){ type = 'e'; judge.textContent = 'λ₁ > 0, λ₂ > 0 ：両方正 → 楕円'; }
+  else if (l1 < 0){ type = 'h'; judge.textContent = 'λ₁ < 0, λ₂ > 0 ：符号が違う → 双曲線'; }
+  else { type = 'l'; judge.textContent = 'λ₁ = 0 ：境目 → 2本の平行直線'; }
+
+  note.textContent = (l1 === 2) ? 'これが例題B.5 の X²/' + fmt(R/l1) + ' + Y²/' + fmt(R/L2) + ' = 1' : '';
+
+  var ps = curvePts(l1), html = '', j;
+  for (j = 0; j < ps.length; j++){
+    html += '<path d="' + toD(ps[j]) + '" stroke-dasharray="' + (type === 'l' ? '7 5' : 'none') + '"/>';
+  }
+  curve.innerHTML = html;
+
+  /* 双曲線の漸近線 Y = ±√(−λ1/8)·X（薄い点線） */
+  var asyPts = [];
+  if (l1 < 0){
+    var m = Math.sqrt(-l1/L2);
+    asyPts = [[[sx(-7), sy(-7*m)], [sx(7), sy(7*m)]], [[sx(-7), sy(7*m)], [sx(7), sy(-7*m)]]];
+  }
+  asy.innerHTML = asyPts.map(function(p){ return '<path d="' + toD(p) + '"/>'; }).join('');
+
+  /* Y 軸との交点 Y = ±√(16/8)（コードで計算） */
+  var c = Math.sqrt(R/L2);
+  marks.innerHTML =
+    '<circle cx="'+sx(0)+'" cy="'+sy(c).toFixed(2)+'" r="4" fill="#1a1a1a"/>' +
+    '<circle cx="'+sx(0)+'" cy="'+sy(-c).toFixed(2)+'" r="4" fill="#1a1a1a"/>';
+  var t = document.createElementNS(NS, 'text');
+  t.setAttribute('font-size', '13'); t.setAttribute('font-family', 'sans-serif'); t.setAttribute('fill', '#1a1a1a');
+  t.setAttribute('stroke', '#fff'); t.setAttribute('stroke-width', '4'); t.setAttribute('paint-order', 'stroke');
+  t.setAttribute('stroke-linejoin', 'round');
+  t.textContent = 'Y軸との交点は動かない';
+  marks.appendChild(t);
+
+  var pl = new Placer();
+  ps.forEach(function(p){ pl.line(p); });
+  asyPts.forEach(function(p){ pl.line(p); });
+  pl.line([[18, 160], [302, 160]]); pl.line([[160, 18], [160, 302]]);
+  [].forEach.call(document.querySelectorAll('#axlab text'), function(e){
+    var b = e.getBBox(); pl.boxes.push({x:b.x-1, y:b.y-1, w:b.width+2, h:b.height+2});
+  });
+  pl.boxes.push({x:sx(0)-5, y:sy(c)-5, w:10, h:10}); pl.boxes.push({x:sx(0)-5, y:sy(-c)-5, w:10, h:10});
+  var cands = [[sx(0)+9, sy(c)-8], [sx(0)+9, sy(c)+18], [sx(0)+9, sy(-c)-8], [sx(0)+9, sy(-c)+20],
+               [sx(0)+9, sy(0)-6], [sx(0)+9, sy(0)+18], [sx(0)+9, sy(c)-20], [sx(0)+9, sy(-c)+32]];
+  var best = cands[0], bs = 1e9;
+  for (j = 0; j < cands.length; j++){
+    t.setAttribute('x', cands[j][0]); t.setAttribute('y', cands[j][1]);
+    var bb = t.getBBox(), sc = pl.score({x:bb.x-2, y:bb.y-2, w:bb.width+4, h:bb.height+4});
+    if (sc < bs){ bs = sc; best = cands[j]; }
+    if (sc === 0) break;
+  }
+  t.setAttribute('x', best[0]); t.setAttribute('y', best[1]);
+
+  if (type !== lastType){
+    curve.classList.remove('flash');
+    void curve.offsetWidth;
+    curve.classList.add('flash');
+    lastType = type;
+  }
+}
+
+sl.addEventListener('input', draw);
+draw();
+</script>
+</body>
+</html>

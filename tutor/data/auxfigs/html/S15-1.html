@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ad-bc が 0 になる瞬間</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:420px;margin:0 auto;padding:10px 10px 18px;box-sizing:border-box;}
+  h1{font-size:18px;margin:4px 0 6px;font-weight:700;}
+  .point{font-size:13px;margin:0 0 8px;line-height:1.4;}
+  .panel{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;margin-bottom:4px;}
+  .par{display:inline-flex;align-items:stretch;}
+  .pl,.pr{width:6px;border:0 solid #111;}
+  .pl{border-left-width:2px;border-radius:10px 0 0 10px / 50% 0 0 50%;}
+  .pr{border-right-width:2px;border-radius:0 10px 10px 0 / 0 50% 50% 0;}
+  .nums{display:grid;grid-template-columns:auto auto;gap:0 12px;padding:2px 4px;
+    font-size:15px;font-weight:700;text-align:right;line-height:1.35;}
+  .c1{color:#1246c8;}
+  .c2{color:#c02020;}
+  .det{font-size:15px;}
+  .det b{font-size:16px;}
+  .leg{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:13px;margin:2px 0 2px;}
+  .leg svg{width:30px;height:12px;display:inline-block;vertical-align:middle;}
+  .note{font-size:12.5px;margin:0 0 2px;color:#333;}
+  .msg{min-height:40px;font-size:14px;font-weight:700;margin:2px 0 4px;line-height:1.45;}
+  #fig{width:100%;height:auto;display:block;touch-action:none;}
+  button{font-size:15px;padding:0 16px;height:44px;min-width:120px;
+    border:1.5px solid #111;background:#fff;color:#111;border-radius:6px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ad&minus;bc が 0 になる瞬間</h1>
+  <p class="point">見るポイント：2本の列ベクトルが重なると |A|=0：面積がつぶれる</p>
+
+  <div class="panel">
+    <span>A =</span>
+    <span class="par"><span class="pl"></span>
+      <span class="nums">
+        <span class="c1" id="na">1</span><span class="c2" id="nb">2</span>
+        <span class="c1" id="nc">3</span><span class="c2" id="nd">4</span>
+      </span><span class="pr"></span></span>
+    <span class="det">|A| = <span id="nexpr">1×4 − 2×3</span> = <b id="ndet">−2</b></span>
+  </div>
+  <div class="leg">
+    <span class="c1"><svg viewBox="0 0 30 12"><line x1="1" y1="6" x2="29" y2="6" stroke="#1246c8" stroke-width="3"/></svg>第1列（固定）</span>
+    <span class="c2"><svg viewBox="0 0 30 12"><line x1="1" y1="6" x2="22" y2="6" stroke="#c02020" stroke-width="2.2"/><circle cx="24" cy="6" r="5" fill="#c02020"/></svg>第2列（●をドラッグ）</span>
+  </div>
+  <p class="note">※ |A| は行列式の記号（絶対値ではないので負にもなる）</p>
+  <p class="msg" id="msg"></p>
+
+  <svg id="fig" viewBox="0 0 360 464" role="img" aria-label="列ベクトルと平行四辺形">
+    <defs>
+      <marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+        <path d="M0,0 L10,5 L0,10 z" fill="#1246c8"/></marker>
+      <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+        <path d="M0,0 L10,5 L0,10 z" fill="#c02020"/></marker>
+      <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="7" height="7" fill="#fff" fill-opacity="0"/>
+        <line x1="0" y1="0" x2="0" y2="7" stroke="#333" stroke-width="2"/></pattern>
+    </defs>
+    <g id="grid"></g>
+    <polygon id="para" points="" stroke="#333" stroke-width="1"/>
+    <line id="s1" stroke="#555" stroke-width="1.4" stroke-dasharray="5 4"/>
+    <line id="s2" stroke="#555" stroke-width="1.4" stroke-dasharray="5 4"/>
+    <line id="v1" stroke="#1246c8" stroke-width="3.4" marker-end="url(#ab)"/>
+    <line id="v2" stroke="#c02020" stroke-width="2.2" marker-end="url(#ar)"/>
+    <circle id="hit" r="18" fill="#c02020" fill-opacity="0.12"/>
+    <circle id="knob" r="7.5" fill="#c02020"/>
+  </svg>
+
+  <div style="text-align:center;margin-top:8px;">
+    <button id="reset">はじめに戻す</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  // 行列は S15 本文の例 (1 2; 3 4)、|A| = -2 を意図して使う（計画書の (2 3; 4 5) は本文にない）。
+  // 表示範囲 -1<=x<=6, -1<=y<=8（細い平行四辺形が見えるよう拡大。4頂点がいつも収まるよう、ドラッグ範囲を制限）
+  var XMIN=-1, XMAX=6, YMIN=-1, YMAX=8, U=46, M=19, MT=28;   // 目盛りと軸名は方眼の外に置く
+  var X=function(u){return M+(u-XMIN)*U;}, Y=function(v){return MT+(YMAX-v)*U;};
+  var A=1, C=3;                        // 第1列 (a,c) = (1,3) 固定（本文の例）
+  var B0=2, D0=4;                      // 第2列 (b,d) = (2,4) の初期値
+  var b=B0, d=D0;
+  var BMIN=XMIN, BMAX=XMAX-A, DMIN=YMIN, DMAX=YMAX-C;   // b∈[-1,5], d∈[-1,5]
+
+  var g="";
+  for(var i=XMIN;i<=XMAX;i++)
+    g+='<line x1="'+X(i)+'" y1="'+Y(YMIN)+'" x2="'+X(i)+'" y2="'+Y(YMAX)+'" stroke="#dcdcdc" stroke-width="1"/>';
+  for(i=YMIN;i<=YMAX;i++)
+    g+='<line x1="'+X(XMIN)+'" y1="'+Y(i)+'" x2="'+X(XMAX)+'" y2="'+Y(i)+'" stroke="#dcdcdc" stroke-width="1"/>';
+  g+='<line x1="'+X(XMIN)+'" y1="'+Y(0)+'" x2="'+X(XMAX)+'" y2="'+Y(0)+'" stroke="#111" stroke-width="1.6"/>';
+  g+='<line x1="'+X(0)+'" y1="'+Y(YMIN)+'" x2="'+X(0)+'" y2="'+Y(YMAX)+'" stroke="#111" stroke-width="1.6"/>';
+  function T(x,y,s,anc){return '<text x="'+x+'" y="'+y+'" font-size="14" fill="#111" text-anchor="'+anc+
+    '" stroke="#fff" stroke-width="3" paint-order="stroke">'+s+'</text>';}
+  g+=T(X(XMAX)+5,Y(0)+5,"x","start");
+  g+=T(X(0),Y(YMAX)-8,"y","middle");
+  g+=T(X(1),Y(YMIN)+16,"1","middle");
+  g+=T(X(XMIN)-4,Y(1)+5,"1","end");
+  g+='<text id="olab" font-size="14" fill="#111" text-anchor="middle" stroke="#fff" stroke-width="3" paint-order="stroke">O</text>';
+  document.getElementById("grid").innerHTML=g;
+
+  var E={};
+  ["para","s1","s2","v1","v2","hit","knob"].forEach(function(k){E[k]=document.getElementById(k);});
+  var nb=document.getElementById("nb"), nd=document.getElementById("nd"),
+      nde=document.getElementById("ndet"), nex=document.getElementById("nexpr"),
+      msg=document.getElementById("msg");
+
+  function fmt(v){
+    if(Math.abs(v)<1e-9) v=0;
+    return (Math.round(v*100)/100).toString().replace("-","−");
+  }
+  function par(v){ return v<0 ? "("+fmt(v)+")" : fmt(v); }
+  function set(el,k,v){ el.setAttribute(k,v); }
+
+  function draw(){
+    var det=A*d-b*C;                   // |A| = ad - bc
+    nb.textContent=fmt(b); nd.textContent=fmt(d);
+    nex.textContent=fmt(A)+"×"+par(d)+" − "+par(b)+"×"+fmt(C);
+    nde.textContent=fmt(det);
+    if(Math.abs(det)<1e-9){
+      msg.innerHTML="面積 = 0（平行四辺形がつぶれた）<br>|A| = 0 のとき 逆行列は存在しない";
+    } else {
+      msg.innerHTML="面積 = " + fmt(Math.abs(det)) + "（|A| = " + fmt(det) + " の絶対値）<br>" +
+        (det>0 ? "|A| > 0：灰色の塗り（第1列→第2列が左回り）" : "|A| < 0：斜線（第1列→第2列が右回り）");
+    }
+
+    // 平行四辺形 O, 第1列, 和, 第2列（面積は |ad-bc|）
+    var p=[[0,0],[A,C],[A+b,C+d],[b,d]].map(function(q){return X(q[0])+","+Y(q[1]);}).join(" ");
+    set(E.para,"points",p);
+    if(Math.abs(det)<1e-9){ set(E.para,"fill","none"); set(E.para,"stroke-opacity","0"); }
+    else if(det>0){ set(E.para,"fill","#888"); set(E.para,"fill-opacity","0.35"); set(E.para,"stroke-opacity","0.6"); }
+    else { set(E.para,"fill","url(#hatch)"); set(E.para,"fill-opacity","0.55"); set(E.para,"stroke-opacity","0.6"); }
+
+    set(E.s1,"x1",X(A)); set(E.s1,"y1",Y(C)); set(E.s1,"x2",X(A+b)); set(E.s1,"y2",Y(C+d));
+    set(E.s2,"x1",X(b)); set(E.s2,"y1",Y(d)); set(E.s2,"x2",X(A+b)); set(E.s2,"y2",Y(C+d));
+
+    set(E.v1,"x1",X(0)); set(E.v1,"y1",Y(0)); set(E.v1,"x2",X(A)); set(E.v1,"y2",Y(C));
+    set(E.v2,"x1",X(0)); set(E.v2,"y1",Y(0)); set(E.v2,"x2",X(b)); set(E.v2,"y2",Y(d));
+    set(E.hit,"cx",X(b)); set(E.hit,"cy",Y(d));
+    set(E.knob,"cx",X(b)); set(E.knob,"cy",Y(d));
+
+    // 原点ラベル O：2本の列ベクトルとその間（平行四辺形）を避けた向きに置く
+    var t1=Math.atan2(C,A), t2=Math.atan2(d,b);
+    function adist(p,q){var x=Math.abs(p-q)%(2*Math.PI); return Math.min(x,2*Math.PI-x);}
+    function inCone(t){ var w=adist(t1,t2); return adist(t,t1)+adist(t,t2) <= w+1e-6; }
+    var cands=[-3*Math.PI/4,-Math.PI/4,3*Math.PI/4,Math.PI/4], best=cands[0], bs=-1;
+    cands.forEach(function(t){
+      var sc=inCone(t)?-1:Math.min(adist(t,t1),adist(t,t2));
+      if(sc>bs+0.2){bs=sc;best=t;}
+    });
+    var ol=document.getElementById("olab");
+    ol.setAttribute("x",X(0)+15*Math.cos(best)); ol.setAttribute("y",Y(0)-15*Math.sin(best)+5);
+  }
+
+  var svg=document.getElementById("fig");
+  function toUnit(ev){
+    var r=svg.getBoundingClientRect(), s=360/r.width;
+    var px=(ev.clientX-r.left)*s, py=(ev.clientY-r.top)*s;
+    var u=XMIN+(px-M)/U, v=YMAX-(py-MT)/U;
+    u=Math.max(BMIN,Math.min(BMAX,Math.round(u*2)/2));   // 0.5 刻み
+    v=Math.max(DMIN,Math.min(DMAX,Math.round(v*2)/2));
+    return [u,v];
+  }
+  function moveTo(ev){
+    var q=toUnit(ev);
+    if(q[0]===0&&q[1]===0) return;     // 長さ0のベクトルは作らない
+    b=q[0]; d=q[1]; draw();
+  }
+  var dragging=false;
+  svg.addEventListener("pointerdown",function(ev){
+    dragging=true; svg.setPointerCapture(ev.pointerId);
+    moveTo(ev); ev.preventDefault();
+  });
+  svg.addEventListener("pointermove",function(ev){
+    if(!dragging) return;
+    moveTo(ev); ev.preventDefault();
+  });
+  svg.addEventListener("pointerup",function(){dragging=false;});
+  svg.addEventListener("pointercancel",function(){dragging=false;});
+
+  document.getElementById("reset").addEventListener("click",function(){
+    var b0=b, d0=d, t0=null;
+    function step(t){
+      if(t0===null) t0=t;
+      var k=Math.min(1,(t-t0)/400);
+      b=b0+(B0-b0)*k; d=d0+(D0-d0)*k; draw();
+      if(k<1) requestAnimationFrame(step); else {b=B0; d=D0; draw();}
+    }
+    requestAnimationFrame(step);
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>

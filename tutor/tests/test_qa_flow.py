@@ -685,3 +685,71 @@ class SentenceIdTests(unittest.TestCase):
         md = "教科書の手順 [V0186-2] に沿って計算する。基本ベクトルの外積 [V0185-2]〜[V0185-4] を使う（V0187-2）。"
         self.assertEqual(QA.strip_sentence_ids(md), "教科書の手順 に沿って計算する。基本ベクトルの外積 を使う。")
         self.assertEqual(QA.strip_sentence_ids("$A_{12}$ と [1] はそのまま"), "$A_{12}$ と [1] はそのまま")
+
+
+@mock.patch.dict(os.environ, {"TUTOR_FLOW": "qa", "TUTOR_PLAN": "0", "TUTOR_VERIFY": "1", "TUTOR_VERDICT": "0",
+                              "TUTOR_CONTRAST": "0", "TUTOR_STRICT_ANSWER": "0"})
+class ImplVerifyOverlapTests(unittest.TestCase):
+    """含意の向きの確かめと書いたあとの確かめを同時に走らせても、消える文は従来と同じ（作り物の文）。"""
+
+    def setUp(self):
+        units.set_data(U)
+        cite.set_index({"entities": {}, "labels": []})
+
+    def tearDown(self):
+        units.set_data(None)
+        cite.set_index(None)
+
+    def test_impl_check_runs_while_verify_runs_and_both_drops_apply(self):
+        import threading
+
+        verify_started = threading.Event()
+        seen_by_verify = {}
+
+        def impl(llm, impls, sent_text):
+            # 確かめが始まるまで待つ：順に呼んでいれば確かめは始まらず、ここで時間切れになる
+            self.assertTrue(verify_started.wait(5), "verify did not start while the implication check was running")
+            return ["逆向きの文 YYY です。"], {"n": 1, "mismatch": ["逆向きの文 YYY です。"]}
+
+        def check_all(llm, question, context, facts, text):
+            seen_by_verify["text"] = text
+            verify_started.set()
+            return [{"quote": "誤った文 XXX です。", "why": "根拠と違う"}], {}
+
+        expl = "BBB です。逆向きの文 YYY です。誤った文 XXX です。残る文 ZZZ です。"
+        listed = [{"sentence": "逆向きの文 YYY です。", "cite": ["Q1-2"]}]
+        llm = FakeLLM(classify=classify_json(goal="reason", search_query="テスト"), answerable=_aj("full"),
+                      qa_subs=json.dumps({"subs": [{"ask": 1, "q": "小問1"}]}, ensure_ascii=False),
+                      concept_terms='{"terms": []}')
+        with mock.patch("v2.thinkcall.json_obj", return_value=ANSWERS), mock.patch("v2.thinkcall.text", return_value=expl), \
+                mock.patch.object(QA, "split_impl", return_value=(expl, listed)), \
+                mock.patch.object(QA, "check_implications", side_effect=impl) as mi, \
+                mock.patch("v2.verify_claims.check_all", side_effect=check_all) as mv:
+            resp, _ = handle_turn({}, {"text": "定理9.1 はなぜ成り立つ？", "prefs": {"inline_figures": False}},
+                                  deps(llm, Searcher()))
+        self.assertEqual((mi.call_count, mv.call_count), (1, 1))
+        t = resp["text_md"].split(QA.HEAD_REF)[0]
+        self.assertNotIn("YYY", t)  # 含意の確かめで消えた
+        self.assertNotIn("XXX", t)  # 書いたあとの確かめで消えた
+        self.assertIn("ZZZ", t)
+        self.assertIn("XXX", seen_by_verify["text"])
+        self.assertEqual(resp["debug"]["qa"]["implications"]["n"], 1)
+        self.assertEqual(resp["debug"]["verify_claims"]["removed"], ["誤った文 XXX です。"])
+
+
+class BookFigureModeTests(unittest.TestCase):
+    """教科書の図の選び方：既定は使った文の近く、TUTOR_BOOK_FIGS=unit なら引いた塊の中すべて（作り物の文と図）。"""
+
+    R = {"figures": [{"id": "F1", "path": "images/a.png", "inline_ok": True},
+                     {"id": "F2", "path": "images/b.png", "inline_ok": True},
+                     {"id": "F3", "path": "images/c.png", "inline_ok": False}]}
+    S = ["文1 ![](images/b.png)", "文2", "文3", "文4 ![](images/a.png)"]
+
+    def test_near_is_default(self):
+        with mock.patch.dict(os.environ, {"TUTOR_BOOK_FIGS": ""}):
+            self.assertEqual([f["id"] for f in QA._unit_figures(self.R, self.S, [3], frozenset())], ["F1"])
+
+    def test_unit_mode_adds_other_figures_of_the_unit_after_near_ones(self):
+        with mock.patch.dict(os.environ, {"TUTOR_BOOK_FIGS": "unit"}):
+            self.assertEqual([f["id"] for f in QA._unit_figures(self.R, self.S, [3], frozenset())], ["F1", "F2"])
+            self.assertEqual([f["id"] for f in QA._unit_figures(self.R, self.S, [3], frozenset({"F2"}))], ["F1"])

@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回転 Rθ で点はどこへ</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 10px;
+    background: #fff; color: #111;
+    font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+    font-size: 14px; line-height: 1.5;
+    max-width: 420px; margin: 0 auto;
+    overflow-x: hidden;
+  }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  .point { font-size: 13px; margin: 0 0 8px; }
+  svg { width: 100%; height: auto; display: block; }
+  .ctrl { margin-top: 8px; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  label { font-size: 14px; white-space: nowrap; }
+  input[type=range] {
+    flex: 1 1 auto; min-width: 0; height: 44px;
+    -webkit-appearance: none; appearance: none; background: transparent;
+  }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 6px; background: #ccc; border-radius: 3px;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 40px; height: 40px; border-radius: 50%;
+    background: #fff; border: 2px solid #111; margin-top: -17px;
+  }
+  input[type=range]::-moz-range-track { height: 6px; background: #ccc; border-radius: 3px; }
+  input[type=range]::-moz-range-thumb {
+    width: 36px; height: 36px; border-radius: 50%; background: #fff; border: 2px solid #111;
+  }
+  button {
+    min-height: 44px; padding: 0 14px; font-size: 14px; font-family: inherit;
+    background: #fff; color: #111; border: 1px solid #111; border-radius: 6px;
+  }
+  .vals { margin-top: 10px; font-size: 14px; }
+  .mat { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+  .par { display: flex; align-items: stretch; }
+  .par .b { width: 7px; border: 0 solid #111; }
+  .par .bl { border-left-width: 2px; border-radius: 10px 0 0 10px / 50% 0 0 50%; }
+  .par .br { border-right-width: 2px; border-radius: 0 10px 10px 0 / 0 50% 50% 0; }
+  .grid2 { display: grid; grid-template-columns: auto auto; gap: 2px 10px; padding: 3px 5px; }
+  .grid2 span { text-align: right; font-size: 13px; white-space: nowrap; }
+  .q { color: #c00000; }
+</style>
+</head>
+<body>
+<h1>回転 R<sub>θ</sub> で点はどこへ</h1>
+<p class="point">見るポイント：θ = 60° で点 (2, 2) が (1−√3, 1+√3) へ</p>
+
+<svg id="fig" viewBox="0 0 360 360" role="img" aria-label="回転による点の像">
+  <defs>
+    <marker id="hb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#111"></path>
+    </marker>
+    <marker id="hr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c00000"></path>
+    </marker>
+  </defs>
+  <g id="grid"></g>
+  <circle id="circ" cx="180" cy="180" r="113.14" fill="none" stroke="#c00000" stroke-width="1" stroke-dasharray="5 4" opacity="0.45"></circle>
+  <path id="arc" fill="none" stroke="#999" stroke-width="1.2" stroke-dasharray="3 3"></path>
+  <g id="axes"></g>
+  <line id="vp" x1="180" y1="180" x2="180" y2="180" stroke="#111" stroke-width="1.2" marker-end="url(#hb)"></line>
+  <line id="vq" x1="180" y1="180" x2="180" y2="180" stroke="#c00000" stroke-width="2" marker-end="url(#hr)"></line>
+  <circle id="pp" r="4.5" fill="#111"></circle>
+  <circle id="pq" r="5" fill="#c00000"></circle>
+  <text id="lp" font-size="14" fill="#111">P(2, 2)</text>
+  <text id="lq" font-size="14" fill="#c00000">Q</text>
+  <text id="lr" font-size="13" fill="#c00000">半径 2√2</text>
+  <text id="lt" font-size="14" fill="#555" text-anchor="middle" stroke="#fff" stroke-width="3" paint-order="stroke">θ</text>
+</svg>
+
+<div class="ctrl">
+  <div class="row">
+    <label for="sl">θ</label>
+    <input id="sl" type="range" min="0" max="180" step="1" value="60">
+    <button id="bt">60°へ</button>
+  </div>
+</div>
+
+<div class="vals">
+  <div id="th">θ = 60°</div>
+  <div class="mat">
+    <span>R<sub>θ</sub> =</span>
+    <span class="par"><span class="b bl"></span>
+      <span class="grid2"><span>cos θ</span><span>−sin θ</span><span>sin θ</span><span>cos θ</span></span>
+      <span class="b br"></span></span>
+    <span>=</span>
+    <span class="par"><span class="b bl"></span>
+      <span class="grid2"><span id="m11"></span><span id="m12"></span><span id="m21"></span><span id="m22"></span></span>
+      <span class="b br"></span></span>
+  </div>
+  <div class="q" id="uv">(u, v) = (1−√3, 1+√3)</div>
+</div>
+
+<script>
+(function () {
+  var O = 180, U = 40; // 原点の画面座標 と 1目盛りの長さ
+  var X = function (x) { return O + U * x; };
+  var Y = function (y) { return O - U * y; };
+  var SVGNS = "http://www.w3.org/2000/svg";
+
+  // 方眼
+  var g = document.getElementById("grid"), i, el;
+  for (i = -4; i <= 4; i++) {
+    el = document.createElementNS(SVGNS, "line");
+    el.setAttribute("x1", X(i)); el.setAttribute("y1", Y(-4));
+    el.setAttribute("x2", X(i)); el.setAttribute("y2", Y(4));
+    el.setAttribute("stroke", "#ccc"); el.setAttribute("stroke-width", "1");
+    g.appendChild(el);
+    el = document.createElementNS(SVGNS, "line");
+    el.setAttribute("x1", X(-4)); el.setAttribute("y1", Y(i));
+    el.setAttribute("x2", X(4)); el.setAttribute("y2", Y(i));
+    el.setAttribute("stroke", "#ccc"); el.setAttribute("stroke-width", "1");
+    g.appendChild(el);
+  }
+  // 座標軸と目盛り
+  var ax = document.getElementById("axes");
+  function line(x1, y1, x2, y2) {
+    var l = document.createElementNS(SVGNS, "line");
+    l.setAttribute("x1", x1); l.setAttribute("y1", y1);
+    l.setAttribute("x2", x2); l.setAttribute("y2", y2);
+    l.setAttribute("stroke", "#111"); l.setAttribute("stroke-width", "1.4");
+    ax.appendChild(l);
+  }
+  function txt(x, y, s, anc) {
+    var t = document.createElementNS(SVGNS, "text");
+    t.setAttribute("x", x); t.setAttribute("y", y);
+    t.setAttribute("font-size", "13"); t.setAttribute("fill", "#111");
+    t.setAttribute("stroke", "#fff"); t.setAttribute("stroke-width", "3"); t.setAttribute("paint-order", "stroke");
+    if (anc) t.setAttribute("text-anchor", anc);
+    t.textContent = s; ax.appendChild(t);
+  }
+  line(X(-4), Y(0), X(4), Y(0));
+  line(X(0), Y(-4), X(0), Y(4));
+  txt(X(4) - 3, Y(0) - 7, "x", "end");
+  txt(X(0) + 7, Y(4) + 12, "y", "start");
+  [-4, -2, 2, 4].forEach(function (k) {
+    txt(X(k), Y(0) + 16, String(k), "middle");
+    txt(X(0) - 7, Y(k) + 5, String(k), "end");
+  });
+
+  // 固定点 P(2,2)
+  var px = 2, py = 2;
+  document.getElementById("pp").setAttribute("cx", X(px));
+  document.getElementById("pp").setAttribute("cy", Y(py));
+  document.getElementById("vp").setAttribute("x2", X(px));
+  document.getElementById("vp").setAttribute("y2", Y(py));
+  document.getElementById("lp").setAttribute("x", X(px) + 9);
+  document.getElementById("lp").setAttribute("y", Y(py) + 16);
+  document.getElementById("lr").setAttribute("x", X(0) + 6);
+  document.getElementById("lr").setAttribute("y", Y(-2.9) + 20);
+  document.getElementById("circ").setAttribute("r", U * Math.sqrt(8));
+
+  // 厳密表示の表（教科書に合わせる角）
+  var COS = { 0: "1", 30: "√3/2", 45: "√2/2", 60: "1/2", 90: "0",
+              120: "−1/2", 135: "−√2/2", 150: "−√3/2", 180: "−1" };
+  var SIN = { 0: "0", 30: "1/2", 45: "√2/2", 60: "√3/2", 90: "1",
+              120: "√3/2", 135: "√2/2", 150: "1/2", 180: "0" };
+  var NEG = { "1": "−1", "√3/2": "−√3/2", "1/2": "−1/2", "√2/2": "−√2/2", "0": "0" };
+  var UV = { 0: "(2, 2)", 30: "(√3−1, √3+1)", 45: "(0, 2√2)", 60: "(1−√3, 1+√3)",
+             90: "(−2, 2)", 120: "(−1−√3, √3−1)", 135: "(−2√2, 0)",
+             150: "(−√3−1, 1−√3)", 180: "(−2, −2)" };
+
+  function num(v) { var s = v.toFixed(2); if (s === "-0.00") s = "0.00"; return s.replace("-", "−"); }
+
+  var sl = document.getElementById("sl"), bt = document.getElementById("bt");
+  var m11 = document.getElementById("m11"), m12 = document.getElementById("m12");
+  var m21 = document.getElementById("m21"), m22 = document.getElementById("m22");
+  var thEl = document.getElementById("th"), uvEl = document.getElementById("uv");
+  var vq = document.getElementById("vq"), pq = document.getElementById("pq");
+  var lq = document.getElementById("lq"), arc = document.getElementById("arc");
+
+  function draw(deg) {
+    var t = deg * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
+    // 像の座標はここで計算する： (u,v) = R_θ (2,2)
+    var u = px * c - py * s, v = px * s + py * c;
+
+    vq.setAttribute("x2", X(u)); vq.setAttribute("y2", Y(v));
+    pq.setAttribute("cx", X(u)); pq.setAttribute("cy", Y(v));
+
+    var r = Math.sqrt(u * u + v * v), ux = u / r, uy = v / r;
+    lq.setAttribute("x", X(u) + 11 * ux);
+    lq.setAttribute("y", Y(v) - 11 * uy + 5);
+    lq.setAttribute("text-anchor", ux < -0.2 ? "end" : (ux > 0.2 ? "start" : "middle"));
+    lq.textContent = "Q";
+
+    // P から Q への回転の弧（半径 2√2 の円上）
+    var ra = U * Math.sqrt(8) * 0.62, a0 = Math.PI / 4, a1 = a0 + t;
+    var lt = document.getElementById("lt"), am = a0 + t / 2, rl = ra - 15;
+    lt.setAttribute("x", O + rl * Math.cos(am));
+    lt.setAttribute("y", O - rl * Math.sin(am) + 5);
+    lt.style.display = deg < 25 ? "none" : "";
+    if (deg < 0.5) { arc.setAttribute("d", ""); }
+    else {
+      arc.setAttribute("d", "M " + (O + ra * Math.cos(a0)) + " " + (O - ra * Math.sin(a0)) +
+        " A " + ra + " " + ra + " 0 " + (deg > 180 ? 1 : 0) + " 0 " +
+        (O + ra * Math.cos(a1)) + " " + (O - ra * Math.sin(a1)));
+    }
+
+    var k = Math.round(deg), exact = (Math.abs(deg - k) < 1e-9) && COS[k] !== undefined;
+    thEl.textContent = "θ = " + k + "°";
+    if (exact) {
+      m11.textContent = COS[k]; m22.textContent = COS[k];
+      m21.textContent = SIN[k];
+      m12.textContent = (SIN[k] === "0") ? "0" : NEG[SIN[k]];
+      uvEl.textContent = "(u, v) = " + UV[k];
+    } else {
+      m11.textContent = num(c); m12.textContent = num(-s);
+      m21.textContent = num(s); m22.textContent = num(c);
+      uvEl.textContent = "(u, v) = (" + num(u) + ", " + num(v) + ")";
+    }
+  }
+
+  sl.addEventListener("input", function () { draw(parseFloat(sl.value)); });
+
+  var anim = null;
+  bt.addEventListener("click", function () {
+    if (anim) cancelAnimationFrame(anim);
+    var from = parseFloat(sl.value), to = 60;
+    if (from === to) { draw(to); return; }
+    var t0 = null, dur = 600;
+    function step(ts) {
+      if (t0 === null) t0 = ts;
+      var p = Math.min(1, (ts - t0) / dur);
+      var e = p < 0.5 ? 2 * p * p : 1 - 2 * (1 - p) * (1 - p);
+      var d = from + (to - from) * e;
+      sl.value = d; draw(d);
+      if (p < 1) { anim = requestAnimationFrame(step); }
+      else { anim = null; sl.value = to; draw(to); }
+    }
+    anim = requestAnimationFrame(step);
+  });
+
+  draw(60);
+})();
+</script>
+</body>
+</html>

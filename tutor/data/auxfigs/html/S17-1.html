@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>行を足しても値が変わらない</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;padding:10px 12px;background:#fff;color:#111;
+       font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:480px;margin:0 auto}
+  h1{font-size:19px;margin:0 0 4px;line-height:1.3}
+  .point{font-size:13px;margin:0 0 6px;line-height:1.4}
+  .det{display:flex;align-items:center;justify-content:center;gap:6px;
+       font-size:15px;margin:0 0 2px;white-space:nowrap}
+  .mat{display:inline-grid;grid-template-columns:auto auto;gap:1px 10px;
+       border-left:2px solid #111;border-right:2px solid #111;padding:2px 6px}
+  .mat span{text-align:right;white-space:nowrap}
+  .r1{color:#c62828}
+  .r2{color:#1565c0}
+  .val{font-weight:bold;font-size:17px}
+  .area{text-align:center;font-size:14px;margin:0 0 4px}
+  .area b{font-size:16px}
+  .ex{display:flex;align-items:center;gap:8px;margin:0 0 2px}
+  .exlab{flex:1;font-size:13px;line-height:1.35}
+  button{min-height:44px;padding:0 12px;font-size:14px;
+       background:#fff;color:#111;border:1px solid #111;border-radius:6px;white-space:nowrap}
+  .ctrl{display:flex;align-items:center;gap:10px}
+  .kval{font-size:15px;min-width:64px;white-space:nowrap}
+  input[type=range]{-webkit-appearance:none;appearance:none;flex:1;
+       height:44px;background:transparent;margin:0}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#ccc;border-radius:3px}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:36px;height:36px;
+       border-radius:50%;background:#c62828;margin-top:-15px}
+  input[type=range]::-moz-range-track{height:6px;background:#ccc;border-radius:3px}
+  input[type=range]::-moz-range-thumb{width:36px;height:36px;border:none;
+       border-radius:50%;background:#c62828}
+  .leg{display:flex;flex-wrap:wrap;gap:0 14px;font-size:12.5px;margin:0 0 2px}
+  .leg svg{width:28px;height:10px;display:inline-block;vertical-align:middle;margin-right:3px}
+  #fig{display:block;width:100%;height:auto}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>行を足しても値が変わらない</h1>
+  <p class="point">見るポイント：k を動かしても底辺と高さが同じなので、平行四辺形の面積は変わらない</p>
+
+  <div class="det">
+    <span class="mat"><span class="r1" id="f11">1+3k</span><span class="r1" id="f12">2+4k</span><span class="r2" id="f21">3</span><span class="r2" id="f22">4</span></span>
+    <span>=</span>
+    <span class="mat"><span class="r1" id="m11">1</span><span class="r1" id="m12">2</span><span class="r2" id="m21">3</span><span class="r2" id="m22">4</span></span>
+    <span>=</span><span class="val" id="detval">−2</span>
+  </div>
+  <p class="area">平行四辺形の面積 <b id="areaval">2</b>（行列式 <span id="detval2">−2</span> の絶対値）</p>
+
+  <div class="ex">
+    <span class="exlab" id="exlab">表示中：教科書の例</span>
+    <button id="swap" type="button">見やすい例にする</button>
+  </div>
+  <div class="ctrl">
+    <span class="kval" id="kval">k = 0</span>
+    <input type="range" id="k" min="-2" max="2" step="0.1" value="0" aria-label="k">
+  </div>
+  <div class="leg">
+    <span><svg viewBox="0 0 28 10"><line x1="1" y1="5" x2="27" y2="5" stroke="#1565c0" stroke-width="2.4" stroke-dasharray="0.1 5" stroke-linecap="round"/></svg>青を含む直線</span>
+    <span><svg viewBox="0 0 28 10"><line x1="1" y1="5" x2="27" y2="5" stroke="#c62828" stroke-width="1.8" stroke-dasharray="6 4"/></svg>赤の先が動く直線（青と平行）</span>
+  </div>
+
+  <svg id="fig" viewBox="0 0 360 448" role="img" aria-label="平行四辺形と行列式の図">
+    <defs>
+      <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5"
+              markerWidth="4.5" markerHeight="4.5" orient="auto">
+        <path d="M0,0 L10,5 L0,10 z" fill="#c62828"/>
+      </marker>
+      <marker id="ab" viewBox="0 0 10 10" refX="8" refY="5"
+              markerWidth="4.5" markerHeight="4.5" orient="auto">
+        <path d="M0,0 L10,5 L0,10 z" fill="#1565c0"/>
+      </marker>
+    </defs>
+    <g id="dyn"></g>
+  </svg>
+</div>
+
+<script>
+(function(){
+  // 例0：教科書の例 A = (1 2 ; 3 4)、|A| = -2（既定）
+  // 例1：高さが見やすいように選んだ別の例 (1 2 ; -1 1)、|A| = 3（教科書の例ではない。1行は教科書と同じ）
+  // 表示範囲は k = -2〜2 で平行四辺形の4頂点がすべて入るように決める
+  var EX=[
+    {a:1,b:2,c:3,d:4,  xmin:-5.5,xmax:10.5, ymin:-6.5,ymax:14.5, lab:"表示中：教科書の例", btn:"見やすい例にする"},
+    {a:1,b:2,c:-1,d:1, xmin:-2.6,xmax:3.6,  ymin:-0.8,ymax:5.6,  lab:"表示中：高さが見やすい別の例（教科書の例ではない）", btn:"教科書の例にもどす"}
+  ];
+  var cur=0;
+  var XMIN, XMAX, U, MX=20, MY=14, W=360;
+  var RED="#c62828", BLUE="#1565c0", INK="#111", FS=15;
+  var MINUS="−";
+  var H, YMAX, YMIN;
+  function X(x){ return MX+(x-XMIN)*U; }
+  function Y(y){ return MY+(YMAX-y)*U; }
+
+  function fmt(v){ v=Math.round(v*10)/10; if(Object.is(v,-0)) v=0;
+    return (v<0?MINUS:"")+String(Math.abs(v)); }
+  function lin(p,q){ var m=Math.abs(q)===1?"":String(Math.abs(q));
+    return p+(q<0?MINUS:"+")+m+"k"; }
+
+  var svgNS="http://www.w3.org/2000/svg";
+  var svg=document.getElementById("fig"), gd=document.getElementById("dyn");
+  function el(n,at){ var e=document.createElementNS(svgNS,n);
+    for(var k in at) e.setAttribute(k,at[k]); gd.appendChild(e); return e; }
+  function seg(x1,y1,x2,y2,at){ at.x1=x1; at.y1=y1; at.x2=x2; at.y2=y2; return el("line",at); }
+
+  // 直線 p + t*v（画面座標）を描画範囲 [x0,x1]x[y0,y1] で切り取る
+  function clipLine(px,py,vx,vy,x0,y0,x1,y1){
+    var t0=-1e9,t1=1e9;
+    function s(den,num){ if(Math.abs(den)<1e-12){ if(num<0){t0=1;t1=-1;} return; }
+      var t=num/den; if(den>0){ if(t<t1) t1=t; } else { if(t>t0) t0=t; } }
+    s(vx,x1-px); s(-vx,px-x0); s(vy,y1-py); s(-vy,py-y0);
+    return [px+vx*t0,py+vy*t0,px+vx*t1,py+vy*t1];
+  }
+  // 線分と長方形の交差
+  function segHitsRect(s,r){
+    var dx=s[2]-s[0], dy=s[3]-s[1], t0=0, t1=1, ok=true;
+    function f(p,q){ if(!ok) return; if(Math.abs(p)<1e-12){ if(q<0) ok=false; return; }
+      var t=q/p; if(p<0){ if(t>t1) ok=false; else if(t>t0) t0=t; } else { if(t<t0) ok=false; else if(t<t1) t1=t; } }
+    f(-dx,s[0]-r.l); f(dx,r.r-s[0]); f(-dy,s[1]-r.t); f(dy,r.b-s[1]);
+    return ok;
+  }
+  function boxHits(a,b){ return a.l<b.r && b.l<a.r && a.t<b.b && b.t<a.b; }
+  function textW(s){ var w=0; for(var i=0;i<s.length;i++) w+= (s.charCodeAt(i)>255?FS:FS*0.6); return w; }
+
+  // ラベルを、線や他のラベルと重ならず図の中に収まる最初の候補位置に置く
+  function placeLabel(texts,cands,segs,boxes){
+    for(var ti=0;ti<texts.length;ti++){
+      var w=textW(texts[ti]), h=FS;
+      for(var i=0;i<cands.length;i++){
+        var cx=cands[i][0], cy=cands[i][1];
+        var r={l:cx-w/2-3,r:cx+w/2+3,t:cy-h/2-3,b:cy+h/2+3};
+        if(r.l<2||r.r>W-2||r.t<2||r.b>H-2) continue;
+        var bad=false;
+        for(var j=0;j<segs.length&&!bad;j++) if(segHitsRect(segs[j],r)) bad=true;
+        for(j=0;j<boxes.length&&!bad;j++) if(boxHits(boxes[j],r)) bad=true;
+        if(!bad) return {x:cx,y:cy,s:texts[ti],box:r};
+      }
+    }
+    return null;
+  }
+  // 軸とも重ならない位置 → 軸だけは許す位置 → 最初の候補、の順に探す
+  function placeBest(texts,cands,segs,segsAx,boxes){
+    var L=placeLabel(texts,cands,segsAx,boxes)||placeLabel(texts,cands,segs,boxes);
+    if(L) return L;
+    var c=cands[0], s=texts[texts.length-1], w0=textW(s);
+    return {x:c[0],y:c[1],s:s,box:{l:c[0]-w0/2,r:c[0]+w0/2,t:c[1]-FS/2,b:c[1]+FS/2}};
+  }
+  function putText(L,col){
+    var t=el("text",{x:L.x,y:L.y+FS*0.36,"font-size":FS,fill:col,"text-anchor":"middle",
+      stroke:"#fff","stroke-width":3,"stroke-linejoin":"round","paint-order":"stroke"});
+    t.textContent=L.s; return t;
+  }
+
+  function draw(k){
+    var E=EX[cur], a=E.a, b=E.b, c=E.c, d=E.d;
+    XMIN=E.xmin; XMAX=E.xmax; YMIN=E.ymin; YMAX=E.ymax;
+    U=(W-2*MX)/(XMAX-XMIN);
+    H=Math.round(2*MY+(YMAX-YMIN)*U);
+    svg.setAttribute("viewBox","0 0 "+W+" "+H);
+    while(gd.firstChild) gd.removeChild(gd.firstChild);
+
+    var gx0=X(XMIN), gx1=X(XMAX), gy0=Y(YMAX), gy1=Y(YMIN);
+    /* 方眼と軸 */
+    var gp="";
+    for(var i=Math.ceil(XMIN);i<=XMAX;i++) gp+="M"+X(i)+","+gy0+"V"+gy1;
+    for(i=Math.ceil(YMIN);i<=YMAX;i++) gp+="M"+gx0+","+Y(i)+"H"+gx1;
+    el("path",{d:gp,stroke:"#e3e3e3","stroke-width":1,fill:"none"});
+    el("rect",{x:gx0,y:gy0,width:gx1-gx0,height:gy1-gy0,fill:"none",stroke:"#cfcfcf","stroke-width":1});
+    var axX=[gx0,Y(0),gx1,Y(0)], axY=[X(0),gy0,X(0),gy1];
+    seg(axX[0],axX[1],axX[2],axX[3],{stroke:"#777","stroke-width":1.2});
+    seg(axY[0],axY[1],axY[2],axY[3],{stroke:"#777","stroke-width":1.2});
+
+    var rx=a+k*c, ry=b+k*d;                     // 1行 (a+kc, b+kd)
+    var det=rx*d-ry*c;                           // 行列式（k によらず ad-bc）
+    det=Math.round(det*1e6)/1e6;
+
+    /* 画面座標での単位ベクトル：u = 青の向き、n = 青に垂直で、平行四辺形がある側 */
+    var Ox=X(0), Oy=Y(0), Bx=X(c), By=Y(d), Rx=X(rx), Ry=Y(ry);
+    var vx=Bx-Ox, vy=By-Oy, vl=Math.hypot(vx,vy), ux=vx/vl, uy=vy/vl;
+    var nx=-uy, ny=ux;
+    var hs=(Rx-Ox)*nx+(Ry-Oy)*ny;                // 符号つき高さ（画面px、k によらず一定）
+    if(hs<0){ nx=-nx; ny=-ny; hs=-hs; }
+
+    /* 2本の平行線にはさまれた帯（幅 = 高さ） */
+    var L1=clipLine(Ox,Oy,ux,uy,gx0,gy0,gx1,gy1);
+    var r0x=X(a), r0y=Y(b);
+    var L2=clipLine(r0x,r0y,ux,uy,gx0,gy0,gx1,gy1);
+    el("path",{d:"M"+L1[0]+","+L1[1]+"L"+L1[2]+","+L1[3]+"L"+L2[2]+","+L2[3]+"L"+L2[0]+","+L2[1]+"Z",
+      fill:BLUE,"fill-opacity":0.10,stroke:"none"});
+    seg(L1[0],L1[1],L1[2],L1[3],{stroke:BLUE,"stroke-width":2.4,"stroke-dasharray":"0.1 5","stroke-linecap":"round"});
+    seg(L2[0],L2[1],L2[2],L2[3],{stroke:RED,"stroke-width":1.8,"stroke-dasharray":"6 4"});
+
+    /* 平行四辺形 O, 赤, 赤+青, 青 */
+    var P=[[Ox,Oy],[Rx,Ry],[X(rx+c),Y(ry+d)],[Bx,By]];
+    el("path",{d:"M"+P.map(function(p){return p[0]+","+p[1];}).join("L")+"Z",
+      fill:"#666","fill-opacity":0.28,stroke:"#555","stroke-width":1});
+
+    /* 青（2行・固定）= 底辺、赤（1行・可変） */
+    seg(Ox,Oy,Bx,By,{stroke:BLUE,"stroke-width":3.4,"marker-end":"url(#ab)"});
+    seg(Ox,Oy,Rx,Ry,{stroke:RED,"stroke-width":2.6,"marker-end":"url(#ar)"});
+
+    /* 高さ：平行四辺形の上の辺（赤の先 → 赤+青）の点から青の直線へ垂直に下ろした太線（両端に止め線）。
+       ふつうは赤の先から下ろし、足が図の外に出るときだけ上の辺に沿ってずらす */
+    var Tx=Rx, Ty=Ry;
+    for(var ti=0;ti<=20;ti++){
+      var px=Rx+(Bx-Ox)*ti/20, py=Ry+(By-Oy)*ti/20, fx=px-nx*hs, fy=py-ny*hs;
+      if(fx>gx0+6&&fx<gx1-6&&fy>gy0+6&&fy<gy1-6&&px>gx0+6&&px<gx1-6&&py>gy0+6&&py<gy1-6){ Tx=px; Ty=py; break; }
+    }
+    var Fx=Tx-nx*hs, Fy=Ty-ny*hs, cap=7;
+    seg(Tx,Ty,Fx,Fy,{stroke:INK,"stroke-width":3.2});
+    seg(Tx-ux*cap,Ty-uy*cap,Tx+ux*cap,Ty+uy*cap,{stroke:INK,"stroke-width":2});
+    seg(Fx-ux*cap,Fy-uy*cap,Fx+ux*cap,Fy+uy*cap,{stroke:INK,"stroke-width":2});
+    if(hs>24){   // 直角の印（高さが十分あるときだけ）
+      var q=7;
+      el("path",{d:"M"+(Fx+ux*q)+","+(Fy+uy*q)+"L"+(Fx+ux*q+nx*q)+","+(Fy+uy*q+ny*q)+"L"+(Fx+nx*q)+","+(Fy+ny*q),
+        stroke:INK,"stroke-width":1,fill:"none"});
+    }
+
+    /* ラベル用の障害物（線分） */
+    var segs=[[Ox,Oy,Bx,By],[Ox,Oy,Rx,Ry],[Tx,Ty,Fx,Fy],L1,L2];
+    for(i=0;i<4;i++) segs.push([P[i][0],P[i][1],P[(i+1)%4][0],P[(i+1)%4][1]]);
+    var segsAx=segs.concat([axX,axY]);
+    var boxes=[];
+
+    /* 原点 O：2本の矢印とその間を避けた斜め向き */
+    var t1=Math.atan2(-(By-Oy),Bx-Ox), t2=Math.atan2(-(Ry-Oy),Rx-Ox);
+    function adist(p,q){var x=Math.abs(p-q)%(2*Math.PI); return Math.min(x,2*Math.PI-x);}
+    function inCone(t){ return adist(t,t1)+adist(t,t2) <= adist(t1,t2)+1e-6; }
+    var dirs=[-3*Math.PI/4,-Math.PI/4,3*Math.PI/4,Math.PI/4].map(function(t){
+      return {t:t,sc:inCone(t)?-1:Math.min(adist(t,t1),adist(t,t2))}; });
+    dirs.sort(function(p,q){return q.sc-p.sc;});
+    var oc=[];
+    [13,19].forEach(function(r){ dirs.forEach(function(o){ oc.push([Ox+r*Math.cos(o.t),Oy-r*Math.sin(o.t)]); }); });
+    var Ol=placeLabel(["O"],oc,segs,boxes)||{x:oc[0][0],y:oc[0][1],s:"O",box:{l:oc[0][0]-5,r:oc[0][0]+5,t:oc[0][1]-8,b:oc[0][1]+8}};
+    putText(Ol,INK); boxes.push(Ol.box);
+
+    /* 「高さ」ラベル：赤の先より外側（平行四辺形の反対側） */
+    var cand=[], ds=[18,30,44], es=[0,-30,30,-60,60,-90,90];
+    es.forEach(function(e){ ds.forEach(function(dd){
+      cand.push([Tx+nx*dd+ux*e, Ty+ny*dd+uy*e]); }); });
+    var hl=placeBest(["高さ（一定）","高さ"],cand,segs,segsAx,boxes);
+    // 引出線（ラベルが高さの線から離れているとき）
+    var lx=Math.max(hl.box.l,Math.min(hl.box.r,Tx)), ly=Math.max(hl.box.t,Math.min(hl.box.b,Ty));
+    if(Math.hypot(lx-Tx,ly-Ty)>14){
+      var sx=Tx+nx*5, sy=Ty+ny*5;
+      seg(sx,sy,lx,ly,{stroke:INK,"stroke-width":0.8});
+    }
+    putText(hl,INK); boxes.push(hl.box);
+
+    /* 「底辺」ラベル：青の中点の、平行四辺形と反対側 */
+    var Mx=(Ox+Bx)/2, My=(Oy+By)/2, cand2=[];
+    [0,-20,20,-40,40].forEach(function(e){ [16,26,38].forEach(function(dd){
+      cand2.push([Mx-nx*dd+ux*e, My-ny*dd+uy*e]); }); });
+    var bl=placeBest(["底辺"],cand2,segs,segsAx,boxes);
+    putText(bl,BLUE); boxes.push(bl.box);
+
+    /* 数値（コードで計算） */
+    var area=Math.abs(det);
+    document.getElementById("f11").textContent=lin(a,c);
+    document.getElementById("f12").textContent=lin(b,d);
+    ["f21","m21"].forEach(function(id){ document.getElementById(id).textContent=fmt(c); });
+    ["f22","m22"].forEach(function(id){ document.getElementById(id).textContent=fmt(d); });
+    document.getElementById("m11").textContent=fmt(rx);
+    document.getElementById("m12").textContent=fmt(ry);
+    document.getElementById("detval").textContent=fmt(det);
+    document.getElementById("detval2").textContent=fmt(det);
+    document.getElementById("areaval").textContent=fmt(area);
+    document.getElementById("kval").textContent="k = "+fmt(k);
+    document.getElementById("exlab").textContent=E.lab;
+    document.getElementById("swap").textContent=E.btn;
+  }
+
+  var sl=document.getElementById("k");
+  sl.addEventListener("input",function(){ draw(parseFloat(sl.value)); });
+  document.getElementById("swap").addEventListener("click",function(){
+    cur=1-cur; draw(parseFloat(sl.value));
+  });
+
+  draw(0);
+})();
+</script>
+</body>
+</html>

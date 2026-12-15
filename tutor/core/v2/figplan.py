@@ -204,6 +204,17 @@ def _from_example(topic: str, ex: dict | None):
 
 # 質問に具体的な式・数がある（「2x+3y=0」「1+i」「c1a1+…=0」「[[2,5],[…]]」）。例の行列の図は、学生の式と別物になる
 _CONCRETE = re.compile(r"\d\s*[a-zA-Z]\s*[+\-−=]|[a-zA-Z\d]\s*=\s*[−\-]?\d|\[\[|\d\s*[+\-−]\s*\d*\s*i(?![a-zA-Z])")
+# 点の座標「Q(-2,-3)」「(1, 0)」。行列を (1 2 / 1 3) や LaTeX で書いた質問は _CONCRETE に掛からないので、行列の読み取りと合わせて見る
+# （2026-12-15 の実験問題 4 の確認：2 つの行列と点を書いた質問に、例の行列 (2 1 / 1 2) の図が 12/30 回付いた）
+_POINT = re.compile(r"\(\s*[−\-]?\d+(?:\.\d+)?\s*[,，]\s*[−\-]?\d+(?:\.\d+)?\s*\)")
+
+
+def _has_own_numbers(question: str) -> bool:
+    """質問に、学生の式・行列・点が書いてある（例の行列の図を出すと、質問の数と別物になる）。"""
+    q = re.sub(r"(?<![\w.])0\s*[=＝]\s*[01](?![\w.])", " ", question or "")  # 「0 = 0」「0 = 1」は話題の言葉
+    return bool(_CONCRETE.search(q) or _POINT.search(q) or PT.parse_matrices(q))
+
+
 # 「x=y=0 以外に解がない」は解が1つの話（「解がない」で解なしの図を出していた：hv60 の i134）
 _ONLY_SOL = re.compile(r"以外(に|の)解(が|は)?(ない|無い|存在しない|をもたない|を持たない)")
 
@@ -246,7 +257,7 @@ def select(question: str, results: list[dict] | None, ex: dict | None = None,
     plan = _from_example(topic, ex)
     if plan is None and ex is None:
         plan = _own_example(topic, question)
-        if plan is None and _CONCRETE.search(re.sub(r"(?<![\w.])0\s*[=＝]\s*[01](?![\w.])", " ", question or "")):  # 「0 = 0」「0 = 1」は話題の言葉
+        if plan is None and _has_own_numbers(question):
             return None  # 学生の式と別の例で描くと、取り違える
     if plan is None:
         q = question or ""

@@ -10,6 +10,7 @@ import copy
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
+import threading
 import time
 import traceback
 from contextlib import contextmanager
@@ -25,6 +26,7 @@ from . import contrast as CTR
 from . import answerable as AJ
 from . import figplan as FP
 from . import figures as FG
+from . import auxfig as AX
 from . import rules as RL
 from . import worked_example as WE
 from . import prompts_v2 as P
@@ -164,6 +166,7 @@ class Ctx:
         self.first_ranking: list[str] = []  # 最初の検索の並び（qa の流れが上位の塊を材料に必ず入れる）
         # 聞かれたことだけに答える回答（strict_answer）：本文の [[quote:qa]] の中身（教科書の原文）。返す直前に表示する
         self.quotes: dict = {}
+        self._time_lock = threading.Lock()  # 検索を同時に流すので、時間の足し算を 1 つずつにする
 
     def inline_figures(self) -> bool:
         return bool(self.prefs.get("inline_figures", True))
@@ -172,8 +175,9 @@ class Ctx:
         return {str(x) for x in (self.prefs.get("hidden_figures") or [])}
 
     def add_time(self, key: str, ms: int) -> None:
-        t = self.debug["timings_ms"]
-        t[key] = t.get(key, 0) + int(ms)
+        with self._time_lock:
+            t = self.debug["timings_ms"]
+            t[key] = t.get(key, 0) + int(ms)
 
     def progress(self, key: str) -> None:
         """段階が始まったことを知らせる。知らせる先の失敗で回答を止めない。"""
@@ -224,6 +228,21 @@ class Ctx:
                                         "sections": [r.get("section", "") for r in hit["results"]],
                                         "scores": [round(float(r.get("rerank_score") or 0), 3) for r in hit["results"]]})
         return hit
+
+    def retrieve_many(self, queries: list[str], **kw) -> list:
+        """いくつもの検索を同時に流す。戻り値は queries と同じ順の、検索結果か例外（呼ぶ側が今までどおり 1 つずつ扱う）。
+        検索 1 回は教科書の全塊（338 個）を並べ替えるので 1.3〜2.7 秒かかり、語ごとに順に流すと語の数だけ待った
+        （「行列式ってそもそも何？」で概念の語 3 つの検索が順に 4 秒、小問の探し直し 2 つが順に 3 秒）。結果は順に流したときと同じ。"""
+        def one(q):
+            try:
+                return self.retrieve(q, **kw)
+            except Exception as exc:  # noqa: BLE001 - 呼ぶ側が今までどおり扱う
+                return exc
+        qs = list(queries)
+        if len(qs) <= 1:
+            return [one(q) for q in qs]
+        with ThreadPoolExecutor(min(len(qs), 4), thread_name_prefix="tutor-search") as ex:
+            return list(ex.map(one, qs))
 
     def response(self, kind: str, text_md: str, **kw) -> dict:
         resp = {
@@ -1156,8 +1175,10 @@ def _qa_rescue(ctx: Ctx, question: str, plan: dict | None, results: list[dict], 
                                 uncovered=[i for i, a in enumerate(asks) if a.get("kind") == "compute"])
         have = {r.get("uid") or r.get("entity_id") for r in results}
         extra: list[dict] = []
-        for sq in subs:
-            for r in SA.prepare(SA.with_proofs(ctx.retrieve(sq["q"], top_k=4, decompose=False)["results"])):
+        for hit in ctx.retrieve_many([sq["q"] for sq in subs], top_k=4, decompose=False):
+            if isinstance(hit, Exception):
+                raise hit
+            for r in SA.prepare(SA.with_proofs(hit["results"])):
                 k = r.get("uid") or r.get("entity_id")
                 if k and k not in have:
                     have.add(k)
@@ -1231,11 +1252,9 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         t0 = time.monotonic()
         have = {r.get("uid") or r.get("entity_id") for r in results}
         extra: list[dict] = []
-        for i in silent_idx:
-            try:
-                hit = ctx.retrieve(answers[i]["q"], top_k=4, decompose=False)
-            except Exception as exc:  # noqa: BLE001 - 探し直せなくても、前の答えで続ける
-                ctx.debug.setdefault("warnings", []).append(f"qa research failed: {type(exc).__name__}")
+        for hit in ctx.retrieve_many([answers[i]["q"] for i in silent_idx], top_k=4, decompose=False):
+            if isinstance(hit, Exception):  # 探し直せなくても、前の答えで続ける
+                ctx.debug.setdefault("warnings", []).append(f"qa research failed: {type(hit).__name__}")
                 continue
             for r in SA.prepare(SA.with_proofs(hit["results"])):
                 k = r.get("uid") or r.get("entity_id")
@@ -1264,6 +1283,14 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     book_figs: list[dict] = []
     ref_md, ref_blocks = QA.reference_md(answers, sents, figures=ctx.inline_figures(), hidden=ctx.hidden_figures(),
                                          fig_out=book_figs)
+    # 補足の図（事前に作って点検した図。TUTOR_AUX_FIGS=1）：答えに使った塊から対応表でコードが 1 枚選び、モデルの判定
+    # （質問の中心と合うか）を、説明の組み立てと並行に走らせる。両方が通ったときだけ、回答の下の閉じた 1 行として出す
+    aux_fig, aux_future = None, None
+    if AX.enabled() and ctx.inline_figures():
+        aux_fig = AX.pick([b["uid"] for b in ref_blocks], hidden=ctx.hidden_figures(),
+                          shown=[k[4:] for k in ctx.state.get("shown_figs") or [] if k.startswith("aux|")])
+        if aux_fig:
+            aux_future = _AUX_POOL.submit(_aux_gate_call, ctx, wq, aux_fig)
     tail = _qa_tail(calc_md, code_md, premise_md, ref_md)
     if ctx.on_progress and tail:  # 計算と教科書の該当箇所を先に見せる（説明はこのあと）
         try:
@@ -1294,46 +1321,62 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
             info["causal_moved"], info["causal_deleted"] = moved, cdel
     expl = _cut_imitation(expl)
     sent_text = {sid: s for sid, s, _r in sents}
-    # 含意の向き：説明の「P ならば Q」と、拠った教科書の文の含意（教科書の文だけを見て取り出す、1 回）をコードで比べ、逆・裏の文を消す（i184）
-    if impls:
-        try:
-            with ctx.timer("qa_impl"):
-                drop, iinfo = QA.check_implications(ctx.llm, impls, sent_text)
-            expl = QA.drop_sentences(expl, drop)
-            info["implications"] = iinfo
-        except LLMDownAbort:
-            raise
-        except Exception as exc:  # noqa: BLE001 - 確かめられなくても説明は返す
-            if is_llm_unavailable(exc):
-                raise
-            ctx.debug.setdefault("warnings", []).append(f"qa implication check failed: {type(exc).__name__}"[:120])
-    # 値の置き換え：学生の問題を指す文が、質問・会話・計算に無い値を使っていれば消す。教科書は値の出どころにしない（i285：
-    # 説明の塊に埋め込まれた例の値を「この問題の答えは楕円」と書いた。例題の種類の塊だけを除く前の決め方では通った）
+    # 含意の向き：説明の「P ならば Q」と、拠った教科書の文の含意（教科書の文だけを見て取り出す、1 回）をコードで比べ、逆・裏の文を消す（i184）。
+    # 呼び出しは後の確かめ（verify_claims）と同時に走らせる（どちらも文を消すだけ。消す順番と結果は従来と同じになるよう、
+    # 下の _checks と最後の消し方で組み立てる）。以前は含意の確かめ（約 5 秒）を待ってから確かめを始めていた
+    impl_future = _IMPL_POOL.submit(_qa_impl_call, ctx, impls, sent_text) if impls else None
     history = "\n".join(h.get("text", "") for h in ctx.state.get("history") or [])
-    expl, vdrop = QA.check_values(expl, "\n".join([question, history, facts]), question)
-    info["value_dropped"] = vdrop
-    if infer:  # 推測の部分にも同じ消すだけの確かめをかける
-        infer, vdrop2 = QA.check_values(infer, "\n".join([question, history, facts]), question)
-        infer, _ori2 = SA.orientation_check(infer)
-        vdrop = vdrop + vdrop2
-    ask_data = bool(vdrop) and not CTL.has_data(question)  # 学生の数が分からない：実際の式・行列を聞く
-    # 教科書について述べた文（書かれている・いない、教科書が示す根拠）は消す。見つからなかった小問はコードが定型の文で知らせる
-    # （final_qa の j040・j153、前の i173・i157）
-    shown_ids = {c for a in answers for c in a.get("cite") or []}
-    mtrim: list[str] = []
-    expl, mdrop = QA.drop_meta(expl, attribs, shown_ids, trimmed=mtrim)
-    if infer:
-        infer, mdrop2 = QA.drop_meta(infer, attribs, shown_ids, trimmed=mtrim)
-        mdrop += mdrop2
-    info["meta_dropped"], info["meta_trimmed"] = mdrop, mtrim
-    # 既存のコードの確かめ：行の和・列の和と足す向き、学生の結果の正誤、書いたあとの確かめ（指摘された文は消すだけ）
     concrete = CTL.has_data(question) or any(a.get("kind") == "compute" for a in asks)
-    expl, ori = SA.orientation_check(expl)
-    expl, unf = SA.drop_unfounded(expl, question, judge_ok=concrete or any(r.get("verdict") for r in vrows or []))
-    info.update(orientation_dropped=ori, unfounded=unf)
-    if VC.enabled() and expl.strip():
-        ctx_text = "\n".join(f"[{sid}] {s}" for sid, s, _r in sents)
-        expl = _verify_delete(ctx, wq, ctx_text, tools, vrows, expl, calc_md)
+    shown_ids = {c for a in answers for c in a.get("cite") or []}
+
+    def _checks(expl: str, infer: str) -> tuple[str, str, bool]:
+        """コードだけの確かめ（呼び出しなし）。含意の確かめで消した後の本文にかける（従来の順番）。"""
+        # 値の置き換え：学生の問題を指す文が、質問・会話・計算に無い値を使っていれば消す。教科書は値の出どころにしない（i285：
+        # 説明の塊に埋め込まれた例の値を「この問題の答えは楕円」と書いた。例題の種類の塊だけを除く前の決め方では通った）
+        expl, vdrop = QA.check_values(expl, "\n".join([question, history, facts]), question)
+        info["value_dropped"] = vdrop
+        if infer:  # 推測の部分にも同じ消すだけの確かめをかける
+            infer, vdrop2 = QA.check_values(infer, "\n".join([question, history, facts]), question)
+            infer, _ori2 = SA.orientation_check(infer)
+            vdrop = vdrop + vdrop2
+        ask_data = bool(vdrop) and not CTL.has_data(question)  # 学生の数が分からない：実際の式・行列を聞く
+        # 教科書について述べた文（書かれている・いない、教科書が示す根拠）は消す。見つからなかった小問はコードが定型の文で知らせる
+        # （final_qa の j040・j153、前の i173・i157）
+        mtrim: list[str] = []
+        expl, mdrop = QA.drop_meta(expl, attribs, shown_ids, trimmed=mtrim)
+        if infer:
+            infer, mdrop2 = QA.drop_meta(infer, attribs, shown_ids, trimmed=mtrim)
+            mdrop += mdrop2
+        info["meta_dropped"], info["meta_trimmed"] = mdrop, mtrim
+        # 既存のコードの確かめ：行の和・列の和と足す向き、学生の結果の正誤
+        expl, ori = SA.orientation_check(expl)
+        expl, unf = SA.drop_unfounded(expl, question, judge_ok=concrete or any(r.get("verdict") for r in vrows or []))
+        info.update(orientation_dropped=ori, unfounded=unf)
+        return expl, infer, ask_data
+
+    def _impl_drop() -> list[str]:
+        if impl_future is None:
+            return []
+        drop, iinfo = impl_future.result()  # 呼び出しが落ちたときは従来どおり（LLM が止まっていれば上げる。他は警告だけ）
+        if iinfo is not None:
+            info["implications"] = iinfo
+        return drop
+
+    # 書いたあとの確かめ（指摘された文は消すだけ）。含意の確かめの結果を待たずに、それで消える前の本文で始める。
+    # 指摘は最後に、従来の順番で作った本文（含意で消す → コードの確かめ）から消す
+    if VC.enabled():
+        pre, _pre_infer, _ = _checks(expl, infer)
+        if pre.strip():
+            ctx_text = "\n".join(f"[{sid}] {s}" for sid, s, _r in sents)
+            flags = _verify_flags(ctx, wq, ctx_text, tools, vrows, pre, calc_md)
+            expl, infer, ask_data = _checks(QA.drop_sentences(expl, _impl_drop()), infer)
+            if flags and expl.strip():
+                expl, removed = VC.remove_flagged(expl, flags)
+                ctx.debug["verify_claims"]["removed"] = removed
+        else:
+            expl, infer, ask_data = _checks(QA.drop_sentences(expl, _impl_drop()), infer)
+    else:
+        expl, infer, ask_data = _checks(QA.drop_sentences(expl, _impl_drop()), infer)
     # 聞かれた値が本文にも計算の欄にも無ければ、コードの計算の答えを 1 行足す
     req = QA.requested_lines(asks, tools, kept, "\n".join([expl, calc_md]))
     if req:
@@ -1366,6 +1409,15 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
             ctx.state["shown_figs"] = (shown + [fkey])[-20:]
     fig_md = QA.figure_md(fplan) if fplan else ""
     info["figures"] = {"book": [f["id"] for f in book_figs], "template": fplan["template"] if fplan else None}
+    # 補足の図：システムが描く図を出すときは出さない（別の例の図が 2 つ並ぶと混ざる）。判定が yes のときだけ出す
+    aux_pub = None
+    if aux_future is not None:
+        ok, ginfo = _aux_gate_take(ctx, aux_future)
+        shown_aux = ok and not fplan
+        info["aux_figure"] = {"id": aux_fig["id"], "uid": aux_fig["uid"], "gate": ginfo, "shown": shown_aux}
+        if shown_aux:
+            aux_pub = AX.public(aux_fig)
+            ctx.state["shown_figs"] = (list(ctx.state.get("shown_figs") or []) + [f"aux|{aux_fig['id']}"])[-20:]
     blocks = [{"kind": "explanation", "md": expl, "verified": False, "source": "textbook_subanswers"}]
     if fig_md:
         blocks.append({"kind": "figure", "md": fig_md, "verified": True, "source": "code"})
@@ -1393,6 +1445,8 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
             notice = notice + " " + QA.MSG_CONSENT_PART
             ctx.state["pending"] = {"type": "outside_consent", "question": question}
     blocks += ref_blocks
+    if aux_pub:  # 本文（text）には入れない。画面は figures の kind="aux" を、回答の下の閉じた 1 行として出す
+        blocks.append({"kind": "aux_figure", "md": "", "fig": aux_pub["id"], "verified": False, "source": "pregen"})
     text = "\n\n".join(x for x in [expl, (QA.INFER_HEAD + "\n\n" + infer) if infer else "",
                                    (QA.LABEL_OUTSIDE + "\n\n" + outside_md) if outside_md else "", fig_md, tail] if x)
     tier = "textbook" if any(a.get("cite") for a in answers) else ("computed" if calc_md or code_md else "unverified")
@@ -1407,7 +1461,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # 次の質問の候補：答えに使った教科書の項目の前後（押すと、その文を新しい質問として同じ流れで答える）
     steps = QA.next_steps(used_uids) if not options else []
     ctx.state["qa_next"] = {c["id"]: c["text"] for c in steps}
-    figs = book_figs + ([FP.public(fplan)] if fplan else [])
+    figs = book_figs + ([FP.public(fplan)] if fplan else []) + ([aux_pub] if aux_pub else [])
     resp = ctx.response("answer", text, citations=cites, notice=notice, options=options,
                         chips=[{"id": c["id"], "label": c["label"]} for c in steps], figures=figs,
                         grounding={"full": "textbook", "partial": "partial", "none": "none"}[mode])
@@ -1873,9 +1927,57 @@ def _verify(ctx: Ctx, question: str, context: str, tools: list, vrows: list[dict
     return (new, *out[1:])
 
 
+_IMPL_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tutor-impl")
+
+
+def _qa_impl_call(ctx: Ctx, impls: list[dict], sent_text: dict) -> tuple[list[str], dict | None]:
+    """含意の向きの確かめ（別スレッドで、書いたあとの確かめと同時に走らせる）。失敗は従来どおり警告だけ。"""
+    try:
+        with ctx.timer("qa_impl"):
+            return QA.check_implications(ctx.llm, impls, sent_text)
+    except LLMDownAbort:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 確かめられなくても説明は返す
+        if is_llm_unavailable(exc):
+            raise
+        ctx.debug.setdefault("warnings", []).append(f"qa implication check failed: {type(exc).__name__}"[:120])
+        return [], None
+
+
+_AUX_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tutor-auxfig")
+AUX_GATE_WAIT_S = 8.0  # 説明の組み立てより先に終わる（中央値 4 秒台）。説明を書かない回答でも、これ以上は待たない
+
+
+def _aux_gate_call(ctx: Ctx, question: str, fig: dict) -> tuple[bool, dict]:
+    """補足の図を出してよいかの判定（別スレッド）。失敗したら出さない（回答は止めない）。"""
+    try:
+        with ctx.timer("aux_fig"):
+            return AX.gate(ctx.llm, question, fig)
+    except Exception as exc:  # noqa: BLE001 - 図の判定ができなくても回答は返す
+        return False, {"error": type(exc).__name__}
+
+
+def _aux_gate_take(ctx: Ctx, future) -> tuple[bool, dict]:
+    try:
+        return future.result(timeout=AUX_GATE_WAIT_S)
+    except Exception as exc:  # noqa: BLE001 - 間に合わない・落ちたときは出さない
+        return False, {"error": type(exc).__name__}
+
+
 def _verify_delete(ctx: Ctx, question: str, context: str, tools: list, vrows: list[dict], text: str,
                    appendix: str = "") -> str:
     """書いた回答を確かめ（2 回の確かめ・考える呼び出し、従来と同じ）、挙げられた文を消す（書き直さない）。"""
+    flags = _verify_flags(ctx, question, context, tools, vrows, text, appendix)
+    if not flags:
+        return text
+    new, removed = VC.remove_flagged(text, flags)
+    ctx.debug["verify_claims"]["removed"] = removed
+    return new
+
+
+def _verify_flags(ctx: Ctx, question: str, context: str, tools: list, vrows: list[dict], text: str,
+                  appendix: str = "") -> list[dict]:
+    """書いた回答を確かめ、消す文の指摘を返す（消すのは呼び出し側）。確かめられなければ空。"""
     facts = "\n\n".join(x for x in [_tool_facts(tools), appendix] if x.strip())
     known = [r for r in vrows or [] if r.get("by") in ("code", "code_table")]
     if known:
@@ -1891,15 +1993,11 @@ def _verify_delete(ctx: Ctx, question: str, context: str, tools: list, vrows: li
         if is_llm_unavailable(exc):
             raise
         ctx.debug.setdefault("warnings", []).append(f"verify failed: {type(exc).__name__}: {exc}"[:200])
-        return text
+        return []
     if detail.get("rejected") or detail.get("each") or detail.get("errors"):
         info["detail"] = [{k: detail[k] for k in ("each", "rejected", "errors") if k in detail}]
     info["first"] = flags
-    if not flags:
-        return text
-    new, removed = VC.remove_flagged(text, flags)
-    info["removed"] = removed
-    return new
+    return list(flags or [])
 
 
 def _cover(ctx: Ctx, question: str, plan: dict, text: str, calc_md: str, context: str, vrows: list | None = None) -> str:
@@ -1986,11 +2084,9 @@ def _strict_expand(ctx: Ctx, question: str, results: list[dict], terms_job) -> l
             ctx.debug.setdefault("warnings", []).append(f"concept terms failed: {type(exc).__name__}"[:120])
     info["terms"] = terms
     extra: list[dict] = []
-    for t in terms:
-        try:
-            hit = ctx.retrieve(t, top_k=3, decompose=False)
-        except Exception as exc:  # noqa: BLE001
-            ctx.debug.setdefault("warnings", []).append(f"term search failed: {type(exc).__name__}")
+    for hit in ctx.retrieve_many(terms, top_k=3, decompose=False):
+        if isinstance(hit, Exception):
+            ctx.debug.setdefault("warnings", []).append(f"term search failed: {type(hit).__name__}")
             continue
         extra += [r for r in hit["results"] if float(r.get("rerank_score") or 0) >= SA.TERM_MIN_SCORE][:SA.TERM_KEEP]
     info["term_units"] = [(r.get("uid"), round(float(r.get("rerank_score") or 0), 3)) for r in extra]
@@ -2008,11 +2104,9 @@ def _strict_research(ctx: Ctx, question: str, results: list[dict], aj: dict, pla
     first = {"verdict": aj["verdict"], "missing": aj.get("missing", "")}
     have = {r.get("uid") or r.get("entity_id") for r in results}
     extra: list[dict] = []
-    for q in SA.research_queries(question, plan, aj.get("missing", "")):
-        try:
-            hit = ctx.retrieve(q, top_k=add_k, decompose=False)
-        except Exception as exc:  # noqa: BLE001 - 探し直せなくても、前の判定で答える
-            ctx.debug.setdefault("warnings", []).append(f"strict research failed: {type(exc).__name__}")
+    for hit in ctx.retrieve_many(SA.research_queries(question, plan, aj.get("missing", "")), top_k=add_k, decompose=False):
+        if isinstance(hit, Exception):  # 探し直せなくても、前の判定で答える
+            ctx.debug.setdefault("warnings", []).append(f"strict research failed: {type(hit).__name__}")
             continue
         for r in SA.with_proofs(hit["results"]):
             k = r.get("uid") or r.get("entity_id")

@@ -60,6 +60,19 @@ class SelectTests(unittest.TestCase):
             self.assertIsNone(FP.select(q, None), q)
         self.assertIsNotNone(FP.select("なぜ det(A−λE)=0 を解くの？", None))
 
+    def test_no_example_matrix_when_question_writes_matrices_or_points_in_other_notations(self):
+        # 行列を (1 2 / 1 3) や LaTeX で 2 つ書いた質問・点の座標を書いた質問に、例の行列 (2 1 / 1 2) の図を付けない
+        for q in ("1次変換 f の行列が (1 2 / 1 3)、g の行列が (2 0 / 1 1)。点 P を f で移してから g で移すと Q(-2,-3) になる。P を求めて",
+                  "f を A=\\begin{pmatrix}1&2\\\\1&3\\end{pmatrix}、g を B=\\begin{pmatrix}2&0\\\\1&1\\end{pmatrix} で表される1次変換とする。"
+                  "g∘f で点 P が Q に移る。P は？",
+                  "(1,0) が (2,1) に、(0,1) が (1,3) に移る1次変換の行列は？"):
+            self.assertIsNone(FP.select(q, []), q)
+        # 質問の行列が 2×2 で 1 つなら、その行列で描く（今までどおり）
+        plan = FP.select("1次変換の行列が (1 2 / 1 3) のとき、どんな変換？", [])
+        self.assertEqual((plan or {}).get("data", {}).get("A"), [["1", "2"], ["1", "3"]])
+        # 数の無い質問は、例の行列で描く（今までどおり）
+        self.assertEqual((FP.select("1次変換って何？", []) or {}).get("template"), "linmap")
+
     def test_rotation_matrix_gets_rotating_figure(self):
         # 「回転行列」の「転」が「転置行列」を除く条件に当たり、図が出なかった
         for q in ("回転行列って何？", "回転移動を表す行列は？"):

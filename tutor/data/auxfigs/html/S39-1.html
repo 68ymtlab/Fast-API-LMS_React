@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>核：0 に移る点の集まり</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;}
+  body{font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN",sans-serif;
+       padding:8px;max-width:720px;margin:0 auto;overflow-x:hidden;}
+  h1{font-size:17px;margin:0 0 4px;font-weight:700;}
+  .bb{font-size:1.25em;line-height:1;}
+  .pt{font-size:13px;margin:0 0 6px;line-height:1.45;}
+  .panels{display:flex;gap:4px;align-items:flex-start;}
+  .left{flex:0 1 66%;min-width:0;}
+  .right{flex:0 1 32%;min-width:0;}
+  svg{display:block;width:100%;height:auto;touch-action:none;-webkit-user-select:none;user-select:none;}
+  .read{font-size:14px;margin:6px 0 0;line-height:1.5;font-variant-numeric:tabular-nums;}
+  .msg{font-size:14px;min-height:22px;margin:2px 0 4px;color:#c62828;font-weight:700;}
+  .ctrl{display:flex;align-items:center;gap:8px;font-size:15px;}
+  .ctrl span{width:70px;flex:none;font-variant-numeric:tabular-nums;}
+  input[type=range]{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:44px;background:transparent;}
+  input[type=range]::-webkit-slider-runnable-track{height:4px;background:#111;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:44px;
+     border-radius:50%;background:#fff;border:3px solid #c62828;margin-top:-20px;}
+  input[type=range]::-moz-range-track{height:4px;background:#111;}
+  input[type=range]::-moz-range-thumb{width:38px;height:38px;border-radius:50%;background:#fff;border:3px solid #c62828;}
+  .dim{font-size:14px;border-top:1px solid #111;margin-top:6px;padding-top:6px;}
+  .hint{font-size:13px;color:#333;margin:2px 0 0;}
+</style>
+</head>
+<body>
+<h1>核：<span class="bb">𝟘</span> に移る点の集まり</h1>
+<p class="pt">見るポイント：この平面上の点はすべて 0 に移る（核）、移った先は数直線（像）</p>
+
+<div class="panels">
+  <div class="left">
+    <svg id="sv" viewBox="0 0 230 300" aria-label="3次元空間と平面"></svg>
+  </div>
+  <div class="right">
+    <svg id="sl" viewBox="0 0 100 300" aria-label="R1の数直線"></svg>
+  </div>
+</div>
+
+<p class="read" id="read"></p>
+<div class="msg" id="msg">&nbsp;</div>
+<div class="ctrl"><span id="s3l">x₃ = 1.0</span><input id="s3" type="range" min="-30" max="30" step="1" value="10" aria-label="x3"></div>
+<p class="hint">左の図をドラッグすると P が横に（x₁, x₂ が）動く</p>
+<div class="dim">dim(ker f) = 2 ，dim(Im f) = 1 ，3 = 2 + 1（次元定理）</div>
+
+<script>
+(function(){
+  var NAVY="#111", BLUE="#1f6fb2", RED="#c62828";
+  var sv=document.getElementById("sv"), sl=document.getElementById("sl");
+  var read=document.getElementById("read"), msg=document.getElementById("msg");
+  var s3=document.getElementById("s3"), s3l=document.getElementById("s3l");
+
+  /* 平行投影：x₃ が上。板を斜め上から見る向き（法線と視線の cos = 0.45、node で確認）。
+     板より上（f>0）が見る人の側になる */
+  var th=-35*Math.PI/180, ph=35*Math.PI/180;
+  var R=[-Math.sin(th), Math.cos(th), 0];
+  var U=[-Math.cos(th)*Math.sin(ph), -Math.sin(th)*Math.sin(ph), Math.cos(ph)];
+  var S=24, CX=115, CY=148;
+  function prj(p){
+    return [CX+S*(R[0]*p[0]+R[1]*p[1]+R[2]*p[2]),
+            CY-S*(U[0]*p[0]+U[1]*p[1]+U[2]*p[2])];
+  }
+  /* 状態（1/10 単位の整数） */
+  var X1=10, X2=10, X3=10;
+  var hits=[];   /* f(P)=0 になった点の記録 */
+
+  function el(n,a){var e=document.createElementNS("http://www.w3.org/2000/svg",n);
+    for(var k in a) e.setAttribute(k,a[k]); return e;}
+  function line(p,q,o){var a=prj(p),b=prj(q);
+    return el("line",Object.assign({x1:a[0],y1:a[1],x2:b[0],y2:b[1]},o));}
+  function txt(x,y,t,o,sub){var e=el("text",Object.assign({x:x,y:y,"font-size":14,fill:NAVY,
+      stroke:"#fff","stroke-width":3.5,"paint-order":"stroke","stroke-linejoin":"round"},o));
+    e.textContent=t;
+    if(sub){var u=el("tspan",{"font-size":10,dy:3});u.textContent=sub;e.appendChild(u);}
+    return e;}
+
+  /* ---- 左：板より奥にある軸の半分は破線（板の前に描く） ---- */
+  var O=[0,0,0];
+  [[[3,0,0],[-3,0,0]],[[0,3,0],[0,-3,0]],[[0,0,3],[0,0,-3]]].forEach(function(ax){
+    ax.forEach(function(e){
+      var behind=(e[0]+e[1]+e[2])<0;
+      if(behind) sv.appendChild(line(O,e,{stroke:"#888","stroke-width":1.2,"stroke-dasharray":"4 3"}));
+    });
+  });
+  var hex=[[3,0,-3],[3,-3,0],[0,-3,3],[-3,0,3],[-3,3,0],[0,3,-3]];
+  var pts=hex.map(prj).map(function(a){return a[0].toFixed(1)+","+a[1].toFixed(1);}).join(" ");
+  var plane=el("polygon",{points:pts,fill:BLUE,"fill-opacity":0.2,stroke:BLUE,
+    "stroke-width":2,"stroke-dasharray":"6 4"});
+  sv.appendChild(plane);
+  var hitG=el("g",{}); sv.appendChild(hitG);
+  [[[3,0,0],"1"],[[0,3,0],"2"],[[0,0,3],"3"]].forEach(function(a){
+    sv.appendChild(line(O,a[0],{stroke:NAVY,"stroke-width":1.3}));
+  });
+  var o=prj(O);
+  sv.appendChild(el("circle",{cx:o[0],cy:o[1],r:2.5,fill:NAVY}));
+  var e1=prj([3,0,0]), e2=prj([0,3,0]), e3=prj([0,0,3]);
+  var axLab=[txt(e1[0]+4,e1[1]+16,"x",{},"1"), txt(e2[0]+4,e2[1]-6,"x",{},"2"), txt(e3[0]+6,e3[1]+4,"x",{},"3")];
+  var axPos=[[e1[0]+10,e1[1]+11],[e2[0]+10,e2[1]-11],[e3[0]+12,e3[1]-1]];
+  axLab.forEach(function(t){sv.appendChild(t);});
+  sv.appendChild(txt(6,292,"ker f：x₁ + x₂ + x₃ = 0",{fill:BLUE,"font-size":14}));
+
+  var drop=el("line",{stroke:RED,"stroke-width":2,"stroke-dasharray":"3 3"});
+  sv.appendChild(drop);
+  var footDot=el("circle",{r:3.5,fill:"#fff",stroke:RED,"stroke-width":1.8});
+  sv.appendChild(footDot);
+  var pDot=el("circle",{r:7,"stroke-width":2.5});
+  sv.appendChild(pDot);
+  var pLab=txt(0,0,"P",{fill:RED,"font-weight":"700","font-size":15});
+  sv.appendChild(pLab);
+
+  /* ---- 右：数直線 ---- */
+  var TOP=30, BOT=270, LX=46;
+  function yv(v){return 150-v*20;}
+  sl.appendChild(el("line",{x1:LX,y1:TOP,x2:LX,y2:BOT,stroke:NAVY,"stroke-width":2}));
+  for(var v=-6;v<=6;v++){
+    var L=(v===0)?11:(v%3===0?8:5);
+    sl.appendChild(el("line",{x1:LX-L,y1:yv(v),x2:LX+L,y2:yv(v),stroke:NAVY,"stroke-width":(v===0)?2:1}));
+    if(v%3===0) sl.appendChild(txt(LX-14,yv(v)+5,String(v).replace("-","−"),{"text-anchor":"end"}));
+  }
+  sl.appendChild(txt(LX,18,"Im f",{"text-anchor":"middle"}));
+  var mTick=el("line",{stroke:RED,"stroke-width":3});
+  sl.appendChild(mTick);
+  var mDot=el("circle",{cx:LX,r:7,fill:RED,style:"transition:r .2s, cy .15s"});
+  sl.appendChild(mDot);
+  var mLab=txt(0,0,"",{fill:RED,"font-weight":"700","font-size":15});
+  sl.appendChild(mLab);
+
+  function f10(){return X1+X2+X3;}
+  function fm(t){return (t/10).toFixed(1).replace("-","−");}
+
+  function draw(){
+    var p=[X1/10,X2/10,X3/10], q=prj(p), t=f10();
+    /* P の真下（または真上）の板の点：x₃ = −(x₁+x₂)。縦の破線の長さが f(P) */
+    var fz=-(p[0]+p[1]);
+    if(t!==0 && Math.abs(fz)<=3){
+      var g=prj([p[0],p[1],fz]);
+      drop.setAttribute("x1",q[0]);drop.setAttribute("y1",q[1]);
+      drop.setAttribute("x2",g[0]);drop.setAttribute("y2",g[1]);
+      drop.setAttribute("opacity",1);
+      footDot.setAttribute("cx",g[0]);footDot.setAttribute("cy",g[1]);
+      footDot.setAttribute("opacity",1);
+    }else{drop.setAttribute("opacity",0);footDot.setAttribute("opacity",0);}
+
+    /* 板より上は塗りつぶし、板より下（奥）は白抜きの薄い丸 */
+    pDot.setAttribute("cx",q[0]); pDot.setAttribute("cy",q[1]);
+    if(t<0){ pDot.setAttribute("fill","#fff"); pDot.setAttribute("stroke",RED); pDot.setAttribute("opacity",0.75); }
+    else   { pDot.setAttribute("fill",RED); pDot.setAttribute("stroke","#fff"); pDot.setAttribute("opacity",1); }
+    /* 軸の文字と重なるときは軸の文字を薄く、P の文字は空いている側へ */
+    axLab.forEach(function(t,i){
+      var near=Math.hypot(axPos[i][0]-q[0],axPos[i][1]-q[1])<22;
+      t.setAttribute("opacity",near?0.15:1);
+    });
+    var cand=[[10,-8],[-20,-8],[10,20],[-20,20]], best=cand[0], bd=-1;
+    cand.forEach(function(c){
+      var x=q[0]+c[0]+4, y=q[1]+c[1]-5, dmin=1e9;
+      axPos.forEach(function(a){dmin=Math.min(dmin,Math.hypot(a[0]-x,a[1]-y));});
+      if(drop.getAttribute("opacity")==="1"){ var fx=+drop.getAttribute("x2"), fy=+drop.getAttribute("y2");
+        if((fy-q[1])*(c[1])>0 && Math.abs(c[0])<25) dmin=Math.min(dmin,12); }
+      if(dmin>bd+4){bd=dmin;best=c;}
+    });
+    pLab.setAttribute("x",q[0]+best[0]); pLab.setAttribute("y",q[1]+best[1]);
+
+    /* 板に乗った点を記録して残す */
+    if(t===0){
+      var key=X1+","+X2;
+      if(!hits.some(function(h){return h.key===key;})){
+        hits.push({key:key,p:p.slice()}); if(hits.length>300) hits.shift();
+        var hq=prj(p);
+        hitG.appendChild(el("circle",{cx:hq[0],cy:hq[1],r:2.6,fill:BLUE,"fill-opacity":0.6}));
+        if(hitG.childNodes.length>300) hitG.removeChild(hitG.firstChild);
+      }
+    }
+
+    var val=t/10, y=yv(val);
+    mDot.setAttribute("cy",y);
+    mDot.setAttribute("r",(t===0)?9:6);
+    mTick.setAttribute("x1",LX-12);mTick.setAttribute("x2",LX+12);
+    mTick.setAttribute("y1",y);mTick.setAttribute("y2",y);
+    mLab.setAttribute("x",LX+16);
+    mLab.setAttribute("y",y+(y<60?16:(y>250?-10:5)));
+    mLab.textContent=fm(t);
+
+    plane.setAttribute("fill-opacity",(t===0)?0.4:0.2);
+    read.innerHTML="P = ("+fm(X1)+", "+fm(X2)+", "+fm(X3)+")　f(P) = "+fm(t);
+    msg.innerHTML=(t===0)?"f(P) = <span class='bb'>𝟘</span>：P は核 ker f の元":"&nbsp;";
+    s3.value=X3; s3l.textContent="x₃ = "+fm(X3);
+  }
+
+  /* 板のごく近く（f(P) が ±0.1）のときだけ板にぴったり乗せる */
+  function clampSum(){
+    var t=f10();
+    if(Math.abs(t)<=1 && t!==0){
+      var c=X1-t;
+      if(c>=-30&&c<=30){X1=c;}
+    }
+    return Math.abs(f10())<=60;     /* 数直線は −6〜6：f(P) がその外に出る位置には動かさない */
+  }
+
+  /* ドラッグ（x₃ は固定、x₁ と x₂ を動かす） */
+  var det=R[0]*U[1]-R[1]*U[0], dragging=false;
+  function setFromPointer(ev){
+    var r=sv.getBoundingClientRect();
+    var px=(ev.clientX-r.left)*230/r.width, py=(ev.clientY-r.top)*300/r.height;
+    var A=(px-CX)/S, B=(CY-py)/S-U[2]*(X3/10);
+    var nx1=( A*U[1]-R[1]*B)/det;
+    var nx2=(R[0]*B-A*U[0])/det;
+    var o1=X1,o2=X2;
+    X1=Math.max(-30,Math.min(30,Math.round(nx1*10)));
+    X2=Math.max(-30,Math.min(30,Math.round(nx2*10)));
+    if(!clampSum()){X1=o1;X2=o2;}
+    draw();
+  }
+  sv.addEventListener("pointerdown",function(e){dragging=true;sv.setPointerCapture(e.pointerId);setFromPointer(e);e.preventDefault();});
+  sv.addEventListener("pointermove",function(e){if(dragging){setFromPointer(e);e.preventDefault();}});
+  sv.addEventListener("pointerup",function(){dragging=false;});
+  sv.addEventListener("pointercancel",function(){dragging=false;});
+
+  s3.addEventListener("input",function(){
+    var n=parseInt(s3.value,10), t=X1+X2+n;
+    if(Math.abs(t)>60){ n=Math.max(-30,Math.min(30,(t>0?60:-60)-(X1+X2))); }
+    X3=n; draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>

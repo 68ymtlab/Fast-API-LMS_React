@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>クラメルの公式：差し替える列</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:460px;margin:0 auto;padding:10px 8px 24px;box-sizing:border-box;overflow-x:hidden;}
+  h1{font-size:17px;margin:4px 0 6px;}
+  .pt{font-size:13px;margin:0 0 8px;line-height:1.4;}
+  .bb{font-family:"STIX Two Math","Cambria Math","Noto Sans Math","Apple Symbols",serif;font-size:1.25em;}
+  table.sys{border-collapse:collapse;font-size:15px;margin:0 0 4px 4px;}
+  table.sys td{padding:2px 4px;text-align:right;white-space:nowrap;}
+  table.sys td.hi{background:#e4e4e4;font-weight:bold;}
+  table.sys td.rhs{color:#1565c0;}
+  svg{width:100%;height:auto;display:block;}
+  .btns{display:flex;gap:8px;margin-top:10px;}
+  button{flex:1;min-height:44px;font-size:17px;background:#fff;color:#111;
+    border:2px solid #111;border-radius:6px;}
+  button.on{background:#1565c0;border-color:#1565c0;color:#fff;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>クラメルの公式：差し替える列</h1>
+<p class="pt">見るポイント：求める文字の列だけを右辺の列 <span class="bb">𝕓</span> に差し替える</p>
+<table class="sys" id="sys"></table>
+
+<svg id="fig" viewBox="0 0 360 282" role="img" aria-label="クラメルの公式の列の差し替え">
+  <!-- 上段：A と b -->
+  <text x="6" y="60" font-size="16">A =</text>
+  <rect id="hlA" x="0" y="20" width="32" height="70" fill="#e4e4e4"/>
+  <path d="M50 22 Q38 55 50 88" fill="none" stroke="#111" stroke-width="1.6"/>
+  <path d="M148 22 Q160 55 148 88" fill="none" stroke="#111" stroke-width="1.6"/>
+  <g id="Acells" font-size="15" text-anchor="middle"></g>
+
+  <text x="176" y="60" font-size="16" fill="#1565c0"><tspan class="bb">𝕓</tspan> =</text>
+  <path d="M216 22 Q204 55 216 88" fill="none" stroke="#1565c0" stroke-width="1.6"/>
+  <path d="M244 22 Q256 55 244 88" fill="none" stroke="#1565c0" stroke-width="1.6"/>
+  <g id="bcells" font-size="15" text-anchor="middle" fill="#1565c0"></g>
+  <text x="270" y="60" font-size="15">|A| = <tspan id="dA">4</tspan></text>
+
+  <!-- 下段：分数 -->
+  <rect id="hl" x="106" y="140" width="34" height="74" fill="none"
+        stroke="#1565c0" stroke-width="1.6" stroke-dasharray="4 3"/>
+  <line x1="102" y1="142" x2="102" y2="212" stroke="#111" stroke-width="1.6"/>
+  <line x1="212" y1="142" x2="212" y2="212" stroke="#111" stroke-width="1.6"/>
+
+  <clipPath id="cp"><rect x="98" y="142" width="118" height="70"/></clipPath>
+  <g clip-path="url(#cp)">
+    <g id="ncells" font-size="15" text-anchor="middle"></g>
+    <g id="incells" font-size="15" text-anchor="middle" fill="#1565c0"></g>
+  </g>
+  <text id="newlab" class="bb" x="0" y="135" font-size="15" fill="#1565c0" text-anchor="middle"></text>
+
+  <!-- 分数線の高さに「x =」と結果をそろえる -->
+  <text id="vlabel" x="50" y="231" font-size="18">x =</text>
+  <line x1="92" y1="225" x2="222" y2="225" stroke="#111" stroke-width="1.8"/>
+  <text x="157" y="249" font-size="15" text-anchor="middle">|A|</text>
+
+  <text x="232" y="231" font-size="18">=</text>
+  <text id="rnum" x="266" y="217" font-size="17" text-anchor="middle"></text>
+  <line x1="250" y1="225" x2="282" y2="225" stroke="#111" stroke-width="1.4"/>
+  <text id="rden" x="266" y="246" font-size="17" text-anchor="middle"></text>
+  <text id="rval" x="290" y="231" font-size="18" font-weight="bold"></text>
+</svg>
+
+<div class="btns">
+  <button id="b0" class="on">x</button>
+  <button id="b1">y</button>
+  <button id="b2">z</button>
+</div>
+</div>
+
+<script>
+(function(){
+  var SVGNS="http://www.w3.org/2000/svg";
+  var A=[[1,3,5],[3,7,11],[-1,4,7]], b=[6,16,-3];
+  var names=["x","y","z"];
+  function det(m){
+    return m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])
+         - m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])
+         + m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
+  }
+  function rep(j){ return A.map(function(r,i){ return r.map(function(v,k){ return k===j?b[i]:v; }); }); }
+  function num(v){ return v<0 ? "−"+Math.abs(v) : String(v); }
+  var dA=det(A);
+  document.getElementById("dA").textContent=num(dA);
+
+  /* 連立方程式（係数から作る） */
+  var sys=document.getElementById("sys"), sysCells=[];
+  for(var i=0;i<3;i++){
+    var tr=document.createElement("tr"); sysCells[i]=[];
+    for(var k=0;k<3;k++){
+      var td=document.createElement("td"), c=A[i][k], s="";
+      var mag=Math.abs(c)===1?"":String(Math.abs(c));
+      if(k===0) s=(c<0?"−":"")+mag+names[k];
+      else s=(c<0?"− ":"+ ")+mag+names[k];
+      td.textContent=s; tr.appendChild(td); sysCells[i].push(td);
+    }
+    var tdr=document.createElement("td"); tdr.className="rhs"; tdr.textContent="= "+num(b[i]);
+    tr.appendChild(tdr); sys.appendChild(tr);
+  }
+
+  var aColX=[66,99,132], aRowY=[38,61,84];
+  var nColX=[123,157,191], nRowY=[161,184,207];
+
+  function mk(parent,x,y,txt){
+    var t=document.createElementNS(SVGNS,"text");
+    t.setAttribute("x",x); t.setAttribute("y",y);
+    t.textContent=txt; parent.appendChild(t); return t;
+  }
+
+  var gA=document.getElementById("Acells");
+  for(i=0;i<3;i++) for(k=0;k<3;k++) mk(gA,aColX[k],aRowY[i],num(A[i][k]));
+  var gb=document.getElementById("bcells");
+  for(i=0;i<3;i++) mk(gb,230,aRowY[i],num(b[i]));
+
+  var gn=document.getElementById("ncells"), ncell=[];
+  for(i=0;i<3;i++){ ncell[i]=[];
+    for(k=0;k<3;k++) ncell[i][k]=mk(gn,nColX[k],nRowY[i],num(A[i][k]));
+  }
+  var gi=document.getElementById("incells"), icell=[];
+  for(i=0;i<3;i++){ icell[i]=mk(gi,nColX[0],nRowY[i],num(b[i])); icell[i].setAttribute("opacity","0"); }
+
+  var hl=document.getElementById("hl"), hlA=document.getElementById("hlA"),
+      vlab=document.getElementById("vlabel"), newlab=document.getElementById("newlab"),
+      rnum=document.getElementById("rnum"), rden=document.getElementById("rden"),
+      rval=document.getElementById("rval");
+  var btns=[document.getElementById("b0"),document.getElementById("b1"),document.getElementById("b2")];
+  var cur=-1, anim=null;
+
+  function marks(j){
+    hl.setAttribute("x",nColX[j]-17);
+    hlA.setAttribute("x",aColX[j]-16);
+    newlab.setAttribute("x",nColX[j]);
+    newlab.textContent="\u{1D553}";
+    vlab.textContent=names[j]+" =";
+    for(var i=0;i<3;i++) for(var k=0;k<3;k++) sysCells[i][k].className=(k===j)?"hi":"";
+  }
+  function result(j){
+    var n=det(rep(j));
+    rnum.textContent=num(n);
+    rden.textContent=num(dA);
+    rval.textContent="= "+num(n/dA);
+  }
+  function clearResult(){ rnum.textContent=""; rden.textContent=""; rval.textContent=""; }
+
+  function paint(j){
+    for(var i=0;i<3;i++) for(var k=0;k<3;k++){
+      var v=(k===j)?b[i]:A[i][k];
+      ncell[i][k].textContent=num(v);
+      ncell[i][k].setAttribute("y",nRowY[i]);
+      ncell[i][k].setAttribute("opacity","1");
+      ncell[i][k].setAttribute("fill",(k===j)?"#1565c0":"#111");
+    }
+    for(i=0;i<3;i++) icell[i].setAttribute("opacity","0");
+    marks(j); result(j);
+  }
+
+  function setVar(j,animate){
+    for(var q=0;q<3;q++) btns[q].className=(q===j)?"on":"";
+    if(anim){ cancelAnimationFrame(anim); anim=null; }
+    if(!animate || j===cur){ cur=j; paint(j); return; }
+    cur=j;
+    // 分子をいったん A に戻す
+    for(var i=0;i<3;i++) for(var k=0;k<3;k++){
+      ncell[i][k].textContent=num(A[i][k]);
+      ncell[i][k].setAttribute("y",nRowY[i]);
+      ncell[i][k].setAttribute("opacity","1");
+      ncell[i][k].setAttribute("fill","#111");
+    }
+    for(i=0;i<3;i++){
+      icell[i].setAttribute("x",nColX[j]);
+      icell[i].setAttribute("y",nRowY[i]+74);
+      icell[i].setAttribute("opacity","1");
+    }
+    marks(j); clearResult();
+    var t0=null, D=520;
+    function step(ts){
+      if(t0===null) t0=ts;
+      var u=Math.min(1,(ts-t0)/D);
+      var e=u<0.5?2*u*u:1-2*(1-u)*(1-u);
+      for(var i=0;i<3;i++){
+        ncell[i][j].setAttribute("y",nRowY[i]-74*e);
+        ncell[i][j].setAttribute("opacity",String(1-e));
+        icell[i].setAttribute("y",nRowY[i]+74*(1-e));
+      }
+      if(u<1){ anim=requestAnimationFrame(step); }
+      else { anim=null; paint(j); }
+    }
+    anim=requestAnimationFrame(step);
+  }
+
+  btns.forEach(function(btn,j){ btn.addEventListener("click",function(){ setVar(j,true); }); });
+  setVar(0,false);
+})();
+</script>
+</body>
+</html>

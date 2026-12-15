@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A^m で点はどこへ向かうか</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
+    overflow-x:hidden;}
+  .wrap{max-width:560px;margin:0 auto;padding:12px 10px 20px;box-sizing:border-box;}
+  h1{font-size:17px;margin:0 0 6px;font-weight:bold;}
+  .point{font-size:13px;margin:0 0 10px;line-height:1.5;}
+  sup{font-size:12px;line-height:0;}
+  .ex{font-size:14px;margin:0 0 6px;}
+  .mat{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;
+    border-left:1.5px solid #111;border-right:1.5px solid #111;border-radius:7px;
+    padding:0 6px;line-height:1.25;font-variant-numeric:tabular-nums;}
+  svg{display:block;width:100%;height:auto;}
+  .ctrl{margin-top:10px;}
+  .ctrl label{display:block;font-size:14px;margin-bottom:2px;}
+  input[type=range]{width:100%;height:44px;margin:0;background:transparent;
+    -webkit-appearance:none;appearance:none;}
+  input[type=range]:focus{outline:none;}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#bbb;border-radius:3px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:42px;height:42px;border-radius:50%;background:#c0392b;border:2px solid #fff;
+    margin-top:-18px;box-sizing:border-box;}
+  input[type=range]::-moz-range-track{height:6px;background:#bbb;border-radius:3px;}
+  input[type=range]::-moz-range-thumb{width:42px;height:42px;border-radius:50%;
+    background:#c0392b;border:2px solid #fff;}
+  table{border-collapse:collapse;margin-top:6px;font-size:14px;}
+  td{padding:3px 12px 3px 0;vertical-align:top;}
+  td.v{font-variant-numeric:tabular-nums;}
+  .red{color:#c0392b;} .grn{color:#1a7f37;} .blu{color:#1f4fb4;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>A<sup>m</sup> で点はどこへ向かうか</h1>
+  <p class="point">見るポイント：m を増やすと、3<sup>m</sup> 側の固有ベクトル方向にどんどん寄っていく</p>
+
+  <p class="ex">本文の例：A = <span class="mat"><span>1&nbsp;&nbsp;2</span><span>2&nbsp;&nbsp;1</span></span>，<b>x</b> = (1, 0)</p>
+
+  <svg id="fig" viewBox="0 0 360 360" role="img" aria-label="A^m x の矢印と固有ベクトル方向の成分"></svg>
+
+  <div class="ctrl">
+    <label for="m">m（1〜5）</label>
+    <input id="m" type="range" min="1" max="5" step="1" value="1">
+  </div>
+
+  <table>
+    <tr><td>m</td><td class="v" id="om">1</td></tr>
+    <tr><td><b>x</b></td><td class="v">(1, 0)</td></tr>
+    <tr><td class="red">A<sup>m</sup><b>x</b></td><td class="v red" id="ov">(1, 2)</td></tr>
+    <tr><td class="grn">3<sup>m</sup>（λ = 3）</td><td class="v grn" id="ol1">3</td></tr>
+    <tr><td class="blu">(−1)<sup>m</sup>（λ = −1）</td><td class="v blu" id="ol2">−1</td></tr>
+  </table>
+</div>
+
+<script>
+(function(){
+  var svg=document.getElementById("fig"), slider=document.getElementById("m");
+  var S=360, C=S/2, NS="http://www.w3.org/2000/svg";
+  var RED="#c0392b", GRN="#1a7f37", BLU="#1f4fb4";
+
+  /* 本文の式 A^m = 1/2 ( 3^m+(-1)^m  3^m-(-1)^m ; 3^m-(-1)^m  3^m+(-1)^m ) の第1列 = A^m x, x=(1,0) */
+  function Amx(m){
+    var p=Math.pow(3,m), q=Math.pow(-1,m);
+    return [(p+q)/2,(p-q)/2];
+  }
+  /* 固有ベクトル方向の成分：x = 1/2(1,1) - 1/2(-1,1) → 3^m 倍 と (-1)^m 倍 */
+  function comps(m){
+    var a=Math.pow(3,m)/2, b=-Math.pow(-1,m)/2;
+    return [[a,a],[-b,b]];          // a(1,1), b(-1,1)
+  }
+
+  /* 表示範囲: m に応じて自動で広げる（最大 ±200） */
+  function rangeFor(m){
+    var v=Amx(m), need=Math.max(Math.abs(v[0]),Math.abs(v[1]),1)*1.35;
+    var cand=[3,10,30,90,200];
+    for(var i=0;i<cand.length;i++){ if(cand[i]>=need) return cand[i]; }
+    return 200;
+  }
+
+  function el(n,a){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);svg.appendChild(e);return e;}
+  function txt(x,y,s,fill,anchor,size,weight){
+    var t=el("text",{x:x,y:y,fill:fill||"#111","font-size":(size||14),"text-anchor":anchor||"start",
+      "paint-order":"stroke",stroke:"#fff","stroke-width":4});
+    if(weight)t.setAttribute("font-weight",weight);
+    t.textContent=s; return t;
+  }
+  function arrow(x1,y1,x2,y2,col,w,hl){
+    var dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy); if(L<2) return;
+    hl=Math.min(hl||13,L*0.55); var hw=hl*0.45, ux=dx/L, uy=dy/L, bx=x2-ux*hl, by=y2-uy*hl;
+    el("line",{x1:x1,y1:y1,x2:bx,y2:by,stroke:col,"stroke-width":w});
+    el("polygon",{points:x2+","+y2+" "+(bx-uy*hw)+","+(by+ux*hw)+" "+(bx+uy*hw)+","+(by-ux*hw),fill:col});
+  }
+
+  function draw(m){
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+    var R=rangeFor(m), k=(C-26)/R;
+    function X(x){return C+x*k;}
+    function Y(y){return C-y*k;}
+
+    /* 軸と表示範囲 */
+    el("line",{x1:14,y1:C,x2:S-14,y2:C,stroke:"#999","stroke-width":1});
+    el("line",{x1:C,y1:14,x2:C,y2:S-14,stroke:"#999","stroke-width":1});
+    el("line",{x1:X(R),y1:C-4,x2:X(R),y2:C+4,stroke:"#666","stroke-width":1.2});
+    el("line",{x1:C-4,y1:Y(R),x2:C+4,y2:Y(R),stroke:"#666","stroke-width":1.2});
+    txt(X(R),C+19,String(R),"#444","middle",13);
+    txt(C+8,Y(R)+5,String(R),"#444","start",13);
+    txt(C-10,S-8,"表示範囲 −"+R+"〜"+R,"#444","end",13);
+
+    /* 固有ベクトル方向の直線（薄い点線） */
+    var L=R*0.97;
+    el("line",{x1:X(-L),y1:Y(-L),x2:X(L),y2:Y(L),stroke:GRN,"stroke-width":1.2,"stroke-dasharray":"5 4",opacity:0.6});
+    el("line",{x1:X(L),y1:Y(-L),x2:X(-L),y2:Y(L),stroke:BLU,"stroke-width":1.2,"stroke-dasharray":"1 4",opacity:0.8});
+    txt(S-12,24,"y = x（λ = 3）",GRN,"end",13);
+    txt(12,24,"y = −x（λ = −1）",BLU,"start",13);
+
+    /* 固有ベクトル方向の成分（3^m 倍 と (-1)^m 倍）と平行四辺形 */
+    var c=comps(m), v=Amx(m);
+    el("polyline",{points:X(c[0][0])+","+Y(c[0][1])+" "+X(v[0])+","+Y(v[1])+" "+X(c[1][0])+","+Y(c[1][1]),
+      fill:"none",stroke:"#888","stroke-width":1,"stroke-dasharray":"3 3"});
+    arrow(C,C,X(c[0][0]),Y(c[0][1]),GRN,4.5,12);
+    arrow(C,C,X(c[1][0]),Y(c[1][1]),BLU,4.5,10);
+
+    /* 矢印 A^m x （赤、原点始点） */
+    var hx=X(v[0]), hy=Y(v[1]);
+    arrow(C,C,hx,hy,RED,3,14);
+    /* これまでの像（m より前）：今の目盛りでの本当の位置に小さな点で残す */
+    var labeled=[];
+    for(var i=1;i<m;i++){
+      var w=Amx(i), qx=X(w[0]), qy=Y(w[1]);
+      el("line",{x1:C,y1:C,x2:qx,y2:qy,stroke:RED,"stroke-width":1.2,"stroke-dasharray":"3 3",opacity:0.55});
+      el("circle",{cx:qx,cy:qy,r:3.5,fill:"#e8a49c",stroke:RED,"stroke-width":1});
+      var d=Math.hypot(qx-C,qy-C), ok=d>=30;
+      for(var j=0;j<labeled.length;j++){ if(Math.hypot(qx-labeled[j][0],qy-labeled[j][1])<22) ok=false; }
+      if(ok){
+        var ux0=(qx-C)/d, uy0=(qy-C)/d, best=null, bestD=-1;
+        [[uy0,-ux0],[-uy0,ux0]].forEach(function(nv){
+          var lx0=qx+nv[0]*14, ly0=qy+nv[1]*14, dd=Math.abs((lx0-C)+(ly0-C));
+          if(dd>bestD){bestD=dd;best=[lx0,ly0,nv];}
+        });
+        txt(best[0],best[1]+5,"m="+i,RED,(best[2][0]>=0?"start":"end"),13);
+        labeled.push([qx,qy]);
+      }
+    }
+
+    /* ラベルは矢印の先の外側（垂直方向に離す） */
+    var len=Math.hypot(hx-C,hy-C), ux=(hx-C)/len, uy=(hy-C)/len;
+    var px=-uy, py=ux;
+    var lx=hx+ux*6+px*12, ly=hy+uy*6+py*12;
+    var t=txt(lx,ly+5,"",RED,(px>=0?"start":"end"),15,"bold");
+    var a=document.createElementNS(NS,"tspan"); a.textContent="A"; t.appendChild(a);
+    var b=document.createElementNS(NS,"tspan"); b.setAttribute("dy","-6"); b.setAttribute("font-size","12"); b.textContent="m"; t.appendChild(b);
+    var cc=document.createElementNS(NS,"tspan"); cc.setAttribute("dy","6"); cc.setAttribute("dx","2"); cc.textContent="x"; t.appendChild(cc);
+
+    /* 初期点 x=(1,0)：どの目盛りでも本当の位置に黒い点で表示 */
+    var x0=X(1), y0=Y(0);
+    el("circle",{cx:x0,cy:y0,r:4,fill:"#111"});
+    if(x0-C>=10){
+      txt(x0,y0+21,"x","#111","middle",15,"bold");
+    }else{
+      /* O のすぐ近くに来たときは引き出し線でラベルを付ける */
+      el("line",{x1:x0+3,y1:y0+3,x2:C+18,y2:C+10,stroke:"#111","stroke-width":1});
+      txt(C+20,C+23,"x = (1, 0)","#111","start",14,"bold");
+    }
+    el("circle",{cx:C,cy:C,r:2.5,fill:"#111"});
+    txt(C-7,C+18,"O","#111","end",13);
+
+    document.getElementById("om").textContent=m;
+    document.getElementById("ov").textContent="("+v[0]+", "+v[1]+")";
+    document.getElementById("ol1").textContent=Math.pow(3,m);
+    document.getElementById("ol2").textContent=String(Math.pow(-1,m)).replace("-","−");
+  }
+
+  slider.addEventListener("input",function(){draw(+slider.value);});
+  draw(+slider.value);
+})();
+</script>
+</body>
+</html>

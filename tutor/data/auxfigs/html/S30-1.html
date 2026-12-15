@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>掛け算は回転と拡大</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:420px;margin:0 auto;padding:10px 10px 18px;box-sizing:border-box;overflow-x:hidden;}
+  h1{font-size:18px;margin:4px 0 2px;}
+  .point{font-size:13px;margin:0 0 8px;line-height:1.45;}
+  svg{width:100%;height:auto;display:block;touch-action:none;}
+  .hint{font-size:12px;margin:2px 0 0;}
+  .vals{font-size:14px;line-height:1.7;margin:6px 0 0;}
+  .vals div{white-space:nowrap;}
+  .vals .num{padding-left:1.2em;}
+  .vals .note{font-size:13px;padding-left:1.2em;}
+  sub{font-size:12px;line-height:0;}
+  .b{color:#1340c0;}
+  .g{color:#0a7a3d;}
+  .r{color:#c01c1c;}
+  button{font-size:15px;min-height:44px;width:100%;margin-top:10px;
+    background:#fff;border:1.5px solid #111;border-radius:6px;color:#111;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>掛け算は回転と拡大</h1>
+  <p class="point">見るポイント：掛けると偏角は足し算、絶対値は掛け算になる</p>
+
+  <svg id="fig" viewBox="0 0 360 330" role="img" aria-label="複素平面上の積">
+    <g id="grid"></g>
+    <line x1="30" y1="165" x2="330" y2="165" stroke="#111" stroke-width="1.2"/>
+    <line x1="180" y1="15" x2="180" y2="315" stroke="#111" stroke-width="1.2"/>
+    <text id="axR" x="330" y="186" font-size="13" text-anchor="end" fill="#111">実軸</text>
+    <text id="axI" x="174" y="28" font-size="13" text-anchor="end" fill="#111">虚軸</text>
+    <g id="ticks"></g>
+    <g id="dyn"></g>
+    <circle id="hit" r="22" fill="transparent" style="cursor:grab"/>
+  </svg>
+  <p class="hint">緑の点 z<sub>2</sub> をドラッグできます</p>
+
+  <div class="vals">
+    <div class="b">z<sub>1</sub> = 1 + i　|z<sub>1</sub>| = √2，arg z<sub>1</sub> = π/4（45°）</div>
+    <div class="g" id="vz2"></div>
+    <div class="r" id="vpr"></div>
+    <div id="vabs"></div>
+    <div id="varg"></div>
+  </div>
+  <button id="reset">z₂ を最初の位置に戻す</button>
+</div>
+
+<script>
+(function(){
+  var S=37.5, OX=180, OY=165;           // 1単位=37.5px（-4〜4）
+  var X=function(x){return OX+S*x;}, Y=function(y){return OY-S*y;};
+  var E=function(id){return document.getElementById(id);};
+  var BL="#1340c0", GR="#0a7a3d", RD="#c01c1c";
+  var D2R=Math.PI/180;
+
+  /* 方眼と目盛（±2 だけ数字をつけて軸の名前と重ならないようにする） */
+  var g="",i;
+  for(i=-4;i<=4;i++){
+    g+='<line x1="'+X(i)+'" y1="'+Y(4)+'" x2="'+X(i)+'" y2="'+Y(-4)+'" stroke="#e2e2e2" stroke-width="1"/>';
+    g+='<line x1="'+X(-4)+'" y1="'+Y(i)+'" x2="'+X(4)+'" y2="'+Y(i)+'" stroke="#e2e2e2" stroke-width="1"/>';
+  }
+  E("grid").innerHTML=g;
+  var t="", TICK=[];   // TICK: [id, 中心x, 中心y, 半幅]
+  [-2,2].forEach(function(k){
+    t+='<text id="tx'+k+'" x="'+X(k)+'" y="'+(OY+17)+'" font-size="13" text-anchor="middle" fill="#444">'+(k<0?'−2':'2')+'</text>';
+    t+='<text id="ty'+k+'" x="'+(OX-6)+'" y="'+(Y(k)+5)+'" font-size="13" text-anchor="end" fill="#444">'+(k<0?'−2i':'2i')+'</text>';
+    TICK.push(["tx"+k,X(k),OY+12,k<0?8:4]);
+    TICK.push(["ty"+k,OX-6-(k<0?11:7),Y(k),k<0?11:7]);
+  });
+  TICK.push(["axR",330-13,181,13]); TICK.push(["axI",174-13,23,13]);
+  E("ticks").innerHTML=t;
+  function segDist(px,py,ax,ay,bx,by){
+    var dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy,u=L2?((px-ax)*dx+(py-ay)*dy)/L2:0;
+    u=Math.max(0,Math.min(1,u)); return Math.hypot(px-(ax+u*dx),py-(ay+u*dy));
+  }
+  /* 目盛の数字・軸の名前に、点・線・ラベルが近づいたら隠す */
+  function hideTicks(segs,pts,labs){
+    TICK.forEach(function(k){
+      var near=false;
+      segs.forEach(function(q){ if(segDist(k[1],k[2],q[0],q[1],q[2],q[3])<k[3]+5) near=true; });
+      pts.forEach(function(q){ if(Math.abs(q[0]-k[1])<k[3]+10&&Math.abs(q[1]-k[2])<16) near=true; });
+      labs.forEach(function(q){ if(Math.abs(q.cx-k[1])<k[3]+q.w/2+4&&Math.abs(q.cy-k[2])<21) near=true; });
+      E(k[0]).setAttribute("visibility",near?"hidden":"visible");
+    });
+  }
+
+  /* z1 = 1 + i = √2(cos π/4 + i sin π/4) */
+  var z1={x:1,y:1}, r1=Math.SQRT2, th1deg=45;
+
+  /* z2 は極形式で持つ（|z2| は 0.1 刻み、偏角は π/12 = 15° 刻み）：表示の等式がぴったり成り立つように */
+  var START={r:2, a:0};                // z2 = 2 + 0i
+  var z2={r:START.r, a:START.a};
+
+  function fmt(v){ v=Math.round(v*100)/100; if(Math.abs(v)<0.005)v=0; return (v<0?"−":"")+Math.abs(v).toFixed(2); }
+  function cx(a,b){ var A=fmt(a); b=Math.round(b*100)/100; return (b<0? A+" − "+fmt(-b)+"i" : A+" + "+fmt(b)+"i"); }
+  /* 度（15° の倍数）を π の分数で書く */
+  function gcd(a,b){ return b?gcd(b,a%b):a; }
+  function pf(deg){
+    var n=Math.round(deg/15), d=12; if(n===0) return "0";
+    var g=gcd(Math.abs(n),d); n/=g; d/=g;
+    var sgn=n<0?"−":"", an=Math.abs(n);
+    return sgn+(an===1?"":an)+"π"+(d===1?"":"/"+d);
+  }
+  var LBL=[];
+
+  function sub(base,s){ return base+'<tspan dy="4" font-size="12">'+s+'</tspan><tspan dy="-4"></tspan>'; }
+  function label(x,y,html,col,anchor,w){
+    /* 枠の外に出ないよう、文字幅 w の見積もりで内側に寄せる */
+    w=w||30;
+    var left=anchor==="start"?x:(anchor==="end"?x-w:x-w/2);
+    if(left<4) x+=4-left; if(left+w>356) x-=left+w-356;
+    y=Math.max(16,Math.min(326,y));
+    left=anchor==="start"?x:(anchor==="end"?x-w:x-w/2);
+    LBL.push({cx:left+w/2,cy:y-5,w:w});
+    return '<text x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" font-size="15" font-weight="bold" fill="'+col+'" text-anchor="'+anchor+
+      '" paint-order="stroke" stroke="#fff" stroke-width="4">'+html+'</text>';
+  }
+  function anc(c){ return c<-0.3?"end":(c>0.3?"start":"middle"); }
+  function arrowLine(x1,y1,x2,y2,col,w,dash){
+    var dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy); if(L<2) return '';
+    var hl=Math.min(11,L*0.5),hw=hl*0.42,ux=dx/L,uy=dy/L,bx=x2-ux*hl,by=y2-uy*hl;
+    return '<line x1="'+x1+'" y1="'+y1+'" x2="'+bx+'" y2="'+by+'" stroke="'+col+'" stroke-width="'+w+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+'/>'+
+      '<polygon points="'+x2+','+y2+' '+(bx-uy*hw)+','+(by+ux*hw)+' '+(bx+uy*hw)+','+(by-ux*hw)+'" fill="'+col+'"/>';
+  }
+
+  function draw(){
+    var th2=z2.a*D2R, r2=z2.r;
+    var x2=r2*Math.cos(th2), y2=r2*Math.sin(th2);
+    /* 積は複素数の積として計算 */
+    var px=z1.x*x2 - z1.y*y2, py=z1.x*y2 + z1.y*x2;
+    var r3=Math.hypot(px,py), th3=Math.atan2(py,px);
+    var s=''; LBL=[];
+
+    /* 回転の円弧（半径 |z2|、arg z2 から arg z2 + π/4 へ、反時計回り）と矢じり */
+    var R=r2*S, thE=th2+Math.PI/4;
+    var ax=OX+R*Math.cos(th2), ay=OY-R*Math.sin(th2), bx=OX+R*Math.cos(thE), by=OY-R*Math.sin(thE);
+    s+='<path d="M '+ax+' '+ay+' A '+R+' '+R+' 0 0 0 '+bx+' '+by+'" fill="none" stroke="'+RD+'" stroke-width="1.6"/>';
+    var tx=-Math.sin(thE), ty=-Math.cos(thE);         // 画面上の接線（反時計回りの向き）
+    s+='<polygon points="'+bx+','+by+' '+(bx-tx*9-ty*4)+','+(by-ty*9+tx*4)+' '+(bx-tx*9+ty*4)+','+(by-ty*9-tx*4)+'" fill="'+RD+'"/>';
+
+    /* 回した点（|z2| のまま π/4 回した位置） */
+    s+='<circle cx="'+bx+'" cy="'+by+'" r="4" fill="#fff" stroke="'+RD+'" stroke-width="1.6"/>';
+
+    /* z1（固定） */
+    s+='<line x1="'+OX+'" y1="'+OY+'" x2="'+X(1)+'" y2="'+Y(1)+'" stroke="'+BL+'" stroke-width="2.2"/>';
+    s+='<circle cx="'+X(1)+'" cy="'+Y(1)+'" r="5" fill="'+BL+'"/>';
+
+    /* 積 z1z2 */
+    s+=arrowLine(OX,OY,X(px),Y(py),RD,2.4);
+    s+='<circle cx="'+X(px)+'" cy="'+Y(py)+'" r="6" fill="'+RD+'"/>';
+
+    /* √2 倍の伸び：積の矢印と重ならないよう横にずらした寸法線 */
+    var nx=-Math.sin(th3), ny=Math.cos(th3);            // 反時計回り側の法線（数学座標）
+    var off=10/S;
+    var s1x=X(r2*Math.cos(th3)+nx*off), s1y=Y(r2*Math.sin(th3)+ny*off);
+    var s2x=X(px+nx*off), s2y=Y(py+ny*off);
+    s+='<line x1="'+X(r2*Math.cos(th3))+'" y1="'+Y(r2*Math.sin(th3))+'" x2="'+X(r2*Math.cos(th3)+nx*off*1.5)+'" y2="'+Y(r2*Math.sin(th3)+ny*off*1.5)+'" stroke="'+RD+'" stroke-width="1"/>';
+    s+=arrowLine(s1x,s1y,s2x,s2y,RD,1.6,'3 3');
+
+    /* z2（ドラッグ） */
+    s+='<line x1="'+OX+'" y1="'+OY+'" x2="'+X(x2)+'" y2="'+Y(y2)+'" stroke="'+GR+'" stroke-width="2.2" stroke-dasharray="7 4"/>';
+    s+='<circle cx="'+X(x2)+'" cy="'+Y(y2)+'" r="9" fill="'+GR+'"/>';
+
+    /* ラベルの置き場所：点・線・ほかのラベルと重ならない候補を選ぶ */
+    var OBS=[], PLACED=[];
+    function obsSeg(x1,y1,x2_,y2_){ var L=Math.hypot(x2_-x1,y2_-y1), n=Math.max(2,Math.ceil(L/5));
+      for(var q=0;q<=n;q++) OBS.push([x1+(x2_-x1)*q/n,y1+(y2_-y1)*q/n]); }
+    obsSeg(OX,OY,X(px),Y(py)); obsSeg(OX,OY,X(x2),Y(y2)); obsSeg(OX,OY,X(1),Y(1)); obsSeg(s1x,s1y,s2x,s2y);
+    for(var q=0;q<=12;q++){ var u=th2+Math.PI/4*q/12; OBS.push([OX+R*Math.cos(u),OY-R*Math.sin(u)]); }
+    [[X(x2),Y(y2),10],[X(px),Y(py),7],[bx,by,5],[X(1),Y(1),6]].forEach(function(c){
+      for(var q=0;q<8;q++) OBS.push([c[0]+c[2]*Math.cos(q*Math.PI/4),c[1]+c[2]*Math.sin(q*Math.PI/4)]); });
+    function place(cands,html,col,w){
+      var best=null;
+      cands.forEach(function(c,i){
+        var x=c[0], y=c[1], an=c[2];
+        var left=an==="start"?x:(an==="end"?x-w:x-w/2);
+        var bx0={l:left-3,r:left+w+3,t:y-16,b:y+(html.indexOf("tspan")>=0?9:5)}, sc=i*0.5;
+        if(bx0.l<2||bx0.r>358||bx0.t<2||bx0.b>328) sc+=5000;
+        PLACED.forEach(function(P){ if(!(bx0.r<=P.l||P.r<=bx0.l||bx0.b<=P.t||P.b<=bx0.t)) sc+=1000; });
+        OBS.forEach(function(p){ if(p[0]>bx0.l&&p[0]<bx0.r&&p[1]>bx0.t&&p[1]<bx0.b) sc+=5; });
+        if(!best||sc<best.sc) best={sc:sc,x:x,y:y,an:an,box:bx0};
+      });
+      PLACED.push(best.box);
+      s+=label(best.x,best.y,html,col,best.an,w);
+    }
+    function around(cx0,cy0,pref,rad){
+      var out=[], offs=[0,0.6,-0.6,1.2,-1.2,1.8,-1.8,2.5,-2.5,Math.PI];
+      [rad,rad+10].forEach(function(rr){ offs.forEach(function(o){ var a=pref+o;
+        out.push([cx0+Math.cos(a)*rr,cy0-Math.sin(a)*rr+5,anc(Math.cos(a))]); }); });
+      return out;
+    }
+    place(around(X(x2),Y(y2),th2-0.6,20),sub('z','2'),GR,16);
+    place(around(X(px),Y(py),th3+0.5,20),sub('z','1')+sub('z','2'),RD,32);
+    var mx0=(s1x+s2x)/2, my0=(s1y+s2y)/2, c2=[];
+    [14,24,36].forEach(function(d){ [1,-1].forEach(function(sg){ var vx=nx*sg, vy=ny*sg;
+      [0,-0.25,0.25,-0.6].forEach(function(t){ c2.push([mx0+(s2x-s1x)*t+vx*d, my0+(s2y-s1y)*t-vy*d+5, anc(vx)]); }); }); });
+    c2=c2.concat(around(mx0,my0,Math.atan2(ny,nx),26),around(mx0,my0,Math.atan2(ny,nx),44));  // 狭いときの予備
+    place(c2,'√2 倍',RD,42);
+    var c3=[];
+    [Math.PI/8,Math.PI/16,3*Math.PI/16,0,Math.PI/4].forEach(function(f){ var m=th2+f;
+      [14,26,40].forEach(function(d){ var rl=R+(Math.abs(Math.cos(m))<0.3?d+10:d);
+        c3.push([OX+rl*Math.cos(m),OY-rl*Math.sin(m)+5,anc(Math.cos(m))]); }); });
+    /* 外側に置けないときは円弧の内側へ */
+    [Math.PI/8,Math.PI/16,3*Math.PI/16].forEach(function(f){ var m=th2+f;
+      [16,30].forEach(function(d){ var rl=R-(Math.abs(Math.cos(m))<0.3?d+6:d); if(rl<20) return;
+        c3.push([OX+rl*Math.cos(m),OY-rl*Math.sin(m)+5,anc(-Math.cos(m))]); }); });
+    place(c3,'π/4 回転',RD,66);
+    var c1=[];
+    [16,26].forEach(function(rr){ [[-1,0.2],[0.3,-1],[1,-0.4],[-0.6,1],[-1,-0.6],[0.2,1],[1,0.5]].forEach(function(d){
+      c1.push([X(1)+d[0]*rr,Y(1)-d[1]*rr+5,anc(d[0])]); }); });
+    c1=c1.concat(around(X(1),Y(1),Math.PI*0.9,18),around(X(1),Y(1),Math.PI*0.9,36));  // 狭いときの予備
+    place(c1,sub('z','1'),BL,16);
+
+    E("dyn").innerHTML=s;
+    /* 目盛と重なるものがあれば目盛を隠す */
+    var segs=[[OX,OY,X(px),Y(py)],[OX,OY,X(x2),Y(y2)],[OX,OY,X(1),Y(1)],[s1x,s1y,s2x,s2y]];
+    for(var q=0;q<8;q++){ var u0=th2+Math.PI/4*q/8, u1=th2+Math.PI/4*(q+1)/8;
+      segs.push([OX+R*Math.cos(u0),OY-R*Math.sin(u0),OX+R*Math.cos(u1),OY-R*Math.sin(u1)]); }
+    hideTicks(segs,[[bx,by],[X(px),Y(py)],[X(x2),Y(y2)],[X(1),Y(1)]],LBL);
+    E("hit").setAttribute("cx",X(x2)); E("hit").setAttribute("cy",Y(y2));
+
+    /* 表示する等式：左辺は積の点から計算した値、右辺は z1, z2 から */
+    var sum=th1deg+z2.a;
+    var a3=th3/D2R; while(a3<sum-180)a3+=360; while(a3>sum+180)a3-=360;   // 偏角は 2π の差を除いて1つに選ぶ
+    var p3=th3/D2R;
+    E("vz2").innerHTML="z<sub>2</sub> = "+cx(x2,y2);
+    E("vpr").innerHTML="z<sub>1</sub>z<sub>2</sub> = "+cx(px,py);
+    E("vabs").innerHTML="|z<sub>1</sub>z<sub>2</sub>| = |z<sub>1</sub>||z<sub>2</sub>|<br><span class=\"num\">"+fmt(r3)+" = √2 × "+r2.toFixed(2)+"</span>";
+    E("varg").innerHTML="arg(z<sub>1</sub>z<sub>2</sub>) = arg z<sub>1</sub> + arg z<sub>2</sub><br><span class=\"num\">"+pf(a3)+" = π/4 + "+(z2.a<0?"("+pf(z2.a)+")":pf(z2.a))+"</span>"+
+      (Math.abs(a3-p3)>1?"<br><span class=\"note\">（"+pf(a3)+" と "+pf(p3)+" は同じ向き）</span>":"");
+  }
+
+  /* ドラッグ：極形式でスナップ（|z2| は 0.5〜2.8：積が -4〜4 に収まる） */
+  var svg=E("fig"), dragging=false;
+  function toUser(ev){
+    var b=svg.getBoundingClientRect(), k=360/b.width;
+    var sx=(ev.clientX-b.left)*k, sy=(ev.clientY-b.top)*k;
+    return {x:(sx-OX)/S, y:(OY-sy)/S};
+  }
+  function setZ2(p){
+    var r=Math.hypot(p.x,p.y), a=Math.atan2(p.y,p.x)/D2R;
+    r=Math.max(0.5,Math.min(2.8,Math.round(r*10)/10));
+    a=Math.round(a/15)*15; if(a<=-180)a+=360;
+    if(r===z2.r&&a===z2.a) return;
+    z2.r=r; z2.a=a; draw();
+  }
+  function down(ev){dragging=true;svg.setPointerCapture&&svg.setPointerCapture(ev.pointerId);setZ2(toUser(ev));ev.preventDefault();}
+  svg.addEventListener("pointerdown",down);
+  svg.addEventListener("pointermove",function(ev){ if(dragging){setZ2(toUser(ev));ev.preventDefault();} });
+  svg.addEventListener("pointerup",function(){dragging=false;});
+  svg.addEventListener("pointercancel",function(){dragging=false;});
+
+  E("reset").addEventListener("click",function(){ z2.r=START.r; z2.a=START.a; draw(); });
+
+  draw();
+})();
+</script>
+</body>
+</html>
