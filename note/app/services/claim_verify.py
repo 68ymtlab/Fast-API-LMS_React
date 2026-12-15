@@ -15,17 +15,16 @@ import re
 import sympy as sp
 
 from .math_check import latex_to_expr, matrix_definitions, parse_matrix, split_top
+from .safe_expr import run_limited, simplify_limited, solveset_limited
 
 _STYLE_RE = re.compile(r"\\(?:boldsymbol|mathbf|bm|vec|mathrm)\s*\{([^{}]*)\}")
 _LAMBDA = r"(?:\\lambda|λ)"
-_LEAD_WORD_RE = re.compile(r"^\s*\$?\s*(?:よって|ゆえに|したがって|従って|∴|\\therefore|答[:：]?)\s*")
 
 
 def _clean(text: str) -> str:
     """\\boldsymbol{\\lambda} → \\lambda、\\mathbf{v} → v のように、見た目だけの命令を外す"""
     s = text.replace("＝", "=")
     s = _STYLE_RE.sub(r"\1", s)
-    s = _LEAD_WORD_RE.sub("", s)   # 「よって」「答」などの先頭の語は、外す
     return s
 
 
@@ -64,12 +63,26 @@ def _eigen_claim(text: str, question: str) -> bool | None:
             return None
         if v.is_zero_matrix:
             return False
-        return bool((A * v - vals[0] * v).applyfunc(sp.simplify).is_zero_matrix)
+        diff = simplify_limited(A * v - vals[0] * v)   # 時間を区切って計算(終わらなければ None=確かめられない)
+        return None if diff is None else bool(diff.is_zero_matrix)
     if "のとき" in s or "とき" in s:
         return None  # 「λ=3 のとき …」の続きが、確かめられる形でない
     # 固有値: λ が A の固有値であること
-    eig = list(A.eigenvals().keys())
-    return all(any(sp.simplify(lam - e) == 0 for e in eig) for lam in vals)
+    eig = run_limited(lambda: list(A.eigenvals().keys()), 5.0)
+    if eig is None:
+        return None
+    for lam in vals:
+        matched = False
+        for e in eig:
+            d = simplify_limited(lam - e)
+            if d is None:
+                return None
+            if d == 0:
+                matched = True
+                break
+        if not matched:
+            return False
+    return True
 
 
 def _solution_claim(text: str, question: str) -> bool | None:
@@ -97,7 +110,10 @@ def _solution_claim(text: str, question: str) -> bool | None:
         return None
     x = sp.Symbol(var)
     for v in vals:
-        if sp.simplify((left - right).subs(x, v)) != 0:
+        d = simplify_limited((left - right).subs(x, v))
+        if d is None:
+            return None
+        if d != 0:
             return False
     return True
 
@@ -122,8 +138,11 @@ def _equivalent_equation(prev_text: str, text: str) -> bool | None:
         return None
     x = next(iter(syms))
     try:
-        s1 = sp.solveset(p[0] - p[1], x, sp.S.Reals)
-        s2 = sp.solveset(c[0] - c[1], x, sp.S.Reals)
+        # solveset は、式によっては終わらない。時間を区切って計算する(終わらなければ確かめられない)
+        s1 = solveset_limited(p[0] - p[1], x, sp.S.Reals)
+        s2 = solveset_limited(c[0] - c[1], x, sp.S.Reals)
+        if s1 is None or s2 is None:
+            return None
         return True if s1 == s2 and s1 not in (sp.S.Reals, sp.S.EmptySet) else None
     except Exception:
         return None

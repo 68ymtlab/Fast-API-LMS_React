@@ -117,6 +117,13 @@ def _log_stage(stage: str, started: float, **fields) -> None:
     _tlog.info("[TIMING] stage=%s thread=%s seconds=%.2f %s",
                stage, threading.current_thread().name, time.monotonic() - started, extra)
 
+# 同時に採点できる数。細工した入力で、サーバーのスレッドを使い切られないようにする
+# (超えたときは、待たせずに 429 を返す。ai-health などの応答が止まらないようにするため)
+MAX_CONCURRENT_EVALUATIONS = 4
+_EVAL_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_EVALUATIONS)
+# 1回の採点で、重い計算(simplify・solveset など)に使ってよい時間の合計(秒)
+EVAL_COMPUTE_BUDGET_SECONDS = 60.0
+
 GRADABLE_QUESTION_TAGS = ("main_question", "sub_question", "qa_pair", "question")
 
 
@@ -172,34 +179,22 @@ def _add_wrong_answer_hints(problem_evaluations: list[dict], problem_groups: lis
         else:
             continue
         if ref:
-            # 書いた答えと正しい答えの関係(2倍・符号が逆など)。分かれば、AIには正しい答えを見せない
-            facts = []
-            if spec and spec.get("task") == "integrate":
-                try:   # 手がかりが作れなくても、採点は止めない
-                    from . import integral_check as ic
-                    written = ic.final_expression(steps)
-                    facts = ic.answer_relation(written, ref) if written else []
-                except Exception as exc:
-                    logger.warning("答えの関係の計算に失敗: %s", exc)
-                    facts = []
-            jobs.append((pe, pg["question_text"], steps[-1], ref, facts))
+            jobs.append((pe, pg["question_text"], steps[-1], ref))
     if not jobs:
         return
     t0 = time.monotonic()
 
     def run(job):
-        pe, q, final, ref, facts = job
-        # 関係(facts)が分かるときは、正しい答えを渡さない(書き写されにくくする)。
-        # 正しい答えを書かないことはプロンプトで指示する。書いてしまった場合も、そのまま使う(記録だけ残す)
-        shown_ref = None if facts else ref
+        pe, q, final, ref = job
         try:
-            hint = ollama.make_wrong_answer_hint(q, final, shown_ref, facts=facts)
+            hint = ollama.make_wrong_answer_hint(q, final, ref)
+            if hint and _leaks_reference(hint, ref):
+                logger.warning("ヒントに正しい答えと同じ式が含まれていたため、使いません。")
+                return None
+            return hint
         except Exception as exc:  # ヒントが作れなくても採点は止めない
             logger.warning("ヒントの生成で例外: %s", exc)
             return None
-        if hint and _leaks_reference(hint, ref):
-            logger.info("ヒントに正しい答えと同じ式が含まれています(そのまま使います)。")
-        return hint
 
     with ThreadPoolExecutor(max_workers=min(3, len(jobs))) as ex:
         hints = list(ex.map(run, jobs))
@@ -209,40 +204,23 @@ def _add_wrong_answer_hints(problem_evaluations: list[dict], problem_groups: lis
     _log_stage("eval:wrong_answer_hints", t0, problems=len(jobs), made=sum(1 for h in hints if h))
 
 
-MAX_STEP_HINTS = 6   # 1枚のノートで、AIに指摘を書かせる×の行の数の上限(時間をかけすぎないため)
-
-
-def _add_wrong_step_hints(solution_evaluations: list[dict], ollama) -> None:
-    """ルールと計算で×と決まった行のコメント(固定の文)を、AIが書いた指摘に置き換える。
-    ○×は変えない。作れないとき・失敗したときは、固定の文のままにする。内部の欄 _hint_ctx は、ここで必ず取り除く。"""
-    from concurrent.futures import ThreadPoolExecutor
-
-    jobs = []
-    for se in solution_evaluations:
-        ctx = se.pop("_hint_ctx", None)
-        if ctx and se.get("is_correct") is False and len(jobs) < MAX_STEP_HINTS:
-            jobs.append((se, ctx))
-    if not jobs:
-        return
-    t0 = time.monotonic()
-
-    def run(job):
-        _, ctx = job
-        try:
-            return ollama.make_wrong_step_hint(ctx["question"], ctx["prev"], ctx["line"], ctx["facts"])
-        except Exception as exc:  # 指摘が作れなくても採点は止めない
-            logger.warning("行の指摘の生成で例外: %s", exc)
-            return None
-
-    with ThreadPoolExecutor(max_workers=min(3, len(jobs))) as ex:
-        hints = list(ex.map(run, jobs))
-    for (se, _), hint in zip(jobs, hints):
-        if hint:
-            se["comment"] = hint
-    _log_stage("eval:wrong_step_hints", t0, steps=len(jobs), made=sum(1 for h in hints if h))
-
-
 def evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] | None = None) -> dict:
+    """採点の入口。同時実行の数と、計算に使える時間の合計を制限してから、_evaluate_blocks を呼ぶ。"""
+    from .safe_expr import clear_budget, start_budget
+    if not _EVAL_SLOTS.acquire(blocking=False):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="採点が混み合っています。しばらくしてから、もう一度お試しください。",
+        )
+    start_budget(EVAL_COMPUTE_BUDGET_SECONDS)
+    try:
+        return _evaluate_blocks(blocks, ollama, available_unit_tags)
+    finally:
+        clear_budget()
+        _EVAL_SLOTS.release()
+
+
+def _evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] | None = None) -> dict:
     """ブロックの一覧を採点する。戻り値:
     {"solution_evaluations": [...], "problem_evaluations": [...], "unit_assignments": {問題番号: 単元}}"""
     from ..config import settings
@@ -314,7 +292,6 @@ def evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] |
         merged.setdefault(pg["question_index"], undecided_problem(pg["question_index"]))
     problem_evaluations = [merged[i] for i in sorted(merged.keys())]
     _add_wrong_answer_hints(problem_evaluations, problem_groups, ollama)
-    _add_wrong_step_hints(solution_evaluations, ollama)
 
     # 画面の位置(ブロック番号)を付ける
     segs = build_segments(gblocks)

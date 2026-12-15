@@ -70,6 +70,13 @@ class NoteRecordRepository:
         )
         record = result.scalar_one_or_none()
         if record:
+            # ブロックの数やタグの並びが変わると、採点結果の位置(block_index)がずれる。
+            # note 側(record_block_edit)も同じ条件で採点結果を消すので、こちらも合わせて消す
+            old_tags = [b.get("tag") for b in (record.blocks or []) if isinstance(b, dict)]
+            new_tags = [b.get("tag") for b in blocks if isinstance(b, dict)]
+            if old_tags != new_tags:
+                record.solution_evaluations = []
+                record.problem_evaluations = []
             record.blocks = blocks
             record.updated_at = datetime.utcnow()
             self.db.add(record)

@@ -18,6 +18,8 @@ import logging
 import math
 import multiprocessing
 import re
+import threading
+import time
 
 import sympy as sp
 from sympy.parsing.sympy_parser import (
@@ -327,6 +329,25 @@ def safe_eval_matrix_expr(expr: str, names: dict):
 # ---------- 時間の上限(重い計算を、本当に止める) ----------
 logger = logging.getLogger(__name__)
 
+# 1回の採点(evaluate_blocks)で、重い計算に使ってよい時間の合計。
+# 細工した式を何行も並べても、全体で上限を超えて計算しないようにする(スレッドごとに管理する)
+_budget = threading.local()
+
+
+def start_budget(seconds: float) -> None:
+    _budget.deadline = time.monotonic() + seconds
+
+
+def clear_budget() -> None:
+    _budget.deadline = None
+
+
+def _clip_to_budget(seconds: float) -> float:
+    deadline = getattr(_budget, "deadline", None)
+    if deadline is None:
+        return seconds
+    return min(seconds, deadline - time.monotonic())
+
 
 def run_limited(fn, seconds: float, default=None):
     """fn() を別のプロセスで動かし、seconds 秒で終わらなければ、そのプロセスを強制終了して default を返す。
@@ -338,6 +359,10 @@ def run_limited(fn, seconds: float, default=None):
       - 戻り値は、pickle できるもの(数・文字列・SymPy の式・辞書・リストなど)
       - fn の中で、DB やファイルに書き込まない(中断されても困らない、計算だけの処理にする)
     """
+    seconds = _clip_to_budget(seconds)
+    if seconds <= 0:
+        logger.warning("計算に使える時間(1回の採点あたり)を使い切ったため、計算をしません")
+        return default
     ctx = multiprocessing.get_context("fork")
     recv, send = ctx.Pipe(duplex=False)
 
@@ -380,20 +405,63 @@ def run_limited(fn, seconds: float, default=None):
 
 
 SIMPLIFY_SECONDS = 5.0   # simplify に使ってよい最長の時間(秒)
-_SMALL_OPS = 40          # これ以下の小さい式は、普通に計算する(別プロセスの起動を省く)
+SOLVE_SECONDS = 5.0      # solveset に使ってよい最長の時間(秒)
+_SMALL_OPS = 40          # これ以下で、かつ展開しても小さい式だけ、その場で計算する
+_SMALL_TERMS = 300       # 展開したときの項の数の見積もりが、これ以下なら小さい式
+
+
+def _terms(e, cap: float = 1e12) -> float:
+    """展開したときの項の数の見積もり(多めに見積もる)。
+    count_ops は (a+b+c+d+e+f+g+h)**40 のような式を「10」と数えるが、展開すると数千万項になる。"""
+    try:
+        if e.is_Atom:
+            return 1
+        if e.is_Add:
+            return min(cap, sum(_terms(a, cap) for a in e.args))
+        if e.is_Mul:
+            p = 1.0
+            for a in e.args:
+                p *= _terms(a, cap)
+                if p >= cap:
+                    return cap
+            return p
+        if e.is_Pow:
+            base, ex = e.args
+            if ex.is_Integer and ex > 0:
+                n, m = int(ex), _terms(base, cap)
+                if m <= 1:
+                    return 1
+                if n > 1000 or m > 1e4:
+                    return cap
+                return min(cap, math.comb(n + int(m) - 1, n))
+            return _terms(base, cap)
+        return max([_terms(a, cap) for a in e.args] or [1])
+    except Exception:
+        return cap
+
+
+def is_heavy(expr) -> bool:
+    """展開・簡約で時間がかかりそうか。そうなら、別プロセスで、時間を区切って計算する"""
+    try:
+        if isinstance(expr, sp.MatrixBase):
+            return expr.rows * expr.cols > 4 or any(is_heavy(x) for x in expr)
+        return sp.count_ops(expr) > _SMALL_OPS or _terms(expr) > _SMALL_TERMS
+    except Exception:
+        return True
 
 
 def simplify_limited(expr, seconds: float = SIMPLIFY_SECONDS):
     """sp.simplify を、時間の上限つきで行う。時間切れ・失敗のときは None。
-    小さい式はそのまま計算し、大きい式だけ別プロセスで計算して、時間切れなら強制終了する。"""
-    import sympy as sp
-    try:
-        small = sp.count_ops(expr) <= _SMALL_OPS
-    except Exception:
-        small = False
-    if small:
+    小さい式はそのまま計算し、重そうな式は別プロセスで計算して、時間切れなら強制終了する。"""
+    if not is_heavy(expr):
         try:
             return sp.simplify(expr)
         except Exception:
             return None
     return run_limited(lambda: sp.simplify(expr), seconds, default=None)
+
+
+def solveset_limited(f, symbol, domain=None, seconds: float = SOLVE_SECONDS):
+    """sp.solveset を、時間の上限つきで行う(必ず別プロセス)。時間切れ・失敗のときは None。"""
+    dom = domain if domain is not None else sp.S.Complexes
+    return run_limited(lambda: sp.solveset(f, symbol, dom), seconds, default=None)

@@ -24,6 +24,10 @@ def _log_spec(stage: str, started: float, **fields) -> None:
     _tlog.info("[TIMING] stage=%s thread=%s seconds=%.2f %s",
                stage, threading.current_thread().name, time.monotonic() - started, extra)
 
+# ルールだけで採点する種類。LLM の仕様書の種類(TASKS)に無いので、LLM と突き合わせると、必ず
+# 「食い違い」になって SymPy で採点されなくなる。そのため、LLM は呼ばず、ルールの仕様書をそのまま使う
+_RULE_ONLY_TASKS = ("integrate",)
+
 TASKS = ["vector_expr", "matrix_expr", "parity", "differentiate", "determinant", "inverse", "unsupported"]
 SCHEMA = {
     "type": "object",
@@ -197,6 +201,8 @@ def decide(rule, llm, reason, q):
     """(採点に使う仕様書, 経路, 確度) を決める。使えなければ (None, 理由, None)。
     経路: rule+llm(両者一致) / llm(LLMのみ) / rule(ルールのみ)
     確度: confirmed(確定) / estimated(推定) / rule(従来どおりのルール)"""
+    if rule and rule.get("task") in _RULE_ONLY_TASKS:
+        return rule, "rule", "rule"              # 積分など: ルールだけで採点する(LLM とは突き合わせない)
     if rule and llm:
         if key(rule) == key(llm):
             return rule, "rule+llm", "confirmed"
@@ -216,7 +222,10 @@ def resolve_problem(pg, call=None):
     rule = spec_from_rules(q)
     llm, reason = None, "disabled"
     t_ws = time.monotonic()
-    if call is not None and os.environ.get("NOTEVLM_SPEC_LLM", "1") != "0":
+    rule_only = bool(rule) and rule.get("task") in _RULE_ONLY_TASKS
+    if rule_only:
+        reason = "rule_only"                     # LLM は呼ばない(時間も節約できる)
+    elif call is not None and os.environ.get("NOTEVLM_SPEC_LLM", "1") != "0":
         try:
             llm, reason = write_spec(q, call, 1 if rule else 3)   # ルールがあるときは突き合わせ用に1回だけ
         except Exception as exc:

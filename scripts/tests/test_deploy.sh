@@ -14,7 +14,7 @@ U=fast-api-lms_react_uploads-data
 run_case() {
     name="$1"; exp_rc="$2"; exp_up="$3"; exp_text="$4"; shift 4
     T="$(mktemp -d)"
-    mkdir -p "$T/scripts" "$T/db" "$T/backend" "$T/frontend/server" "$T/tutor/data/stage4"
+    mkdir -p "$T/scripts" "$T/db" "$T/backend" "$T/frontend/server" "$T/tutor/data/stage4" "$T/note"
     cp "$REPO/scripts/deploy.sh" "$REPO/scripts/migrate_legacy_images.sh" "$T/scripts/"
     mkdir -p "$T/backend/static/images"
     [ -n "${CASE_LEGACY_IMAGE:-}" ] && echo x > "$T/backend/static/images/legacy.png"
@@ -24,6 +24,9 @@ run_case() {
     : > "$T/docker-compose.yml"; : > "$T/docker-compose.prod.yml"
     printf 'POSTGRES_USER=postgres\nPOSTGRES_DB=lms\n' > "$T/db/.env"
     printf '%s\n' "${CASE_BACKEND_ENV:-SECRET_KEY=x}" > "$T/backend/.env"; echo x > "$T/frontend/server/.env"
+    # backend と note の共有トークン(既定は、両方に同じ値。CASE_NOTE_ENV / CASE_BACKEND_TOKEN_LINE で変える)
+    printf '%s\n' "${CASE_BACKEND_TOKEN_LINE:-AI_SERVER_TOKEN=abc}" >> "$T/backend/.env"
+    printf '%s\n' "${CASE_NOTE_ENV:-AI_SERVER_TOKEN=abc}" > "$T/note/.env"
     printf 'TUTOR_SERVICE_TOKEN=abc\nTUTOR_DATABASE_URL=postgresql://x\n' > "$T/tutor/.env"
     : > "$T/tutor/data/stage4/embeddings.json"; : > "$T/tutor/data/stage4/knowledge_graph.json"
     FAKE_LOG="$T/log"; : > "$FAKE_LOG"
@@ -45,7 +48,7 @@ run_case() {
     LAST_BACKUPDIR_PERM="$(ls -ld "$T/db/backups" 2>/dev/null | cut -c1-10)"
     rm -rf "$T"
     # 関数呼び出しの前に付けた CASE_* は、sh（dash）では呼び出し後も残る。次のケースに影響しないよう必ず消す
-    unset CASE_BACKEND_ENV CASE_LEGACY_IMAGE CASE_PRECREATE_BACKUP_DIR CASE_ROOT_ENV CASE_PERIODIC
+    unset CASE_BACKEND_ENV CASE_LEGACY_IMAGE CASE_PRECREATE_BACKUP_DIR CASE_ROOT_ENV CASE_PERIODIC CASE_NOTE_ENV CASE_BACKEND_TOKEN_LINE
 }
 
 run_case "正常: 既存データがあればバックアップして進む" 0 1 "[OK] DB バックアップ" \
@@ -189,5 +192,32 @@ run_case "コメント行の CHANGE_ME は対象外 → 進む" 0 1 "CHANGE_ME �
 CASE_BACKEND_ENV='SECRET_KEY=CHANGE_ME_SECRET_VALUE_xyz' \
 run_case "ALLOW_CHANGE_ME=1 なら警告つきで進む" 0 1 "ALLOW_CHANGE_ME=1" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" ALLOW_CHANGE_ME=1
+
+# ---- note（ノート解析）: .env と、backend との共有トークン ----
+run_case "共有トークンが backend と note で一致 → 進む" 0 1 "AI_SERVER_TOKEN（backend と note で一致）" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
+CASE_NOTE_ENV='AI_SERVER_TOKEN="abc"' \
+run_case "note/.env のトークンが引用符つきでも、同じ値なら一致とみなして進む" 0 1 "AI_SERVER_TOKEN（backend と note で一致）" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
+
+CASE_NOTE_ENV='AI_SERVER_TOKEN=' \
+run_case "note/.env の AI_SERVER_TOKEN が空 → 中止" 1 0 "note/.env の AI_SERVER_TOKEN が空です" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
+CASE_NOTE_ENV='OTHER=1' \
+run_case "note/.env に AI_SERVER_TOKEN の行が無い → 中止" 1 0 "note/.env の AI_SERVER_TOKEN が空です" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
+CASE_BACKEND_TOKEN_LINE='AI_SERVER_TOKEN=' \
+run_case "backend/.env の AI_SERVER_TOKEN が空 → 中止" 1 0 "backend/.env の AI_SERVER_TOKEN が空です" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
+
+CASE_NOTE_ENV='AI_SERVER_TOKEN=secret-note-xyz' CASE_BACKEND_TOKEN_LINE='AI_SERVER_TOKEN=secret-backend-xyz' \
+run_case "backend と note のトークンが違う → 中止（値は表示しない）" 1 0 "一致しません" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
+assert_not_contains "note 側の値は表示しない" "$LAST_OUT" "secret-note-xyz"
+assert_not_contains "backend 側の値は表示しない" "$LAST_OUT" "secret-backend-xyz"
+
+CASE_NOTE_ENV='AI_SERVER_TOKEN=CHANGE_ME_xyz' \
+run_case "note/.env に CHANGE_ME が残っている → 中止" 1 0 "note/.env に CHANGE_ME が残っています" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
 
 finish

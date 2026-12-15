@@ -1033,6 +1033,8 @@ export function NoteBook({
   // 保存は1件ずつ順番に行う(並行して送ると、古い内容があとから届いて上書きしてしまう)
   const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const pendingSavesRef = useRef(0);
+  // 最後に保存できたブロックのタグの並び。これが変わったら、サーバー側が採点結果を消すので、画面も消す
+  const savedTagsRef = useRef<string[] | null>(null);
   const [reEvaluating, setReEvaluating] = useState(false);
   const [reEvalStage, setReEvalStage] = useState<"saving" | "grading">("saving");
   const [reEvalSeconds, setReEvalSeconds] = useState(0);
@@ -1085,6 +1087,7 @@ export function NoteBook({
 
   useEffect(() => {
     if (blocks?.length > 0) {
+      savedTagsRef.current = blocks.map(b => b.tag);
       setEditableBlocks(blocks.map((b, i) => ({ ...b, id: `block-${i}` })));
     }
   }, [blocks]);
@@ -1103,6 +1106,17 @@ export function NoteBook({
     const run = saveQueueRef.current.then(async () => {
       try {
         await updateNoteDocument(documentId, payload);
+        // ブロックの数やタグの並びが変わると、サーバー側(LMS と note の両方)は採点結果を消す。
+        // 位置がずれた採点結果を画面に残すと、開き直したときに表示が食い違うので、画面も消す
+        const tags = payload.map(b => b.tag);
+        const prev = savedTagsRef.current;
+        savedTagsRef.current = tags;
+        if (prev && (prev.length !== tags.length || prev.some((t, i) => t !== tags[i]))) {
+          setCurrentSolutionEvals(cur => (cur.length > 0 ? [] : cur));
+          setCurrentProblemEvals(cur => (cur.length > 0 ? [] : cur));
+          onEvaluationUpdate?.([], []);
+          setEvalShifted(true);
+        }
         return true;
       } catch (e) {
         console.error("保存に失敗しました", e);
@@ -1124,7 +1138,7 @@ export function NoteBook({
       }
       return ok;
     });
-  }, [documentId]);
+  }, [documentId, onEvaluationUpdate]);
 
   const commitEdit = useCallback(async () => {
     if (!editingId) return;
@@ -1141,23 +1155,7 @@ export function NoteBook({
     const updated = editableBlocks.filter(b => b.id !== id);
     setEditableBlocks(updated);
     setRenderKey(k => k + 1);
-    // 採点結果は「ブロックの位置(block_index)」で行に結び付いている。
-    // 1つ消すと後ろの位置が1つずつ前にずれるので、消した行の結果は捨て、後ろの結果は位置を詰める
-    // (詰めないと、○×が別の行に付いてしまう)
-    if (currentSolutionEvals.length > 0 || currentProblemEvals.length > 0) {
-      const shiftEvals = <T extends { block_index?: number }>(list: T[]): T[] =>
-        list
-          .filter(e => e.block_index !== idx)
-          .map(e => (typeof e.block_index === "number" && e.block_index > idx
-            ? { ...e, block_index: e.block_index - 1 }
-            : e));
-      const nextSolution = shiftEvals(currentSolutionEvals);
-      const nextProblem = shiftEvals(currentProblemEvals as ProblemEvalWithBlock[]) as ProblemEvaluation[];
-      setCurrentSolutionEvals(nextSolution);
-      setCurrentProblemEvals(nextProblem);
-      onEvaluationUpdate?.(nextSolution, nextProblem);
-      setEvalShifted(true);
-    }
+    // 採点結果は、ブロックの位置で行に結び付いている。構造が変わると、保存のときに採点結果も消える(saveBlocks)
     await saveBlocks(updated);
   };
 
@@ -1824,7 +1822,7 @@ export function NoteBook({
         )}
         {evalShifted && !saveError && (
           <div className="nb-eval-shifted" role="status">
-            ブロックを削除したため、採点結果の位置を合わせました。「保存して再評価」で採点し直すと確実です。
+            ブロックの数やタグが変わったため、採点結果を消しました（位置がずれるため）。「保存して再評価」で採点し直してください。
           </div>
         )}
 

@@ -25,6 +25,9 @@ notes_router = APIRouter(tags=["ノート"])
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024   # 1回のアップロードの上限(20MB)
 MAX_BLOCKS = 500                      # 保存・再評価で受け取るブロック数の上限
+# 再評価を実行中のユーザー(1人につき同時に1件まで。細工した入力を並行して送り続けられないようにする)
+# ワーカーごとの記録なので、複数ワーカーでは、厳密な1件ではない(AIサーバー側にも同時数の上限がある)
+_REEVALUATING_USERS: set[int] = set()
 _IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 # アップロードで受け付ける画像(note が読めるのは、この3つだけ。HEIC・GIF などは受け付けない)
 _UPLOAD_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
@@ -380,33 +383,43 @@ async def re_evaluate_note_document(
     blocks = _extract_blocks(body)
     await _require_owned_document(db, document_id, current_user.id)
 
-    # AIサーバーで再評価
-    try:
-        result = await ai_client.re_evaluate_document(
-            document_id=document_id,
-            blocks=blocks,
-        )
-    except AIServerError as exc:
-        # 詳細(内部のホスト名などを含みうる)はログだけに残し、画面には出さない
-        logger.error("再評価に失敗: %s", exc)
+    # 同じユーザーの再評価は、1件ずつ(終わるまで、次は受け付けない)
+    if current_user.id in _REEVALUATING_USERS:
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="AIサーバーとの通信に失敗しました。",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="再評価の処理中です。終わってから、もう一度お試しください。",
         )
+    _REEVALUATING_USERS.add(current_user.id)
+    try:
+        # AIサーバーで再評価
+        try:
+            result = await ai_client.re_evaluate_document(
+                document_id=document_id,
+                blocks=blocks,
+            )
+        except AIServerError as exc:
+            # 詳細(内部のホスト名などを含みうる)はログだけに残し、画面には出さない
+            logger.error("再評価に失敗: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="AIサーバーとの通信に失敗しました。",
+            )
 
-    # DBを更新
-    repo = NoteRecordRepository(db)
-    await repo.update_evaluations_by_document_id(
-        document_id=document_id,
-        user_id=current_user.id,
-        blocks=blocks,
-        solution_evaluations=result.get("solution_evaluations", []),
-        problem_evaluations=result.get("problem_evaluations", []),
-        # AIサーバーが返した値はそのまま保存する(フィードバックが無いときは空にして、古いものを残さない)
-        feedback=result.get("feedback"),
-        unit_tags=result.get("unit_tags"),
-        error_tags=result.get("error_tags"),
-    )
+        # DBを更新
+        repo = NoteRecordRepository(db)
+        await repo.update_evaluations_by_document_id(
+            document_id=document_id,
+            user_id=current_user.id,
+            blocks=blocks,
+            solution_evaluations=result.get("solution_evaluations", []),
+            problem_evaluations=result.get("problem_evaluations", []),
+            # AIサーバーが返した値はそのまま保存する(フィードバックが無いときは空にして、古いものを残さない)
+            feedback=result.get("feedback"),
+            unit_tags=result.get("unit_tags"),
+            error_tags=result.get("error_tags"),
+        )
+    finally:
+        _REEVALUATING_USERS.discard(current_user.id)
 
     return result
 
