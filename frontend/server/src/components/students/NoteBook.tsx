@@ -30,6 +30,8 @@ type Props = {
   ) => void;
   // 再評価の結果(フィードバック・タグを含む)をまとめて親に渡す
   onReEvaluated?: (result: ReEvaluateResult) => void;
+  // 保存できたブロックを親に渡す(ノートを切り替えて戻ったときに、保存前の内容に戻らないように)
+  onBlocksSaved?: (blocks: Block[]) => void;
   // 閲覧専用(管理者が学生のノートを見る画面。編集・再評価のボタンを出さない)
   readOnly?: boolean;
   // 図の画像の取得先(省略時は持ち主用の道。管理者画面では管理者用の道を渡す)
@@ -114,16 +116,19 @@ function InlineMathText({ text }: { text: string }) {
 //  ・式を部品の木に分け(parseMath)、部品ごとに直し、LaTeX に組み直す(serializeMath)
 //  ・学生には LaTeX を見せない。分数・累乗・行列は入れ子の部品として扱う
 // ============================================================================
-type AtomKind = "num" | "op" | "rel" | "var" | "fn" | "paren" | "sym" | "text" | "raw";
+type AtomKind = "num" | "op" | "rel" | "var" | "fn" | "paren" | "sym" | "text" | "raw" | "space";
 
+// sp: 元の式で、この部品の前に空白があったか(組み直すときに空白を戻す)
+// braced: ^ や _ の引数が、元の式で {…} に入っていたか(「_0」を「_{0}」に変えないため)
+// space: \quad や \, などの空白の命令。部品としては見せず、組み直すときにそのまま戻す
 type MathNode =
-  | { id: number; t: "atom"; k: AtomKind; s: string }
-  | { id: number; t: "frac"; cmd: string; num: MathNode[]; den: MathNode[] }
-  | { id: number; t: "sqrt"; arg: MathNode[] }
-  | { id: number; t: "sup"; arg: MathNode[] }
-  | { id: number; t: "sub"; arg: MathNode[] }
-  | { id: number; t: "grp"; arg: MathNode[] }
-  | { id: number; t: "mat"; env: string; rows: MathNode[][][] };
+  | { id: number; sp?: boolean; t: "atom"; k: AtomKind; s: string }
+  | { id: number; sp?: boolean; t: "frac"; cmd: string; num: MathNode[]; den: MathNode[] }
+  | { id: number; sp?: boolean; t: "sqrt"; arg: MathNode[] }
+  | { id: number; sp?: boolean; t: "sup"; arg: MathNode[]; braced?: boolean }
+  | { id: number; sp?: boolean; t: "sub"; arg: MathNode[]; braced?: boolean }
+  | { id: number; sp?: boolean; t: "grp"; arg: MathNode[] }
+  | { id: number; sp?: boolean; t: "mat"; env: string; rows: MathNode[][][] };
 
 let _nextId = 1;
 const nid = () => _nextId++;
@@ -214,8 +219,13 @@ function atom(k: AtomKind, s: string): MathNode { return { id: nid(), t: "atom",
 
 function parseMath(src: string): MathNode[] {
   const s = src.replace(/\r?\n/g, " ");
-  const out: MathNode[] = [];
+  const raw: MathNode[] = [];
   let i = 0;
+  let spaced = false;      // 直前に空白があったか
+  // 部品を足すときに、直前の空白を覚えておく(組み直すときに戻すため)
+  const out = {
+    push(n: MathNode) { if (spaced) n.sp = true; spaced = false; raw.push(n); },
+  };
 
   const readGroup = (): string | null => {
     while (s[i] === " ") i++;
@@ -227,9 +237,11 @@ function parseMath(src: string): MathNode[] {
     return inner;
   };
   // ^ や _ の直後の引数(中かっこ、または1つの部品)
+  let lastBraced = false;
   const readScriptArg = (): MathNode[] => {
+    lastBraced = false;
     while (s[i] === " ") i++;
-    if (s[i] === "{") { const g = readGroup(); return parseMath(g ?? ""); }
+    if (s[i] === "{") { lastBraced = true; const g = readGroup(); return parseMath(g ?? ""); }
     if (i >= s.length) return [];
     if (s[i] === "\\") {
       const m = /^\\([A-Za-z]+|.)/.exec(s.slice(i));
@@ -253,7 +265,7 @@ function parseMath(src: string): MathNode[] {
 
   while (i < s.length) {
     const c = s[i];
-    if (c === " " || c === "\t") { i++; continue; }
+    if (c === " " || c === "\t") { spaced = true; i++; continue; }
     if (c === "$") { i++; continue; }
     if (/\d/.test(c) || (c === "." && /\d/.test(s[i + 1] ?? ""))) {
       const m = /^\d*\.?\d+|^\d+/.exec(s.slice(i))!;
@@ -263,7 +275,7 @@ function parseMath(src: string): MathNode[] {
     if (c === "\\") {
       const m = /^\\([A-Za-z]+|.)/.exec(s.slice(i));
       const cmd = m ? m[0] : "\\";
-      if (SKIP.has(cmd)) { i += cmd.length; continue; }
+      if (SKIP.has(cmd)) { out.push(atom("space", cmd)); i += cmd.length; continue; }
       if (cmd === "\\begin") {
         const em = /^\\begin\{([A-Za-z*]+)\}/.exec(s.slice(i));
         if (em) {
@@ -297,7 +309,7 @@ function parseMath(src: string): MathNode[] {
         i += cmd.length;
         while (s[i] === " ") i++;
         let d = s[i] ?? "";
-        if (d === "\\") { const dm = /^\\(.)/.exec(s.slice(i)); d = dm ? dm[0] : "\\"; }
+        if (d === "\\") { const dm = /^\\([A-Za-z]+|.)/.exec(s.slice(i)); d = dm ? dm[0] : "\\"; }
         i += d.length;
         out.push(atom("paren", cmd + d)); continue;
       }
@@ -318,7 +330,7 @@ function parseMath(src: string): MathNode[] {
     if (c === "^" || c === "_") {
       i++;
       const arg = readScriptArg();
-      out.push({ id: nid(), t: c === "^" ? "sup" : "sub", arg }); continue;
+      out.push({ id: nid(), t: c === "^" ? "sup" : "sub", arg, braced: lastBraced }); continue;
     }
     if (c === "{") {
       const g = readGroup();
@@ -340,7 +352,7 @@ function parseMath(src: string): MathNode[] {
     }
     out.push(atom("raw", c)); i++;
   }
-  return out;
+  return raw;
 }
 
 // ---------- 組み直し ----------
@@ -353,10 +365,17 @@ function serializeMath(nodes: MathNode[]): string {
   let out = "";
   for (const n of nodes) {
     const piece = serializeNode(n);
-    if (out && needsSpace(out, piece)) out += " ";
+    if (out && (n.sp || needsSpace(out, piece))) out += " ";
     out += piece;
   }
   return out;
+}
+
+// ^ や _ の引数。元が {…} なしで、今も1文字か1つの命令なら、{…} を付けない
+function scriptArg(n: { arg: MathNode[]; braced?: boolean }): string {
+  const body = serializeMath(n.arg);
+  if (!n.braced && n.arg.length === 1 && (/^.$/.test(body) || /^\\[A-Za-z]+$/.test(body))) return body;
+  return `{${body}}`;
 }
 
 function serializeNode(n: MathNode): string {
@@ -364,8 +383,8 @@ function serializeNode(n: MathNode): string {
     case "atom": return n.s;
     case "frac": return `${n.cmd}{${serializeMath(n.num)}}{${serializeMath(n.den)}}`;
     case "sqrt": return `\\sqrt{${serializeMath(n.arg)}}`;
-    case "sup": return `^{${serializeMath(n.arg)}}`;
-    case "sub": return `_{${serializeMath(n.arg)}}`;
+    case "sup": return `^${scriptArg(n)}`;
+    case "sub": return `_${scriptArg(n)}`;
     case "grp": return `{${serializeMath(n.arg)}}`;
     case "mat":
       return `\\begin{${n.env}} ` + n.rows.map(r => r.map(cell => serializeMath(cell)).join(" & ")).join(" \\\\ ") + ` \\end{${n.env}}`;
@@ -384,7 +403,7 @@ function normalizeNodes(nodes: MathNode[]): MathNode[] {
       case "mat": n = { ...n, rows: n.rows.map(r => r.map(c => normalizeNodes(c))) }; break;
     }
     const prev = out[out.length - 1];
-    if (prev && prev.t === "atom" && prev.k === "num" && n.t === "atom" && n.k === "num" && !prev.s.includes(".") ) {
+    if (prev && prev.t === "atom" && prev.k === "num" && n.t === "atom" && n.k === "num" && !prev.s.includes(".") && !n.sp) {
       out[out.length - 1] = { ...prev, s: prev.s + n.s };
     } else out.push(n);
   }
@@ -429,7 +448,8 @@ function replaceAtom(nodes: MathNode[], id: number, input: string): MathNode[] {
   const t = input.trim();
   if (!t) return mapNode(nodes, id, () => null);
   const parsed = parseMath(t);
-  return mapNode(nodes, id, () => parsed);
+  // 入れ替えた部品の前の空白は、そのまま残す
+  return mapNode(nodes, id, old => (parsed.length ? [{ ...parsed[0], sp: old.sp }, ...parsed.slice(1)] : parsed));
 }
 
 function deleteNode(nodes: MathNode[], id: number): MathNode[] {
@@ -456,6 +476,12 @@ function alternativesFor(n: MathNode): string[] {
     return base.filter(x => x !== n.s);
   }
   if (n.k === "rel") return ["=", "\\ne", "<", ">", "\\le", "\\ge"].filter(x => x !== n.s);
+  // 関数: 取り違えやすいもの(sin ↔ cos ↔ tan、log ↔ ln ↔ exp)
+  if (n.k === "fn") {
+    const trig = ["\\sin", "\\cos", "\\tan"], logs = ["\\log", "\\ln", "\\exp"];
+    const group = trig.includes(n.s) ? trig : logs.includes(n.s) ? logs : [...trig, ...logs];
+    return group.filter(x => x !== n.s);
+  }
   if (n.k === "num") {
     if (n.s.length === 1) return CONFUSION[n.s] ?? [];
     // 複数桁: どれか1桁を、読み間違えやすい別の数字に置き換えた候補
@@ -469,7 +495,7 @@ function alternativesFor(n: MathNode): string[] {
 }
 
 // ---------- 「文章 + $数式$」の行を、文章と数式に分ける ----------
-type Segment = { kind: "text"; text: string } | { kind: "math"; src: string; display: boolean };
+type Segment = { kind: "text"; text: string } | { kind: "math"; src: string; display: boolean; orig?: string };
 
 function splitSegments(text: string): Segment[] {
   const segs: Segment[] = [];
@@ -477,7 +503,7 @@ function splitSegments(text: string): Segment[] {
   let last = 0, m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     if (m.index > last) segs.push({ kind: "text", text: text.slice(last, m.index) });
-    segs.push({ kind: "math", src: (m[1] ?? m[2]).trim(), display: m[1] !== undefined });
+    segs.push({ kind: "math", src: (m[1] ?? m[2]).trim(), display: m[1] !== undefined, orig: m[0] });
     last = m.index + m[0].length;
   }
   if (last < text.length) segs.push({ kind: "text", text: text.slice(last) });
@@ -493,9 +519,10 @@ function isPlainMathLine(text: string): boolean {
   return !/\$/.test(text) && !/[぀-ヿ一-鿿]/.test(text);
 }
 
+// orig: 元の文字列($ を含む)。直していない数式は、組み直さずに元のまま戻す(少しの書き方の違いも出さない)
 type Seg =
   | { kind: "text"; text: string }
-  | { kind: "math"; nodes: MathNode[]; display: boolean; bare: boolean };
+  | { kind: "math"; nodes: MathNode[]; display: boolean; bare: boolean; orig?: string; dirty?: boolean };
 
 type MathChipEditorProps = {
   value: string;                       // いまの文字列($…$ を含むことがある)
@@ -513,6 +540,13 @@ const KEYS: { label: string; latex: string }[] = [
   { label: ")", latex: ")" }, { label: "x", latex: "x" },
 ];
 
+// 関数・定数のキー(sin・cos などを読み間違えたとき・書き足すときに使う)
+const FN_KEYS: { label: string; latex: string }[] = [
+  { label: "sin", latex: "\\sin" }, { label: "cos", latex: "\\cos" }, { label: "tan", latex: "\\tan" },
+  { label: "log", latex: "\\log" }, { label: "ln", latex: "\\ln" }, { label: "exp", latex: "\\exp" },
+  { label: "π", latex: "\\pi" }, { label: "e", latex: "e" }, { label: "y", latex: "y" },
+];
+
 const CHIP_HAS_JA = /[\u3040-\u30ff\u4e00-\u9fff]/;
 
 function toSegs(value: string): Seg[] {
@@ -520,11 +554,11 @@ function toSegs(value: string): Seg[] {
   if (parts.some(p => p.kind === "math")) {
     return parts.map<Seg>(p =>
       p.kind === "text" ? { kind: "text", text: p.text }
-        : { kind: "math", nodes: parseMath(p.src), display: p.display, bare: false });
+        : { kind: "math", nodes: parseMath(p.src), display: p.display, bare: false, orig: p.orig });
   }
   // 「$」で囲まれていない(または崩れている)行: 日本語が無ければ、全体を1つの数式として扱う
   if (value.trim() !== "" && !CHIP_HAS_JA.test(value)) {
-    return [{ kind: "math", nodes: parseMath(value.replace(/\$/g, "")), display: false, bare: true }];
+    return [{ kind: "math", nodes: parseMath(value.replace(/\$/g, "")), display: false, bare: true, orig: value }];
   }
   return [{ kind: "text", text: value }];
 }
@@ -532,6 +566,7 @@ function toSegs(value: string): Seg[] {
 function fromSegs(segs: Seg[]): string {
   return segs.map(s => {
     if (s.kind === "text") return s.text;
+    if (!s.dirty && s.orig !== undefined) return s.orig;     // 直していない数式は、元のまま
     const body = serializeMath(s.nodes);
     return s.bare ? body : (s.display ? `$$${body}$$` : `$${body}$`);
   }).join("");
@@ -564,7 +599,7 @@ function MathChipEditor({ value, onChange, renderMath }: MathChipEditorProps) {
 
   const commit = (next: Seg[]) => { setSegs(next); onChange(fromSegs(next)); };
   const setNodes = (si: number, f: (n: MathNode[]) => MathNode[]) =>
-    commit(segs.map((s, i) => (i === si && s.kind === "math" ? { ...s, nodes: normalizeNodes(f(s.nodes)) } : s)));
+    commit(segs.map((s, i) => (i === si && s.kind === "math" ? { ...s, nodes: normalizeNodes(f(s.nodes)), dirty: true } : s)));
 
   const selected: MathNode | null = useMemo(() => {
     if (!sel || sel.id === 0) return null;
@@ -596,6 +631,7 @@ function MathChipEditor({ value, onChange, renderMath }: MathChipEditorProps) {
     const isSel = !!sel && sel.seg === si && sel.id === n.id;
     switch (n.t) {
       case "atom":
+        if (n.k === "space") return null;      // 空白の命令は、部品として見せない(組み直すときに戻す)
         return (
           <button key={n.id} type="button" style={CHIP_STYLE.chip(isSel, n.k)} onClick={() => pick(si, n.id, n)}>
             {labelOf(n)}
@@ -687,6 +723,9 @@ function MathChipEditor({ value, onChange, renderMath }: MathChipEditorProps) {
           <div style={CHIP_STYLE.row}>
             {KEYS.map(k => <button key={k.label} type="button" style={CHIP_STYLE.chip(false, "num")} onClick={() => applyKey(k.latex)}>{k.label}</button>)}
           </div>
+          <div style={CHIP_STYLE.row}>
+            {FN_KEYS.map(k => <button key={k.label} type="button" style={CHIP_STYLE.chip(false, "fn")} onClick={() => applyKey(k.latex)}>{k.label}</button>)}
+          </div>
         </div>
       )}
     </div>
@@ -764,7 +803,7 @@ function StepEvalBadge({ evaluation }: { evaluation: SolutionEvaluation }) {
       {showComment && evaluation.comment && (
         <span className="nb-eval-comment">
           <span className="nb-eval-comment-arrow" />
-          💡 <MathJax text={evaluation.comment} />
+          💡 <MathJax text={evaluation.comment} untrusted />
         </span>
       )}
     </span>
@@ -833,7 +872,7 @@ function ProblemEvalBadgeCore({ evaluation }: { evaluation: ProblemEvaluation })
           }}>❌ 不正解</button>
         {showComment && evaluation.comment && (
           <span className="nb-eval-comment nb-eval-comment-problem">
-            <span className="nb-eval-comment-arrow" />💡 <MathJax text={evaluation.comment} />
+            <span className="nb-eval-comment-arrow" />💡 <MathJax text={evaluation.comment} untrusted />
           </span>
         )}
       </span>
@@ -853,7 +892,7 @@ function ProblemEvalBadgeCore({ evaluation }: { evaluation: ProblemEvaluation })
         }}>⚠️ 未完結</button>
       {showComment && evaluation.comment && (
         <span className="nb-eval-comment nb-eval-comment-problem">
-          <span className="nb-eval-comment-arrow" />💡 <MathJax text={evaluation.comment} />
+          <span className="nb-eval-comment-arrow" />💡 <MathJax text={evaluation.comment} untrusted />
         </span>
       )}
     </span>
@@ -1017,6 +1056,7 @@ export function NoteBook({
   problemEvaluations = [],
   onEvaluationUpdate,
   onReEvaluated,
+  onBlocksSaved,
   readOnly = false,
   visualUrl,
 }: Props) {
@@ -1035,12 +1075,15 @@ export function NoteBook({
   const pendingSavesRef = useRef(0);
   // 最後に保存できたブロックのタグの並び。これが変わったら、サーバー側が採点結果を消すので、画面も消す
   const savedTagsRef = useRef<string[] | null>(null);
+  // 親に渡した(保存できた)ブロック。親から同じものが戻ってきたときは、画面を作り直さない
+  // (作り直すと、保存の順番待ちの間に直した内容が、いったん消えて見えるため)
+  const reportedBlocksRef = useRef<string | null>(null);
   const [reEvaluating, setReEvaluating] = useState(false);
   const [reEvalStage, setReEvalStage] = useState<"saving" | "grading">("saving");
   const [reEvalSeconds, setReEvalSeconds] = useState(0);
   const [reEvalResult, setReEvalResult] = useState<
     | { kind: "done"; ok: number; ng: number; unk: number; prevNg: number | null }
-    | { kind: "error" }
+    | { kind: "error"; message?: string }
     | null
   >(null);
   const [renderKey, setRenderKey] = useState(0);
@@ -1087,6 +1130,8 @@ export function NoteBook({
 
   useEffect(() => {
     if (blocks?.length > 0) {
+      const sig = JSON.stringify(blocks.map(({ tag, text, box }) => ({ tag, text, box })));
+      if (sig === reportedBlocksRef.current) return;
       savedTagsRef.current = blocks.map(b => b.tag);
       setEditableBlocks(blocks.map((b, i) => ({ ...b, id: `block-${i}` })));
     }
@@ -1106,6 +1151,8 @@ export function NoteBook({
     const run = saveQueueRef.current.then(async () => {
       try {
         await updateNoteDocument(documentId, payload);
+        reportedBlocksRef.current = JSON.stringify(payload);
+        onBlocksSaved?.(payload as Block[]);
         // ブロックの数やタグの並びが変わると、サーバー側(LMS と note の両方)は採点結果を消す。
         // 位置がずれた採点結果を画面に残すと、開き直したときに表示が食い違うので、画面も消す
         const tags = payload.map(b => b.tag);
@@ -1138,7 +1185,7 @@ export function NoteBook({
       }
       return ok;
     });
-  }, [documentId, onEvaluationUpdate]);
+  }, [documentId, onEvaluationUpdate, onBlocksSaved]);
 
   const commitEdit = useCallback(async () => {
     if (!editingId) return;
@@ -1192,13 +1239,20 @@ export function NoteBook({
       ? countProblems(currentProblemEvals) : null;
     setReEvalResult(null);
     setReEvalStage("saving");
+    // 開いたままの式の編集も、捨てずに反映してから保存する
+    let current = editableBlocks;
+    if (editingId) {
+      current = editableBlocks.map(b => (b.id === editingId ? { ...b, text: editingText } : b));
+      setEditableBlocks(current);
+      setRenderKey(k => k + 1);
+    }
     setEditingId(null);
     setReEvaluating(true);
     let succeeded = false;
     try {
-      const blocksPayload = editableBlocks.map(({ tag, text, box }) => ({ tag, text, box }));
+      const blocksPayload = current.map(({ tag, text, box }) => ({ tag, text, box }));
       // 順番待ちの保存が終わってから、最新の内容を保存する(失敗したら、再評価には進まない)
-      const saved = await saveBlocks(editableBlocks, true);
+      const saved = await saveBlocks(current, true);
       if (!saved) throw new Error("保存に失敗しました");
       setReEvalStage("grading");
       const result = await reEvaluateNoteDocument(documentId, blocksPayload);
@@ -1213,13 +1267,17 @@ export function NoteBook({
       succeeded = true;
     } catch (e) {
       console.error("再評価に失敗しました", e);
-      setReEvalResult({ kind: "error" });
+      // 採点中の変更(409)・混雑(429)は、サーバーが返した理由をそのまま見せる
+      const res = (e as { response?: { status?: number; data?: { detail?: unknown } } })?.response;
+      const detail = res && (res.status === 409 || res.status === 429) && typeof res.data?.detail === "string"
+        ? res.data.detail : undefined;
+      setReEvalResult({ kind: "error", message: detail });
     } finally {
       setReEvaluating(false);
       // 失敗したときは編集画面に残す(直した内容を失わないように)
       if (succeeded) setEditMode(false);
     }
-  }, [documentId, editableBlocks, onEvaluationUpdate, onReEvaluated, reEvaluating, currentProblemEvals, saveBlocks]);
+  }, [documentId, editableBlocks, editingId, editingText, onEvaluationUpdate, onReEvaluated, reEvaluating, currentProblemEvals, saveBlocks]);
 
   // 編集画面の一覧でも、LaTeX ではなく描画された数式で見せる
   const renderBlockText = (b: EditableBlock) => {
@@ -1238,7 +1296,7 @@ export function NoteBook({
       return (
         <MathJaxSetup>
           <div key={renderKey}>
-            <MathJax text={currentMarkdown} />
+            <MathJax text={currentMarkdown} untrusted />
             {renderMemos(memoPlacement.all)}
           </div>
         </MathJaxSetup>
@@ -1893,7 +1951,11 @@ export function NoteBook({
                 )}
               </>
             ) : (
-              <span className="nb-reeval-title">再評価に失敗しました。編集内容は残してあります。もう一度お試しください。</span>
+              <span className="nb-reeval-title">
+                {reEvalResult.message
+                  ? `${reEvalResult.message}（編集内容は残してあります）`
+                  : "再評価に失敗しました。編集内容は残してあります。もう一度お試しください。"}
+              </span>
             )}
             <button type="button" className="nb-reeval-close" onClick={() => setReEvalResult(null)} aria-label="閉じる">×</button>
           </div>

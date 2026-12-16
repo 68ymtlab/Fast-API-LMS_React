@@ -26,6 +26,18 @@ from ..storage import storage_manager
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 
+def _load_layout(document) -> dict:
+    """保存されている layout を読む。読めないときは HTTPException"""
+    try:
+        raw = storage_manager.load_document(document.stored_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored layout not found")
+    try:
+        return json.loads(raw) if raw else {"version": 1, "pages": []}
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Stored layout data is invalid")
+
+
 def build_content_disposition(filename: str) -> str:
     base_name, ext = os.path.splitext(filename)
     normalized = unicodedata.normalize("NFKD", base_name).encode("ascii", "ignore").decode("ascii")
@@ -60,30 +72,28 @@ def update_document(document_id: str, payload: schemas.UpdateDocumentRequest, db
     if document.format == "layout":
         if payload.layout is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Layout payload is required")
-        raw = storage_manager.load_document(document.stored_name)
-        try:
-            stored_layout = json.loads(raw) if raw else {"version": 1, "pages": []}
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Stored layout data is invalid") from exc
-
-        payload_pages = {page.index: page for page in payload.layout.pages}
-        updated_pages: list[dict] = []
-        for page in stored_layout.get("pages", []):
-            index = page.get("index")
-            if index in payload_pages:
-                page["text"] = payload_pages[index].text
-            updated_pages.append(page)
-        stored_layout["pages"] = updated_pages
-        stored_layout["version"] = payload.layout.version
-        serialized = json.dumps(stored_layout, ensure_ascii=False)
-        path = storage_manager.save_document(document.id, document.format, serialized)
+        # 読む → 直す → 書く を、文書ごとのロックの中で行う(同時の保存で、片方の変更が消えないように)
+        with storage_manager.document_lock(document.id):
+            stored_layout = _load_layout(document)
+            payload_pages = {page.index: page for page in payload.layout.pages}
+            updated_pages: list[dict] = []
+            for page in stored_layout.get("pages", []):
+                index = page.get("index")
+                if index in payload_pages:
+                    page["text"] = payload_pages[index].text
+                updated_pages.append(page)
+            stored_layout["pages"] = updated_pages
+            stored_layout["version"] = payload.layout.version
+            serialized = json.dumps(stored_layout, ensure_ascii=False)
+            path = storage_manager.save_document(document.id, document.format, serialized)
         document.stored_name = path.name
         return document_service.document_to_detail(document, content=serialized)
 
     if payload.content is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Content is required")
 
-    path = storage_manager.save_document(document.id, document.format, payload.content)
+    with storage_manager.document_lock(document.id):
+        path = storage_manager.save_document(document.id, document.format, payload.content)
     document.stored_name = path.name
 
     return document_service.document_to_detail(document, content=payload.content)
@@ -265,21 +275,17 @@ def get_layout_page_image(document_id: str, page_index: int, db: Session = Depen
 )
 def update_document_blocks(document_id: str, payload: dict, db: Session = Depends(get_db)) -> None:
     document = document_service.ensure_document(db, document_id)
-    raw = storage_manager.load_document(document.stored_name)
-    try:
-        stored_layout = json.loads(raw) if raw else {"version": 1, "pages": []}
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=500, detail="Stored layout data is invalid")
-
     blocks = payload.get("blocks", [])
-    page = document_service.pick_page(stored_layout, payload.get("page_index"))
-    if page is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
-    # 元の読み取り結果と編集の記録を残したうえで、このページのブロックだけを更新する
-    document_service.record_block_edit(page, blocks)
-
-    serialized = json.dumps(stored_layout, ensure_ascii=False)
-    storage_manager.save_document(document.id, document.format, serialized)
+    # 読む → 直す → 書く を、文書ごとのロックの中で行う(別タブの保存・再評価の書き戻しと重ならないように)
+    with storage_manager.document_lock(document.id):
+        stored_layout = _load_layout(document)
+        page = document_service.pick_page(stored_layout, payload.get("page_index"))
+        if page is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+        # 元の読み取り結果と編集の記録を残したうえで、このページのブロックだけを更新する
+        document_service.record_block_edit(page, blocks)
+        serialized = json.dumps(stored_layout, ensure_ascii=False)
+        storage_manager.save_document(document.id, document.format, serialized)
     document.updated_at = datetime.utcnow()
     db.add(document)
     db.commit()
@@ -299,14 +305,12 @@ def re_evaluate_document(
     from ..ollama_client import get_ollama_client
 
     document = document_service.ensure_document(db, document_id)
-    raw = storage_manager.load_document(document.stored_name)
-    try:
-        stored_layout = json.loads(raw) if raw else {"version": 1, "pages": []}
-    except json.JSONDecodeError:
-        raise HTTPException(status_code=500, detail="Stored layout data is invalid")
-    page = document_service.pick_page(stored_layout, payload.get("page_index"))
+    with storage_manager.document_lock(document.id):
+        page = document_service.pick_page(_load_layout(document), payload.get("page_index"))
     if page is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+    # 採点の開始時のブロック。採点(数十秒)はロックの外で行い、書き戻すときに、この間に保存がなかったか確かめる
+    blocks_at_start = json.dumps(page.get("blocks", []), ensure_ascii=False, sort_keys=True)
 
     blocks = payload.get("blocks", [])
     logger.info("re-evaluate: ブロック %d件", len(blocks))
@@ -324,20 +328,31 @@ def re_evaluate_document(
     tags = document_service.classify_after_eval(
         feedback_context, problem_evaluations, result["unit_assignments"], previous_units, previous_units, ollama)
 
-    # 結果を保存する(画面を読み込み直しても、再評価の結果が残る)
-    document_service.record_block_edit(page, blocks)
-    page["solution_evaluations"] = solution_evaluations
-    page["problem_evaluations"] = problem_evaluations
-    page["feedback"] = feedback
-    page["feedback_context"] = feedback_context
-    if markdown:
-        page["markdown"] = markdown
-    page["unit_tags"] = tags.get("unit_tags", previous_units)
-    page["error_tags"] = tags.get("error_tags", [])
-    page["last_reevaluated_at"] = datetime.utcnow().isoformat() + "Z"
-
-    serialized = json.dumps(stored_layout, ensure_ascii=False)
-    storage_manager.save_document(document.id, document.format, serialized)
+    # 結果を保存する(画面を読み込み直しても、再評価の結果が残る)。
+    # 開始時に読んだ layout ではなく、今の layout を読み直して書き戻す(採点中に行われた保存を消さないため)
+    with storage_manager.document_lock(document.id):
+        stored_layout = _load_layout(document)
+        page = document_service.pick_page(stored_layout, payload.get("page_index"))
+        if page is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Page not found")
+        if json.dumps(page.get("blocks", []), ensure_ascii=False, sort_keys=True) != blocks_at_start:
+            # 採点中に、別のタブなどからノートが保存された。古い内容の採点結果で上書きしない
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="採点中にノートが変更されました。もう一度、再評価してください。",
+            )
+        document_service.record_block_edit(page, blocks)
+        page["solution_evaluations"] = solution_evaluations
+        page["problem_evaluations"] = problem_evaluations
+        page["feedback"] = feedback
+        page["feedback_context"] = feedback_context
+        if markdown:
+            page["markdown"] = markdown
+        page["unit_tags"] = tags.get("unit_tags", previous_units)
+        page["error_tags"] = tags.get("error_tags", [])
+        page["last_reevaluated_at"] = datetime.utcnow().isoformat() + "Z"
+        serialized = json.dumps(stored_layout, ensure_ascii=False)
+        storage_manager.save_document(document.id, document.format, serialized)
     document.updated_at = datetime.utcnow()
     db.add(document)
     db.commit()

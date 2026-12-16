@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
 import shutil
+import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Iterator
 
 from fastapi import UploadFile
 
 from .config import settings
+
+
+# 文書ごとのロック(document_lock)。同じプロセスのスレッドどうしで使う
+_THREAD_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
 
 
 class StorageManager:
@@ -47,8 +57,47 @@ class StorageManager:
             raise ValueError(f"Unsupported document format: {format_}")
         filename = f"{doc_id}.{suffix}"
         target_path = self.documents_dir / filename
-        target_path.write_text(content, encoding="utf-8")
+        self._write_atomic(target_path, content)
         return target_path
+
+    @staticmethod
+    def _write_atomic(target_path: Path, content: str) -> None:
+        """一時ファイルに書いてから、os.replace で一度に置き換える。
+        書いている途中に読まれたり、同時に書かれたりしても、壊れた JSON が残らない
+        (読む側は、古い内容か新しい内容のどちらかを必ず受け取る)"""
+        fd, tmp = tempfile.mkstemp(dir=target_path.parent, prefix=f".{target_path.name}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, target_path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    @contextmanager
+    def document_lock(self, doc_id: str) -> Iterator[None]:
+        """文書ごとのロック。「読む → 直す → 書く」をこの中で行うと、同じ文書への保存が重ならない
+        (別タブからの保存と再評価が重なって、片方の変更が消えるのを防ぐ)。
+        同じプロセスのスレッドどうしは threading.Lock、別プロセスどうしは flock で順番にする"""
+        key = re.sub(r"[^A-Za-z0-9_-]", "_", str(doc_id))[:100]
+        with _LOCKS_GUARD:
+            tlock = _THREAD_LOCKS.setdefault(key, threading.Lock())
+        with tlock:
+            path = self.documents_dir / f".{key}.lock"
+            fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield
+            finally:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(fd)
 
     def save_document_source(self, doc_id: str, upload_path: Path, original_name: str) -> Path:
         suffix = Path(original_name).suffix or upload_path.suffix

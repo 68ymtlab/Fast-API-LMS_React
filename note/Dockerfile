@@ -1,7 +1,8 @@
 # NoteVLM backend(LMS サーバー用、GPU なし)。
 # vLLM / Ollama は AI サーバーを HTTP で呼ぶだけなので、CUDA のイメージは不要。
 # ビルドの起点(context)は note/ フォルダ。
-FROM python:3.10-slim
+# Python 3.10 は 2026年10月でサポートが終わったため、3.12 を使う(サポートは 2028年10月まで)。
+FROM python:3.12-slim
 
 WORKDIR /app
 

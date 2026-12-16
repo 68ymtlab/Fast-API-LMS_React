@@ -465,3 +465,47 @@ def solveset_limited(f, symbol, domain=None, seconds: float = SOLVE_SECONDS):
     """sp.solveset を、時間の上限つきで行う(必ず別プロセス)。時間切れ・失敗のときは None。"""
     dom = domain if domain is not None else sp.S.Complexes
     return run_limited(lambda: sp.solveset(f, symbol, dom), seconds, default=None)
+
+
+# ---------- 行列の計算(行列式・逆行列・成分の簡約)の、時間の上限つき版 ----------
+_SMALL_MATRIX = 36       # 成分が数だけで、この数以下なら、その場で計算する(一瞬で終わる)
+
+
+def _plain_numbers(M) -> bool:
+    try:
+        return M.rows * M.cols <= _SMALL_MATRIX and all(x.is_Number for x in M)
+    except Exception:
+        return False
+
+
+def det_limited(M, seconds: float = SIMPLIFY_SECONDS, nsimplify: bool = False):
+    """行列式。時間切れ・失敗のときは None。nsimplify=True なら、sp.nsimplify をかけた値"""
+    def calc():
+        d = M.det()
+        return sp.nsimplify(d) if nsimplify else d
+    if _plain_numbers(M):
+        try:
+            return calc()
+        except Exception:
+            return None
+    return run_limited(calc, seconds, default=None)
+
+
+def inv_limited(M, seconds: float = SIMPLIFY_SECONDS):
+    """逆行列。時間切れ・失敗のときは None"""
+    if _plain_numbers(M):
+        try:
+            return M.inv()
+        except Exception:
+            return None
+    return run_limited(lambda: M.inv(), seconds, default=None)
+
+
+def matrix_simplify_limited(M, seconds: float = SIMPLIFY_SECONDS):
+    """行列の成分を、それぞれ sp.simplify する。時間切れ・失敗のときは None"""
+    if _plain_numbers(M):
+        try:
+            return M.applyfunc(sp.simplify)
+        except Exception:
+            return None
+    return run_limited(lambda: M.applyfunc(sp.simplify), seconds, default=None)

@@ -7,8 +7,9 @@
 # やること:
 #   1) 稼働中の DB コンテナから pg_dump し、内容を検証して db/backups/auto-db-<日時>.sql.gz に保存
 #   2) アップロード（提出物・画像）を db/backups/auto-uploads-<日時>.tar.gz に保存
-#   3) 古い auto-* を間引く（既定 14 世代）
-#   4) BACKUP_REMOTE が設定されていれば、別マシンへコピー
+#   3) ノート機能（note の画像と SQLite）を db/backups/auto-note-<日時>.tar.gz に保存
+#   4) 古い auto-* を間引く（既定 14 世代）
+#   5) BACKUP_REMOTE が設定されていれば、別マシンへコピー
 #
 # 環境変数:
 #   KEEP_AUTO_BACKUPS=N   保持世代数（既定 14）
@@ -95,14 +96,41 @@ else
     log "[WARN] アップロードのボリューム（${UP_VOLUME}）が見つからないためスキップします。"
 fi
 
-# --- 3) 世代管理（auto-db / auto-uploads それぞれ最新 KEEP 世代を残す）---
-for prefix in "${PREFIX}-db" "${PREFIX}-uploads"; do
+# --- 3) ノート機能（note の画像と SQLite）---
+NOTE_VOLUME="${PROJECT}_note-storage"
+if [ -n "$PROJECT" ] && docker volume inspect "$NOTE_VOLUME" >/dev/null 2>&1; then
+    NOTE_BACKUP="$BACKUP_DIR/${PREFIX}-note-$TS.tar.gz"
+    log "ノート機能のデータをバックアップ中..."
+    # 動いている SQLite をそのまま tar に入れると、書き込み中なら壊れたコピーになる。
+    # note が動いていれば、SQLite の backup 機能で一貫したコピー（app.db.backup）を作り、元の app.db は入れない
+    # （復元するときは app.db.backup を app.db に名前を変える。docs/ops/backup-restore.md）
+    NOTE_EXCLUDE=""
+    if docker exec lms-note python3 -c "import sqlite3; s=sqlite3.connect('/app/storage/app.db'); d=sqlite3.connect('/app/storage/app.db.backup'); s.backup(d); d.close(); s.close()" >/dev/null 2>&1; then
+        NOTE_EXCLUDE="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal"
+    else
+        log "[WARN] note が動いていないため、SQLite はそのままコピーします。"
+    fi
+    if docker run --rm -v "$NOTE_VOLUME":/data:ro -v "$(pwd)/$BACKUP_DIR":/backup alpine \
+        sh -c "tar czf /backup/${PREFIX}-note-$TS.tar.gz $NOTE_EXCLUDE -C /data ."; then
+        log "[OK] ノート機能: $NOTE_BACKUP ($(du -h "$NOTE_BACKUP" | cut -f1))"
+    else
+        log "[ERROR] ノート機能のバックアップに失敗しました（DB は保存済み）。"
+        rm -f "$NOTE_BACKUP"
+        FAILED=1
+    fi
+    docker exec lms-note rm -f /app/storage/app.db.backup >/dev/null 2>&1 || true
+else
+    log "[WARN] ノート機能のボリューム（${NOTE_VOLUME}）が見つからないためスキップします。"
+fi
+
+# --- 4) 世代管理（auto-db / auto-uploads / auto-note それぞれ最新 KEEP 世代を残す）---
+for prefix in "${PREFIX}-db" "${PREFIX}-uploads" "${PREFIX}-note"; do
     ls -1t "$BACKUP_DIR/$prefix-"* 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do
         rm -f "$old"
     done
 done
 
-# --- 4) 別マシンへコピー（任意）---
+# --- 5) 別マシンへコピー（任意）---
 if [ -n "$REMOTE" ]; then
     log "別マシンへコピー中: $REMOTE"
     # --timeout: 相手が応答しないときに cron ジョブが居座り続けないようにする

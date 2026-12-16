@@ -1,5 +1,5 @@
 from __future__ import annotations
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from api.models.note_records_model import NoteJob, NoteRecord
 import api.schemas.note_records as schema
@@ -129,6 +129,7 @@ class NoteRecordRepository:
 # ============================================================
 ACTIVE_STATUSES = ("queued", "processing")
 _CLAIM_LOCK_KEY = 7340021          # 取り出しを1か所ずつにするための、DBのロックの番号(何でもよい固定値)
+_USER_LOCK_KEY = 7340022           # 1人ごとの「数えて → 追加」を1か所ずつにするためのロックの番号(ユーザーIDと組で使う)
 STALE_AFTER = timedelta(minutes=20) # 処理中のまま、これより長いものは、中断されたとみなす
 
 
@@ -151,6 +152,49 @@ class NoteJobRepository:
         await self.db.commit()
         await self.db.refresh(job)
         return job
+
+    async def _lock_user(self, user_id: int) -> None:
+        """この取引(commit / rollback まで)の間、同じユーザーの「数えて → 追加・並び直し」を1か所ずつにする。
+        LMS のプロセスが複数あっても、DB のロックなので全体で効く"""
+        await self.db.execute(text("SELECT pg_advisory_xact_lock(:k, :u)"), {"k": _USER_LOCK_KEY, "u": int(user_id)})
+
+    async def create_limited(self, user_id: int, upload_id: str, filename: str | None,
+                             max_active: int) -> NoteJob | None:
+        """待機中・処理中が max_active 枚より少ないときだけ、列に追加する。超えるときは None。
+        数えるのと追加するのを、ユーザーごとのロックの中で行う(同時に送っても、上限を超えない)"""
+        await self._lock_user(user_id)
+        if await self.count_active(user_id) >= max_active:
+            await self.db.rollback()          # ロックも外れる
+            return None
+        return await self.create(user_id, upload_id, filename)   # commit でロックも外れる
+
+    async def requeue_limited(self, job: NoteJob, max_active: int) -> bool:
+        """失敗したものを並び直す。待機中・処理中が max_active 枚以上なら、並び直さずに False"""
+        user_id, job_id = job.user_id, job.id
+        await self._lock_user(user_id)
+        if await self.count_active(user_id) >= max_active:
+            await self.db.rollback()
+            return False
+        result = await self.db.execute(
+            update(NoteJob)
+            .where(NoteJob.id == job_id, NoteJob.status == "failed")
+            .values(status="queued", error=None, queued_at=datetime.utcnow(),
+                    started_at=None, finished_at=None)
+        )
+        await self.db.commit()
+        return result.rowcount == 1
+
+    async def delete_if_status(self, job_id: int, user_id: int, statuses: tuple[str, ...]) -> bool:
+        """状態が statuses のどれかのときだけ削除する。削除できたら True。
+        確かめてから消すまでの間に、裏の処理が取り出して「処理中」にしていたら、消さずに False"""
+        result = await self.db.execute(
+            delete(NoteJob)
+            .where(NoteJob.id == job_id, NoteJob.user_id == user_id, NoteJob.status.in_(statuses))
+            .returning(NoteJob.id)
+        )
+        deleted = result.first() is not None
+        await self.db.commit()
+        return deleted
 
     async def get(self, job_id: int, user_id: int) -> NoteJob | None:
         result = await self.db.execute(
@@ -233,6 +277,17 @@ class NoteJobRepository:
             update(NoteJob).where(NoteJob.id == job_id)
             .values(status=status, error=error, note_record_id=note_record_id,
                     finished_at=datetime.utcnow())
+        )
+        await self.db.commit()
+
+    async def release(self, job_id: int) -> None:
+        """処理中の1件を、待機中に戻す(LMS の停止・再起動で中断したとき)。
+        並ぶ順番(queued_at)はそのままなので、再起動後、最初に取り出される。
+        すでに完了・失敗になっているものには、何もしない"""
+        await self.db.execute(
+            update(NoteJob)
+            .where(NoteJob.id == job_id, NoteJob.status == "processing")
+            .values(status="queued", started_at=None, error=None)
         )
         await self.db.commit()
 

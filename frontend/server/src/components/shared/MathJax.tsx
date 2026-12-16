@@ -59,7 +59,15 @@ type MathJaxProps = {
 	// 行列の改行(\\)や \{ が、Markdown の変換で壊れるのを防ぐ。
 	// AI が書いた文章(フィードバックなど)で使う。既に「\\\\」と二重に書いてある教材には付けない。
 	protectMath?: boolean;
+	// true のとき、学生が書いた文章として扱う(ノートの本文・AI が学生の文を引用しうるコメントなど)。
+	// HTML をそのまま使わず(rehype-raw なし)、style / className も許さず、画像も表示しない。
+	// (画面を覆う偽の表示や、外部の画像で管理者の閲覧を追跡されるのを防ぐ)
+	untrusted?: boolean;
 };
+
+// 学生の文章用の設定。HTML は使わず、既定の安全な一覧(style / className なし)で消毒する
+const untrustedRehypePlugins = [[rehypeSanitize, defaultSchema]] as const;
+const untrustedDisallowed = ["img"];
 
 // Markdown は「\」+記号を、エスケープとして1文字に変換する(\\ → \)。
 // 数式の中の「\」をすべて2つにしておけば、変換後に元の「\」に戻る。
@@ -218,6 +226,7 @@ const markdownComponents: Components = {
 /** MathJaxGroup 内で使う Markdown 本体（タイプセットは親が担当） */
 export const MathJaxContent: FC<MathJaxProps> = memo(function MathJaxContent({
 	text,
+	untrusted = false,
 }) {
 	const normalizedText = useMemo(
 		() => normalizeImageUrls(filterMathJaxTestContent(text)),
@@ -227,8 +236,15 @@ export const MathJaxContent: FC<MathJaxProps> = memo(function MathJaxContent({
 	return (
 		<ReactMarkdown
 			remarkPlugins={[remarkGfm]}
-			rehypePlugins={[rehypeRaw, [rehypeSanitize, customSchema]]}
+			rehypePlugins={
+				untrusted
+					? // biome-ignore lint/suspicious/noExplicitAny: rehype のプラグインの型
+						(untrustedRehypePlugins as any)
+					: [rehypeRaw, [rehypeSanitize, customSchema]]
+			}
 			components={markdownComponents}
+			disallowedElements={untrusted ? untrustedDisallowed : undefined}
+			unwrapDisallowed={untrusted}
 		>
 			{normalizedText}
 		</ReactMarkdown>
@@ -248,6 +264,7 @@ type DebouncedMathJaxProps = MathJaxProps & {
 export const DebouncedMathJax: FC<DebouncedMathJaxProps> = ({
 	text,
 	delayMs = 400,
+	untrusted = false,
 }) => {
 	const [debouncedText, setDebouncedText] = useState(text);
 
@@ -256,11 +273,11 @@ export const DebouncedMathJax: FC<DebouncedMathJaxProps> = ({
 		return () => window.clearTimeout(timer);
 	}, [text, delayMs]);
 
-	return <MathJax text={debouncedText} />;
+	return <MathJax text={debouncedText} untrusted={untrusted} />;
 };
 
 export const MathJax: FC<MathJaxProps> = (props) => {
-	const { text: rawText, protectMath = false } = props;
+	const { text: rawText, protectMath = false, untrusted = false } = props;
 	const text = protectMath ? protectMathBackslashes(rawText) : rawText;
 	const normalizedText = useMemo(
 		() => normalizeImageUrls(filterMathJaxTestContent(text)),
@@ -271,8 +288,15 @@ export const MathJax: FC<MathJaxProps> = (props) => {
 		<BetterMathJax dynamic hideUntilTypeset="first">
 			<ReactMarkdown
 				remarkPlugins={[remarkGfm]}
-				rehypePlugins={[rehypeRaw, [rehypeSanitize, customSchema]]}
+				rehypePlugins={
+					untrusted
+						? // biome-ignore lint/suspicious/noExplicitAny: rehype のプラグインの型
+							(untrustedRehypePlugins as any)
+						: [rehypeRaw, [rehypeSanitize, customSchema]]
+				}
 				components={markdownComponents}
+				disallowedElements={untrusted ? untrustedDisallowed : undefined}
+				unwrapDisallowed={untrusted}
 			>
 				{normalizedText}
 			</ReactMarkdown>

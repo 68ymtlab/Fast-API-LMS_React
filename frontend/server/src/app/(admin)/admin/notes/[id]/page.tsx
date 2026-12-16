@@ -33,7 +33,7 @@ function FeedbackRow({ icon, label, content }: { icon: React.ReactNode; label: s
   return (
     <div className="px-4 sm:px-5 py-3">
       <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">{icon}{label}</div>
-      <div className="text-sm text-slate-700 leading-loose"><MathJax text={content} protectMath /></div>
+      <div className="text-sm text-slate-700 leading-loose"><MathJax text={content} protectMath untrusted /></div>
     </div>
   );
 }
@@ -54,7 +54,7 @@ function FeedbackPanel({ feedback }: { feedback: string | null }) {
           <FeedbackRow icon={<ArrowRight size={13} className="text-sky-500" />} label={parsed.hasHint ? "次の一手" : "発展チャレンジ"} content={parsed.next} />
         </div>
       ) : feedback ? (
-        <div className="px-4 sm:px-5 py-4 text-sm text-slate-700 leading-loose"><MathJax text={feedback} protectMath /></div>
+        <div className="px-4 sm:px-5 py-4 text-sm text-slate-700 leading-loose"><MathJax text={feedback} protectMath untrusted /></div>
       ) : (
         <p className="px-5 py-4 text-sm text-slate-400">
           このノートにはフィードバックがありません。採点できなかった問題がある場合は、誤った称賛を避けるため作成していません。

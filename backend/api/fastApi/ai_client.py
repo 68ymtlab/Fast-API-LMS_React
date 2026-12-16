@@ -14,7 +14,14 @@ _warned_no_token = False
 
 
 class AIServerError(RuntimeError):
-    """AIサーバーへのリクエストに失敗した場合の例外"""
+    """AIサーバーへのリクエストに失敗した場合の例外。
+    status_code: AIサーバーが返した HTTP の状態(接続できなかったときは None)。
+    detail: AIサーバーが返した、学生に見せてよい文(409・429 のときだけ入れる)"""
+
+    def __init__(self, message: str, status_code: int | None = None, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
 
 
 class AIClient:
@@ -126,7 +133,15 @@ class AIClient:
             except httpx.HTTPError as exc:
                 raise AIServerError(f"AIサーバーへの接続に失敗しました: {exc}") from exc
         if response.status_code != 200:
-            raise AIServerError(f"再評価に失敗しました (status {response.status_code})")
+            detail = None
+            if response.status_code in (409, 429):   # 採点中の変更・混雑。理由をそのまま学生に伝えられる
+                try:
+                    detail = response.json().get("detail")
+                except Exception:
+                    detail = None
+            raise AIServerError(f"再評価に失敗しました (status {response.status_code})",
+                                status_code=response.status_code,
+                                detail=detail if isinstance(detail, str) else None)
         return response.json()
 
     async def fetch_binary(self, path: str) -> tuple[bytes, str] | None:

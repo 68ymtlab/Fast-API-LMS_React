@@ -13,11 +13,6 @@ from typing import List
 import html2text
 from PIL import Image
 
-try:
-    import pypdfium2 as pdfium
-except ImportError:
-    pdfium = None
-
 from .config import settings
 from .local_qwen import GenerationResult, LocalQwenUnavailable, get_local_qwen_client
 
@@ -64,10 +59,44 @@ class DigitalizationResult:
     total_seconds: float
 
 
+# ---------- 受け付ける画像(小さなファイルで、巨大な画像を展開させられないように) ----------
+# 受け付ける形式。中身(Pillow が判定した形式)で確かめる。ファイル名の拡張子は信じない
+ALLOWED_IMAGE_FORMATS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}
+# 画素数の上限。スマホのカメラ(最大 4800 万画素ほど)は通し、それより大きいものは断る。
+# 12000×12000(1億4400万画素)のような画像は、展開すると数 GB のメモリを使うため
+MAX_IMAGE_PIXELS = 50_000_000
+# Pillow 自身の上限もそろえる(画像を開くどの経路でも、上限の2倍を超えると例外になる)
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+# 前処理(影除去など)の前に、長い辺をこの大きさまで縮める。前処理は画像の何倍ものメモリを使うため。
+# VLM に渡すときは、さらに小さくする(local_qwen の _max_side)ので、読み取りの精度には影響しない
+PREPARE_MAX_SIDE = 4096
+
+
+class ImageRejected(ValueError):
+    """受け付けない画像(形式が違う・大きすぎる・壊れている)。メッセージは学生に見せてよい文"""
+
+
+def check_image(file_path: Path) -> str:
+    """画像の中身を確かめて、拡張子(png / jpg / webp)を返す。受け付けないときは ImageRejected。
+    画素はまだ展開しない(ヘッダーだけ読む)ので、大きな画像でもメモリは使わない"""
+    try:
+        with Image.open(file_path) as img:
+            fmt = img.format
+            w, h = img.size
+    except Image.DecompressionBombError:
+        raise ImageRejected("画像が大きすぎます。小さくしてからアップロードしてください。")
+    except Exception:
+        raise ImageRejected("画像を読み込めませんでした。JPEG・PNG・WebP の画像をアップロードしてください。")
+    if fmt not in ALLOWED_IMAGE_FORMATS:
+        raise ImageRejected("対応していない画像の形式です。JPEG・PNG・WebP の画像をアップロードしてください。")
+    if w <= 0 or h <= 0 or w * h > MAX_IMAGE_PIXELS:
+        raise ImageRejected("画像が大きすぎます。小さくしてからアップロードしてください。")
+    return ALLOWED_IMAGE_FORMATS[fmt]
+
+
 class QwenClient:
 
     def __init__(self) -> None:
-        self.page_limit = settings.pdf_page_limit
         self._markdown_converter = html2text.HTML2Text()
         self._markdown_converter.body_width = 0
         self._markdown_converter.ignore_images = True
@@ -277,27 +306,18 @@ class QwenClient:
         return Image.fromarray(result_rgb)
 
     def _prepare_images(self, file_path: Path) -> List[PreparedImage]:
-        if file_path.suffix.lower() == ".pdf":
-            return self._pdf_to_images(file_path)
+        # 画像だけを扱う(PDF の処理は削除した)。形式と大きさは、ファイル名ではなく中身で確かめる
+        check_image(file_path)
         with Image.open(file_path) as img:
+            if img.format == "JPEG":
+                img.draft("RGB", (PREPARE_MAX_SIDE, PREPARE_MAX_SIDE))   # JPEG は、縮めながら読み込む
             rgb = img.convert("RGB")
-            enhanced = self._enhance_image(rgb)
-            buf = io.BytesIO()
-            enhanced.save(buf, format="PNG")
-            return [PreparedImage(data=buf.getvalue(), width=enhanced.size[0], height=enhanced.size[1])]
-
-    def _pdf_to_images(self, file_path: Path) -> List[PreparedImage]:
-        if pdfium is None: raise RuntimeError("pypdfium2 not installed")
-        pdf = pdfium.PdfDocument(str(file_path))
-        images = []
-        for i in range(min(len(pdf), self.page_limit)):
-            page = pdf.get_page(i).render(scale=300 / 72).to_pil()
-            enhanced = self._enhance_image(page)
-            buf = io.BytesIO()
-            enhanced.save(buf, format="PNG")
-            images.append(PreparedImage(data=buf.getvalue(), width=enhanced.size[0], height=enhanced.size[1]))
-        pdf.close()
-        return images
+        if max(rgb.size) > PREPARE_MAX_SIDE:
+            rgb.thumbnail((PREPARE_MAX_SIDE, PREPARE_MAX_SIDE), Image.LANCZOS)
+        enhanced = self._enhance_image(rgb)
+        buf = io.BytesIO()
+        enhanced.save(buf, format="PNG")
+        return [PreparedImage(data=buf.getvalue(), width=enhanced.size[0], height=enhanced.size[1])]
 
     def _call_local(self, images: List[bytes], prompt: str, model_id: str) -> GenerationResult:
         try:

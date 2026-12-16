@@ -10,6 +10,7 @@ import time
 import sympy as sp
 from .claim_verify import verify_claim
 from . import integral_check as ic
+from .safe_expr import det_limited, inv_limited, matrix_simplify_limited, simplify_limited
 from .math_check import (latex_to_expr, same_value, check_matrix, check_parity,
                          matrix_definitions, eval_matrix_expr, bare_matrix, last_number,
                          vector_definitions, eval_vector_expr, eval_step_value, last_vector,
@@ -58,7 +59,10 @@ def _inverse_name(q: str, last: str):
             before = re.sub(r"[$\s]+$", "", body[:m.start()])
             if re.search(r"[+\-*/×·(=^]$|\\(?:cdot|times)$", before): return None
             name = m.group(1)
-    if name not in defs or not defs[name].is_square or defs[name].det() == 0:
+    if name not in defs or not defs[name].is_square:
+        return None
+    d = det_limited(defs[name])
+    if d is None or d == 0:                       # 時間切れ(None)も、逆行列が無い扱いにして、判定しない
         return None
     return name
 
@@ -203,7 +207,8 @@ def _judge_determinant(spec, steps):
     ans = last_number(steps)
     if M is None or not M.is_square or ans is None:
         return None, None, True
-    ok = same_value(sp.nsimplify(M.det()), ans)
+    d = det_limited(M, nsimplify=True)
+    ok = None if d is None else same_value(d, ans)
     if ok is None:
         return None, None, True
     return ok, (None if ok else "行列式の値が正しくありません。計算を見直してみましょう。"), True
@@ -233,14 +238,20 @@ def _matrix_with_coeff(text: str):
 def _judge_inverse(spec, steps):
     defs = matrix_definitions(spec["question"])
     A = defs.get(spec["name"])
-    if A is None or not A.is_square or A.det() == 0 or not steps:
+    if A is None or not A.is_square or not steps:
+        return None, None, True
+    dA = det_limited(A)
+    if dA is None or dA == 0:
         return None, None, True
     ans = _matrix_with_coeff(steps[-1])   # 「行列そのもの」か「数×行列」のときだけ判定する
     if ans is None:
         return None, None, True
     if ans.shape != A.shape:
         return False, "逆行列の大きさが元の行列と合いません。", True
-    ok = bool((A * ans - sp.eye(A.rows)).applyfunc(sp.simplify).is_zero_matrix)
+    diff = matrix_simplify_limited(A * ans - sp.eye(A.rows))
+    if diff is None:
+        return None, None, True                   # 時間切れは判定不能
+    ok = bool(diff.is_zero_matrix)
     return ok, (None if ok else f"逆行列が正しくありません。{spec['name']} と掛けて単位行列になるか確かめてみましょう。"), True
 
 
@@ -271,13 +282,25 @@ def reference_answer(spec: dict, steps: list[str]) -> str | None:
             return None if M is None else sp.latex(M)
         if task == "differentiate":
             f = latex_to_expr(spec["expr"])
-            return None if f is None else sp.latex(sp.simplify(sp.diff(f, sp.Symbol(spec["var"]))))
+            if f is None:
+                return None
+            d = simplify_limited(sp.diff(f, sp.Symbol(spec["var"])))
+            return None if d is None else sp.latex(d)
         if task == "determinant":
             M = eval_matrix_expr(spec["expr"], matrix_definitions(spec["question"]))
-            return None if M is None or not M.is_square else sp.latex(sp.nsimplify(M.det()))
+            if M is None or not M.is_square:
+                return None
+            d = det_limited(M, nsimplify=True)
+            return None if d is None else sp.latex(d)
         if task == "inverse":
             A = matrix_definitions(spec["question"]).get(spec["name"])
-            return None if A is None or not A.is_square or A.det() == 0 else sp.latex(A.inv())
+            if A is None or not A.is_square:
+                return None
+            d = det_limited(A)
+            if d is None or d == 0:
+                return None
+            inv = inv_limited(A)
+            return None if inv is None else sp.latex(inv)
     except Exception:
         return None
     return None

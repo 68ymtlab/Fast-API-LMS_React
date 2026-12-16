@@ -121,8 +121,11 @@ def _log_stage(stage: str, started: float, **fields) -> None:
 # (超えたときは、待たせずに 429 を返す。ai-health などの応答が止まらないようにするため)
 MAX_CONCURRENT_EVALUATIONS = 4
 _EVAL_SLOTS = threading.BoundedSemaphore(MAX_CONCURRENT_EVALUATIONS)
-# 1回の採点で、重い計算(simplify・solveset など)に使ってよい時間の合計(秒)
-EVAL_COMPUTE_BUDGET_SECONDS = 60.0
+# ノートの変換(処理待ちの列から、1件ずつ呼ばれる)専用の枠。再評価が枠を埋めても、変換は止まらないようにする
+_DIGITALIZE_SLOTS = threading.BoundedSemaphore(1)
+# 1回の採点で、重い計算(simplify・solveset など)に使ってよい時間の合計(秒)。
+# 使い切ったあとの重い計算は、すぐ「判定不能」になるので、細工した入力でも、枠は、この時間のうちに空く
+EVAL_COMPUTE_BUDGET_SECONDS = 30.0
 
 GRADABLE_QUESTION_TAGS = ("main_question", "sub_question", "qa_pair", "question")
 
@@ -179,22 +182,34 @@ def _add_wrong_answer_hints(problem_evaluations: list[dict], problem_groups: lis
         else:
             continue
         if ref:
-            jobs.append((pe, pg["question_text"], steps[-1], ref))
+            # 書いた答えと正しい答えの関係(2倍・符号が逆など)。分かれば、AIには正しい答えを見せない
+            facts = []
+            if spec and spec.get("task") == "integrate":
+                try:   # 手がかりが作れなくても、採点は止めない
+                    from . import integral_check as ic
+                    written = ic.final_expression(steps)
+                    facts = ic.answer_relation(written, ref) if written else []
+                except Exception as exc:
+                    logger.warning("答えの関係の計算に失敗: %s", exc)
+                    facts = []
+            jobs.append((pe, pg["question_text"], steps[-1], ref, facts))
     if not jobs:
         return
     t0 = time.monotonic()
 
     def run(job):
-        pe, q, final, ref = job
+        pe, q, final, ref, facts = job
+        # 関係(facts)が分かるときは、正しい答えを渡さない(書き写されにくくする)。
+        # 正しい答えを書かないことはプロンプトで指示する。書いてしまった場合も、そのまま使う(記録だけ残す)
+        shown_ref = None if facts else ref
         try:
-            hint = ollama.make_wrong_answer_hint(q, final, ref)
-            if hint and _leaks_reference(hint, ref):
-                logger.warning("ヒントに正しい答えと同じ式が含まれていたため、使いません。")
-                return None
-            return hint
+            hint = ollama.make_wrong_answer_hint(q, final, shown_ref, facts=facts)
         except Exception as exc:  # ヒントが作れなくても採点は止めない
             logger.warning("ヒントの生成で例外: %s", exc)
             return None
+        if hint and _leaks_reference(hint, ref):
+            logger.info("ヒントに正しい答えと同じ式が含まれています(そのまま使います)。")
+        return hint
 
     with ThreadPoolExecutor(max_workers=min(3, len(jobs))) as ex:
         hints = list(ex.map(run, jobs))
@@ -204,20 +219,64 @@ def _add_wrong_answer_hints(problem_evaluations: list[dict], problem_groups: lis
     _log_stage("eval:wrong_answer_hints", t0, problems=len(jobs), made=sum(1 for h in hints if h))
 
 
-def evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] | None = None) -> dict:
-    """採点の入口。同時実行の数と、計算に使える時間の合計を制限してから、_evaluate_blocks を呼ぶ。"""
+MAX_STEP_HINTS = 6   # 1枚のノートで、AIに指摘を書かせる×の行の数の上限(時間をかけすぎないため)
+
+
+def _add_wrong_step_hints(solution_evaluations: list[dict], ollama) -> None:
+    """ルールと計算で×と決まった行のコメント(固定の文)を、AIが書いた指摘に置き換える。
+    ○×は変えない。作れないとき・失敗したときは、固定の文のままにする。内部の欄 _hint_ctx は、ここで必ず取り除く。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    jobs = []
+    for se in solution_evaluations:
+        ctx = se.pop("_hint_ctx", None)
+        if ctx and se.get("is_correct") is False and len(jobs) < MAX_STEP_HINTS:
+            jobs.append((se, ctx))
+    if not jobs:
+        return
+    t0 = time.monotonic()
+
+    def run(job):
+        _, ctx = job
+        try:
+            return ollama.make_wrong_step_hint(ctx["question"], ctx["prev"], ctx["line"], ctx["facts"])
+        except Exception as exc:  # 指摘が作れなくても採点は止めない
+            logger.warning("行の指摘の生成で例外: %s", exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=min(3, len(jobs))) as ex:
+        hints = list(ex.map(run, jobs))
+    for (se, _), hint in zip(jobs, hints):
+        if hint:
+            se["comment"] = hint
+    _log_stage("eval:wrong_step_hints", t0, steps=len(jobs), made=sum(1 for h in hints if h))
+
+
+def evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] | None = None,
+                    reserved: bool = False) -> dict:
+    """採点の入口。同時実行の数と、計算に使える時間の合計を制限してから、_evaluate_blocks を呼ぶ。
+    reserved=True は、ノートの変換から呼ぶときの専用の枠(再評価と枠を取り合わない)。
+    返す前に、内部用の欄(「_」で始まるキー: _spec / _ref / _hint_ctx など)を、必ず取り除く。
+    (取り除かずに返すと、note の保存・LMS の DB・学生への応答に、そのまま入ってしまう)"""
     from .safe_expr import clear_budget, start_budget
-    if not _EVAL_SLOTS.acquire(blocking=False):
+    slots = _DIGITALIZE_SLOTS if reserved else _EVAL_SLOTS
+    if not slots.acquire(blocking=False):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="採点が混み合っています。しばらくしてから、もう一度お試しください。",
         )
     start_budget(EVAL_COMPUTE_BUDGET_SECONDS)
     try:
-        return _evaluate_blocks(blocks, ollama, available_unit_tags)
+        result = _evaluate_blocks(blocks, ollama, available_unit_tags)
     finally:
         clear_budget()
-        _EVAL_SLOTS.release()
+        slots.release()
+    for key in ("solution_evaluations", "problem_evaluations"):
+        for ev in result.get(key) or []:
+            if isinstance(ev, dict):
+                for k in [k for k in ev if isinstance(k, str) and k.startswith("_")]:
+                    ev.pop(k, None)
+    return result
 
 
 def _evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] | None = None) -> dict:
@@ -292,6 +351,7 @@ def _evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] 
         merged.setdefault(pg["question_index"], undecided_problem(pg["question_index"]))
     problem_evaluations = [merged[i] for i in sorted(merged.keys())]
     _add_wrong_answer_hints(problem_evaluations, problem_groups, ollama)
+    _add_wrong_step_hints(solution_evaluations, ollama)
 
     # 画面の位置(ブロック番号)を付ける
     segs = build_segments(gblocks)
@@ -369,19 +429,54 @@ def make_feedback(blocks: list[dict], solution_evaluations: list[dict], problem_
         return None
 
 
+MAX_TAGS = 10   # 1つのノートに付けるタグの数の上限(LLM がおかしな量を返したときのため)
+
+
+def _clean_tags(value, allowed=None) -> list[str]:
+    """LLM が返したタグを確かめる。リストで、中身が文字列のものだけを残す。
+    allowed があれば、その中にあるものだけ。重複は除き、順番は保つ。
+    (dict 以外や文字列そのものが返ると、500 になったり、集計で1文字ずつ数えられたりするため)"""
+    if not isinstance(value, list):
+        return []
+    allowed_set = set(allowed) if allowed else None
+    out: list[str] = []
+    for v in value:
+        if not isinstance(v, str):
+            continue
+        t = v.strip()
+        if not t or len(t) > 100 or t in out:
+            continue
+        if allowed_set is not None and t not in allowed_set:
+            continue
+        out.append(t)
+        if len(out) >= MAX_TAGS:
+            break
+    return out
+
+
 def classify_after_eval(feedback_context: str, problem_evaluations: list[dict], unit_assignments: dict,
                         available_unit_tags: list[str], previous_unit_tags: list[str], ollama) -> dict:
-    """単元タグは問題ごとの判定を集約し、ミスタグだけを判定する。どちらも決まらなければ、前の単元タグを残す。"""
+    """単元タグは問題ごとの判定を集約し、ミスタグだけを判定する。どちらも決まらなければ、前の単元タグを残す。
+    LLM の出力は、型と中身(決められた一覧にあるか)を確かめてから使う。"""
+    allowed_errors = getattr(ollama, "ERROR_TAGS", None)
+    previous = _clean_tags(list(previous_unit_tags or []))
     try:
         if unit_assignments:
             err = ollama.classify_error_tags(feedback_context=feedback_context, problem_evaluations=problem_evaluations)
-            return {"unit_tags": sorted(set(unit_assignments.values())), "error_tags": err.get("error_tags", [])}
+            units = _clean_tags(sorted({v for v in unit_assignments.values() if isinstance(v, str)}))
+            error_tags = _clean_tags(err.get("error_tags") if isinstance(err, dict) else None, allowed_errors)
+            return {"unit_tags": units or previous, "error_tags": error_tags}
         if available_unit_tags:
-            return ollama.classify_tags(feedback_context=feedback_context, problem_evaluations=problem_evaluations,
-                                        available_unit_tags=available_unit_tags)
+            res = ollama.classify_tags(feedback_context=feedback_context, problem_evaluations=problem_evaluations,
+                                       available_unit_tags=available_unit_tags)
+            if not isinstance(res, dict):
+                res = {}
+            units = _clean_tags(res.get("unit_tags"), available_unit_tags)
+            return {"unit_tags": units or previous,
+                    "error_tags": _clean_tags(res.get("error_tags"), allowed_errors)}
     except Exception as exc:
         logger.warning("タグ分類に失敗しました: %s", exc)
-    return {"unit_tags": list(previous_unit_tags), "error_tags": []}
+    return {"unit_tags": previous, "error_tags": []}
 
 
 # ---------- ノートの保存(ブロックの更新・編集の記録) ----------

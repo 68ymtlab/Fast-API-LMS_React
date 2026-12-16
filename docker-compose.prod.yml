@@ -143,6 +143,7 @@ services:
     volumes:
       - ./db/backups:/backups
       - uploads-data:/data/uploads:ro
+      - note-storage:/data/note:ro
     healthcheck:
       test: ["CMD", "/usr/local/bin/lms-backup", "--healthcheck"]
       interval: 10m
@@ -191,3 +192,6 @@ volumes:
   uploads-data:
     external: true
     name: ${LMS_UPLOADS_VOLUME:-fast-api-lms_react_uploads-data}
+  note-storage:
+    external: true
+    name: ${LMS_NOTE_VOLUME:-fast-api-lms_react_note-storage}

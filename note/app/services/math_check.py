@@ -5,7 +5,7 @@ import re, random
 import sympy as sp
 from sympy.parsing.sympy_parser import (standard_transformations,
     implicit_multiplication, convert_xor, split_symbols)
-from .safe_expr import parse_safe, simplify_limited   # 文字列を eval せずに、安全に式にする(危険・巨大な式は ValueError)
+from .safe_expr import parse_safe, simplify_limited, det_limited, matrix_simplify_limited   # 文字列を eval せずに、安全に式にする(危険・巨大な式は ValueError)
 
 _TRANS = standard_transformations + (implicit_multiplication, convert_xor)
 _LETTERS = {c: sp.Symbol(c) for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"}
@@ -332,7 +332,8 @@ def eval_vector_expr(expr: str, defs: dict):
     if m:
         a, b = defs.get(m.group(1)), defs.get(m.group(2))
         if a is None or b is None or a.shape != b.shape: return None
-        return ("num", sp.simplify(a.dot(b)))
+        v = simplify_limited(a.dot(b))
+        return None if v is None else ("num", v)         # 時間切れは None(判定不能)
     m = re.fullmatch(r"([A-Za-z])\s*(?:\\times|×)\s*([A-Za-z])", s)
     if m:
         a, b = defs.get(m.group(1)), defs.get(m.group(2))
@@ -349,7 +350,8 @@ def eval_vector_expr(expr: str, defs: dict):
         c = sp.diff(e, x)
         if c.free_symbols: return None                                    # 係数が文字 → 線形結合ではない
         total = c * defs[str(x)] if total is None else total + c * defs[str(x)]
-    return ("vec", total.applyfunc(sp.simplify))
+    v = matrix_simplify_limited(total)
+    return None if v is None else ("vec", v)
 
 _PLACE = "PQRSTUVWXYZ"
 
@@ -445,7 +447,9 @@ def eval_matrix_step(text: str, mdefs: dict):
             if M is None: raise ValueError("行列が読めない")
             if m.group(1) == "vmatrix":
                 if not M.is_square: raise ValueError
-                return "(" + str(sp.nsimplify(M.det())) + ")"
+                d = det_limited(M, nsimplify=True)
+                if d is None: raise ValueError("行列式を計算できない(時間切れなど)")
+                return "(" + str(d) + ")"
             if not free: raise ValueError
             name = free.pop(0); local[name] = M
             return " " + name + " "
@@ -454,7 +458,9 @@ def eval_matrix_step(text: str, mdefs: dict):
         def det(m):
             M = _mat_parse(m.group(1), local)
             if not isinstance(M, sp.MatrixBase) or not M.is_square: raise ValueError("行列式ではない")
-            return "(" + str(sp.nsimplify(M.det())) + ")"
+            d = det_limited(M, nsimplify=True)
+            if d is None: raise ValueError("行列式を計算できない(時間切れなど)")
+            return "(" + str(d) + ")"
         s = re.sub(r"\|([^|]+)\|", det, s)
         r = _mat_parse(s, local)
         if isinstance(r, sp.MatrixBase):

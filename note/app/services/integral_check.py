@@ -10,11 +10,11 @@
 from __future__ import annotations
 
 import re
-import threading
 
 import sympy as sp
 
 from .math_check import latex_to_expr, same_value, split_top
+from .safe_expr import run_limited, simplify_limited
 
 _KEEP_WORDS = {"sin", "cos", "tan", "log", "ln", "exp", "sqrt", "arcsin", "arccos", "arctan", "Abs", "pi"}
 _NUM_SECONDS = 4.0     # 数値の積分に使う最長の時間(秒)
@@ -55,19 +55,9 @@ def to_expr(text: str):
 
 
 def _run_with_timeout(fn, seconds: float = _NUM_SECONDS):
-    """fn() を別スレッドで動かし、時間内に終わらなければ None(判定不能)。例外も None"""
-    box: dict = {}
-
-    def target():
-        try:
-            box["v"] = fn()
-        except Exception:
-            box["v"] = None
-
-    th = threading.Thread(target=target, daemon=True)
-    th.start()
-    th.join(seconds)
-    return box.get("v") if not th.is_alive() else None
+    """fn() を別のプロセスで動かし、時間内に終わらなければ強制終了して None(判定不能)。例外も None。
+    (スレッドは外から止められず、時間切れのあとも CPU を使い続けるので、プロセスで動かす)"""
+    return run_limited(fn, seconds, default=None)
 
 
 # ---------- 「\int …dx」と「[F]_a^b」を見つける ----------
@@ -414,7 +404,8 @@ def reference_for_hint(spec: dict, steps: list[str]) -> str | None:
             f, lo, up = to_expr(pi["body"]), to_expr(pi["lower"]), to_expr(pi["upper"])
             exact = _run_with_timeout(lambda: sp.integrate(f, (x, lo, up)))
             if exact is not None and not exact.has(sp.Integral):
-                return sp.latex(sp.simplify(exact))
+                simp = simplify_limited(exact)
+                return sp.latex(exact if simp is None else simp)
             v = _numeric_integral(pi["body"], pi["var"], pi["lower"], pi["upper"])
             return None if v is None else f"{v.real:.6g}"
         ans = final_expression(steps)
@@ -422,7 +413,8 @@ def reference_for_hint(spec: dict, steps: list[str]) -> str | None:
         f = to_expr(pi["body"])
         if D is None or f is None:
             return None
-        return ("学生の答えを微分すると " + sp.latex(sp.simplify(D)) +
+        simpD = simplify_limited(D)
+        return ("学生の答えを微分すると " + sp.latex(D if simpD is None else simpD) +
                 " になる(被積分関数は " + sp.latex(f) + ")")
     except Exception:
         return None
@@ -482,16 +474,16 @@ def describe_mismatch(a: str, b: str) -> list[str]:
             if var is not None:
                 da, db = derivative_of(a, var), derivative_of(b, var)
                 if da is not None and db is not None and da != 0:
-                    r = sp.simplify(db / da)
-                    if r.is_number:
+                    r = simplify_limited(db / da)
+                    if r is not None and r.is_number:
                         f = _ratio_fact(r)
                         if f:
                             facts.append(f.replace("値", "式") + "(微分して比べた結果)")
             else:
                 ea, eb = to_expr(a), to_expr(b)
                 if ea is not None and eb is not None and ea != 0:
-                    r = sp.simplify(eb / ea)
-                    if r.is_number:
+                    r = simplify_limited(eb / ea)
+                    if r is not None and r.is_number:
                         f = _ratio_fact(r)
                         if f:
                             facts.append(f)
@@ -516,8 +508,8 @@ def answer_relation(written: str, reference: str) -> list[str]:
             ew = to_expr(written)
             if ew is None or ref is None or ref == 0:
                 return []
-            r = sp.simplify(ew / ref)
-            f = _ratio_fact(r) if r.is_number else None
+            r = simplify_limited(ew / ref)
+            f = _ratio_fact(r) if r is not None and r.is_number else None
         if not f:
             return []
         return [f.replace("右側の値は、左側の値", "書いた答えの値は、正しい答え")]

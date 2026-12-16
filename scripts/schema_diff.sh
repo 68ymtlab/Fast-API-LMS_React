@@ -47,6 +47,8 @@ fi
 IMAGE="$(docker inspect --format '{{.Config.Image}}' "$DB_CONTAINER")"
 
 # docker-compose.yml の db サービスと同じマウント（ファイル名＝実行順）で初期化する
+# （06-tutor-schema.sql は tutor スキーマ用で、比較するのは public だけなので、ここでは流さない。
+#   07-note-records.sql は public の note_records / note_jobs を作るので流す。compose の一覧と同じにしておくこと）
 log "基準スキーマを作成中（$IMAGE に db/init を適用）..."
 docker run -d --name "$REF_CONTAINER" --network none \
     -e POSTGRES_PASSWORD=ref -e POSTGRES_DB=lms \
@@ -55,6 +57,7 @@ docker run -d --name "$REF_CONTAINER" --network none \
     -v "$(pwd)/db/init/03-students-columns-migration.sql:/docker-entrypoint-initdb.d/03-students-columns-migration.sql:ro" \
     -v "$(pwd)/db/init/02-assignments.sql:/docker-entrypoint-initdb.d/04-assignments.sql:ro" \
     -v "$(pwd)/db/init/05-soft-delete-email-migration.sql:/docker-entrypoint-initdb.d/05-soft-delete-email-migration.sql:ro" \
+    -v "$(pwd)/db/init/07-note-records.sql:/docker-entrypoint-initdb.d/07-note-records.sql:ro" \
     "$IMAGE" >/dev/null
 
 # 初期化中の一時サーバと本起動の2回「ready」が出る。2回目まで待つ

@@ -7,7 +7,7 @@ import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { NoteBook } from "@/components/students/NoteBook";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
 import apiClient from "@/lib/api/apiClient";
-import { fetchNoteRecord, deleteNoteRecord, parseApiDate } from "@/lib/api/notes";
+import { fetchNoteRecord, deleteNoteRecord } from "@/lib/api/notes";
 import type { NoteRecord } from "@/lib/api/notes";
 import TcAccessTime from "@/components/tc_access_time";
 
@@ -35,7 +35,7 @@ function FeedbackRow({ icon, label, content }: { icon: React.ReactNode; label: s
   return (
     <div className="px-4 sm:px-5 py-3">
       <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">{icon}{label}</div>
-      <div className="text-sm text-slate-700 leading-loose"><MathJax text={content} protectMath /></div>
+      <div className="text-sm text-slate-700 leading-loose"><MathJax text={content} protectMath untrusted /></div>
     </div>
   );
 }
@@ -56,7 +56,7 @@ function FeedbackPanel({ feedback }: { feedback: string | null }) {
           <FeedbackRow icon={<ArrowRight size={13} className="text-sky-500" />} label={parsed.hasHint ? "次の一手" : "発展チャレンジ"} content={parsed.next} />
         </div>
       ) : feedback ? (
-        <div className="px-4 sm:px-5 py-4 text-sm text-slate-700 leading-loose"><MathJax text={feedback} protectMath /></div>
+        <div className="px-4 sm:px-5 py-4 text-sm text-slate-700 leading-loose"><MathJax text={feedback} protectMath untrusted /></div>
       ) : (
         <p className="px-5 py-4 text-sm text-slate-400">
           このノートにはフィードバックがありません。採点できなかった問題がある場合は、誤った称賛を避けるため作成していません。
@@ -67,7 +67,7 @@ function FeedbackPanel({ feedback }: { feedback: string | null }) {
 }
 
 function formatDate(dateStr: string): string {
-  return parseApiDate(dateStr).toLocaleString("ja-JP", {
+  return new Date(dateStr).toLocaleString("ja-JP", {
     year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit",
   });
 }

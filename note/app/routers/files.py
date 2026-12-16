@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from .. import models, schemas
 from ..config import settings
 from ..dependencies import get_db
-from ..qwen_client import QwenClientError, get_qwen_client, _log_timing  # _log_timing: 計時ログ(grep TIMING)
+from ..qwen_client import ImageRejected, QwenClientError, check_image, get_qwen_client, _log_timing  # _log_timing: 計時ログ(grep TIMING)
 from ..services import documents as document_service
 from ..storage import storage_manager
 from ..services.layout_parser import parse_layout
@@ -163,11 +163,24 @@ async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db
     upload_id = str(uuid4())
     stored_path = storage_manager.save_upload(upload_id, file)
 
+    # 中身で形式と大きさを確かめる。拡張子は、確かめた形式から決め直す
+    # (ファイル名が .pdf などでも、画像として扱う。受け付けないものは保存せずに断る)
+    try:
+        ext = check_image(stored_path)
+    except ImageRejected as exc:
+        stored_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc))
+    stem = (Path(file.filename).stem or "note")[:100]
+    original_name = f"{stem}.{ext}"
+    fixed_path = stored_path.with_name(f"{upload_id}_upload.{ext}")
+    stored_path.rename(fixed_path)
+    stored_path = fixed_path
+
     upload = models.Upload(
         id=upload_id,
-        original_name=file.filename,
+        original_name=original_name,
         stored_name=stored_path.name,
-        mime_type=file.content_type or mimetypes.guess_type(file.filename)[0] or "application/octet-stream",
+        mime_type=mimetypes.guess_type(original_name)[0] or "application/octet-stream",
         size=size,
         created_at=datetime.utcnow(),
     )
@@ -465,7 +478,7 @@ def digitalize_file(upload_id: str, payload: schemas.DigitalizeRequest, db: Sess
             unit_assignments: dict[int, str] = {}
             if has_gradable:
                 t_ev = time.monotonic()
-                graded = document_service.evaluate_blocks(blocks_for_eval, ollama, available_unit_tags)
+                graded = document_service.evaluate_blocks(blocks_for_eval, ollama, available_unit_tags, reserved=True)
                 solution_evaluations = graded["solution_evaluations"]
                 problem_evaluations = graded["problem_evaluations"]
                 unit_assignments = graded["unit_assignments"]

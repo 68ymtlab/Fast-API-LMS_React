@@ -9,8 +9,8 @@
 
 | 段 | 備え | 防げるもの |
 |---|---|---|
-| ① 消えにくくする | DB・アップロードのボリュームは **external**（compose の管理外）。リポジトリ直下の `.env` の `COMPOSE_FILE` で、`-f` なしの `docker compose` も本番用の設定を読む（`deploy.sh` が設定） | `docker compose down -v`（`-f` なしでも）。無いときは空のDBを作らず `up` が失敗する |
-| ② 消えても残る | **`backup` コンテナ**が、DB を4時間ごと・アップロードを1日ごとに、**ホストの `db/backups/`**（Docker のボリュームの外）へ保存する。起動直後（デプロイのたび）にも取る | `docker volume rm` など、ボリュームそのものを消す操作。コンテナの削除 |
+| ① 消えにくくする | DB・アップロード・ノート機能のボリュームは **external**（compose の管理外）。リポジトリ直下の `.env` の `COMPOSE_FILE` で、`-f` なしの `docker compose` も本番用の設定を読む（`deploy.sh` が設定） | `docker compose down -v`（`-f` なしでも）。無いときは空のDBを作らず `up` が失敗する |
+| ② 消えても残る | **`backup` コンテナ**が、DB を4時間ごと・アップロードとノート機能を1日ごとに、**ホストの `db/backups/`**（Docker のボリュームの外）へ保存する。起動直後（デプロイのたび）にも取る | `docker volume rm` など、ボリュームそのものを消す操作。コンテナの削除 |
 | ③ 消す直前に取る | `reset.sh` / `deploy_new_db_volume.sh` は、確認が取れたら**消す前に自動でバックアップ**を取り、取れなければ消さない（`db/backups/pre-destroy-*`） | 開発用スクリプトを本番で実行してしまった場合 |
 
 > `docker volume rm <ボリューム名>` を**名指しで**実行した場合は、①では防げない。②のバックアップが最後の備えになる。
@@ -28,6 +28,7 @@ ls -lt db/backups/periodic-db-*.sql.gz | head -3        # ① 最新のバック
 # ② 空のボリュームを作り、db だけ起動する（初回の db/init が走り、空のスキーマができる）
 docker volume create fast-api-lms_react_postgres-data
 docker volume create fast-api-lms_react_uploads-data
+docker volume create fast-api-lms_react_note-storage
 docker compose up -d db                                  # .env の COMPOSE_FILE で本番用の設定が読まれる。healthy になるまで待つ
 
 # ③ tutor 用の DB ロールを作る（ダンプは tutor のテーブルの所有者として tutor_app を参照する）
@@ -41,22 +42,27 @@ gunzip -c db/backups/<ファイル> | docker compose exec -T db psql -U "$POSTGR
 docker run --rm -v fast-api-lms_react_uploads-data:/data -v "$PWD/db/backups":/backup:ro alpine \
   sh -c "cd /data && tar xzf /backup/<periodic-uploads-....tar.gz>"
 
+# ⑤' ノート機能（ノートの画像と note の SQLite）を復元。SQLite は別のファイル（periodic-note-db-*.sqlite）
+#     にあるので、app.db として置く。note は uid 10001 で動くので、持ち主も直す（§5「ノート機能のデータの復元」）
+docker run --rm -v fast-api-lms_react_note-storage:/data -v "$PWD/db/backups":/backup:ro alpine \
+  sh -c "cd /data && tar xzf /backup/<periodic-note-....tar.gz> && cp /backup/<periodic-note-db-....sqlite> /data/app.db && chown -R 10001:10001 /data"
+
 # ⑥ 全体を起動し直す
 docker compose up -d
 ```
 
 - 復元できるのは、**そのバックアップを取った時点まで**。DB は最大4時間分（`BACKUP_INTERVAL_HOURS`）、アップロードは最大1日分が失われうる。
-- ボリューム名が上と違うときは、`docker compose config | grep -A2 -E "postgres-data:|uploads-data:"` の `name:` を使う。
+- ボリューム名が上と違うときは、`docker compose config | grep -A2 -E "postgres-data:|uploads-data:|note-storage:"` の `name:` を使う。
 - 「どのバックアップがあるか」「backup コンテナが取れているか」は `./scripts/inspect_prod.sh` で確認できる。
 
 ## 1. 全体像
 
 | 種類 | 取るタイミング | 保存先 | 担当 |
 |---|---|---|---|
-| **定期バックアップ（自動・常駐）** | DB: 4時間ごと / アップロード: 1日ごと / 起動直後 | **ホストの** `db/backups/periodic-db-*.sql.gz` / `periodic-uploads-*.tar.gz`（DB は直近24個＋30日分は1日1個、アップロードは7個） | `backup` コンテナ（[backup/run.sh](../../backup/run.sh)） |
+| **定期バックアップ（自動・常駐）** | DB: 4時間ごと / アップロード・ノート機能: 1日ごと / 起動直後 | **ホストの** `db/backups/periodic-db-*.sql.gz` / `periodic-uploads-*.tar.gz` / `periodic-note-*.tar.gz` と `periodic-note-db-*.sqlite`（DB は直近24個＋30日分は1日1個、アップロード・ノート機能は7個） | `backup` コンテナ（[backup/run.sh](../../backup/run.sh)） |
 | 消す直前のバックアップ | `reset.sh` などで消す直前（自動） | `db/backups/pre-destroy-*` | [_guard.sh](../../scripts/_guard.sh) |
-| デプロイ前バックアップ | `deploy.sh` 実行のたび（自動） | `db/backups/db-*.sql.gz` / `uploads-*.tar.gz`（10世代） | [deploy.sh](../../scripts/deploy.sh) |
-| 定期バックアップ | 毎日（cron） | `db/backups/auto-db-*.sql.gz` / `auto-uploads-*.tar.gz`（14世代） | [backup.sh](../../scripts/backup.sh) |
+| デプロイ前バックアップ | `deploy.sh` 実行のたび（自動） | `db/backups/db-*.sql.gz` / `uploads-*.tar.gz` / `note-*.tar.gz`（10世代） | [deploy.sh](../../scripts/deploy.sh) |
+| 定期バックアップ | 毎日（cron） | `db/backups/auto-db-*.sql.gz` / `auto-uploads-*.tar.gz` / `auto-note-*.tar.gz`（14世代） | [backup.sh](../../scripts/backup.sh) |
 | 別マシンへの保管 | 毎日（cron） | **別のマシン** | 本書 §3 |
 | 復元テスト | 週1回（cron） | 使い捨てコンテナ（終了時に削除） | [restore_test.sh](../../scripts/restore_test.sh) |
 
@@ -201,6 +207,35 @@ docker volume ls | grep uploads-data           # ボリューム名を確認
 docker run --rm -v <uploads-volume名>:/data -v "$PWD/db/backups":/backup alpine \
   sh -c "cd /data && tar xzf /backup/<auto-uploads-日時>.tar.gz"
 ```
+
+### ノート機能のデータの復元
+
+ノートの画像と note の SQLite（`app.db`）は、`note-storage` ボリュームにある。LMS の DB（`note_records`）と対になっているので、
+DB を戻したときは、なるべく同じころのものを戻す。SQLite は、取り方によって置き場所が違う。
+
+| バックアップ | SQLite の場所 | 戻し方 |
+|---|---|---|
+| 定期（`periodic-note-*.tar.gz`） | 別のファイル `periodic-note-db-<同じ日時>.sqlite` | tar を戻したあと、`.sqlite` を `app.db` として置く |
+| デプロイ前（`note-*.tar.gz`）・`backup.sh`（`auto-note-*.tar.gz`） | tar の中の `app.db.backup` | tar を戻したあと、`app.db.backup` を `app.db` に名前を変える |
+
+どちらにも当てはまらない（tar の中に `app.db` そのものがある）のは、一貫したコピーを取れなかったときだけ（ログに WARN が出ている）。そのまま使える。
+
+```bash
+docker volume ls | grep note-storage           # ボリューム名を確認
+$COMPOSE stop note                             # 書き込みを止める
+
+# 定期バックアップから
+docker run --rm -v <note-storage名>:/data -v "$PWD/db/backups":/backup:ro alpine \
+  sh -c "cd /data && tar xzf /backup/<periodic-note-日時>.tar.gz && cp /backup/<periodic-note-db-日時>.sqlite /data/app.db && chown -R 10001:10001 /data"
+
+# デプロイ前・backup.sh のバックアップから
+docker run --rm -v <note-storage名>:/data -v "$PWD/db/backups":/backup:ro alpine \
+  sh -c "cd /data && tar xzf /backup/<note-日時 または auto-note-日時>.tar.gz && if [ -f app.db.backup ]; then mv app.db.backup app.db; fi && chown -R 10001:10001 /data"
+
+$COMPOSE up -d note
+```
+
+- `chown -R 10001:10001` は、note が uid 10001（`app` ユーザー）で動くため。忘れると、アップロードが `PermissionError` になる。
 
 ## 6. 復元テストの見方
 

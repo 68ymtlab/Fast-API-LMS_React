@@ -118,12 +118,12 @@ function FeedbackPanel({ feedback, correctCount, totalCount }: {
 
 // ─────────────────────────────────────────────
 // 複数のノートを、サーバーの処理待ちの列に入れて解析する
-//   画面 → (1人3枚まで送る) → サーバーの列 → 1件ずつ変換・採点 → 履歴に保存
+//   画面 → (1人4枚まで送る) → サーバーの列 → 1件ずつ変換・採点 → 履歴に保存
 //   送ったあとは、ページを離れても解析は続く。戻ってきたら、状況を読み直す。
 // ─────────────────────────────────────────────
 
 // ready    : 選んだだけ(まだ解析を始めていない)
-// waiting  : 解析を始めたが、まだ送っていない(1人3枚までのため、順番に送る)
+// waiting  : 解析を始めたが、まだ送っていない(1人4枚までのため、順番に送る)
 // sending  : 送っている
 // queued   : サーバーの列で、順番を待っている
 // analyzing: 解析中
@@ -179,7 +179,7 @@ const STATUS_LABEL: Record<ItemStatus, string> = {
 };
 
 // 1人が同時にサーバーの列に入れられる枚数(サーバー側の MAX_ACTIVE_JOBS と同じ)
-const MAX_ACTIVE_JOBS = 3;
+const MAX_ACTIVE_JOBS = 4;
 // 状況を見に行く間隔(ミリ秒)
 const POLL_MS = 3000;
 
@@ -255,7 +255,7 @@ function describeError(e: unknown): { message: string; detail: string; status: n
   const isJa = (t: string) => /[぀-ヿ一-鿿]/.test(t);
   let message: string;
   if (serverDetail && isJa(serverDetail) && (status === 429 || status === 503 || status === 413 || status === 415)) {
-    message = serverDetail;   // 3枚まで・AI停止中など、サーバーが日本語で説明したものは、そのまま見せる
+    message = serverDetail;   // 4枚まで・AI停止中など、サーバーが日本語で説明したものは、そのまま見せる
   } else if (status === 502 || status === 503 || status === 504) {
     message = "サーバーが混み合っているか、一時的に止まっています。しばらくしてから、もう一度お試しください。";
   } else if (status === 413) {
@@ -697,6 +697,9 @@ function ResultView({ item, patch }: { item: NoteItem; patch: (p: Partial<NoteIt
         solutionEvaluations={solutionEvaluations}
         problemEvaluations={problemEvaluations}
         onReEvaluated={onReEvaluated}
+        // 保存・削除で変わった内容を覚えておく(別のノートに切り替えて戻ったとき、保存前に戻らないように)
+        onBlocksSaved={blocks => patch({ result: { ...result, blocks } })}
+        onEvaluationUpdate={(sol, prob) => patch({ solutionEvaluations: sol, problemEvaluations: prob })}
       />
 
       {/* ③ AIフィードバック */}
@@ -856,7 +859,7 @@ export default function NotePage() {
     void sendWaiting();
   };
 
-  // ── まだ送っていないノートを、3枚までになるよう順番に送る ──
+  // ── まだ送っていないノートを、4枚までになるよう順番に送る ──
   const sendWaiting = async () => {
     if (sending.current) return;
     sending.current = true;
@@ -876,7 +879,7 @@ export default function NotePage() {
         } catch (e) {
           const d = describeError(e);
           if (d.status === 429) {
-            // 3枚までに達していた(別のタブなど)。空いたら、また送る
+            // 4枚までに達していた(別のタブなど)。空いたら、また送る
             patchItem(next.id, { status: "waiting" });
             serverActive.current = MAX_ACTIVE_JOBS;
             break;

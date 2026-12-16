@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import fcntl
 import logging
+import os
 import re
+import tempfile
 from typing import Optional
 from urllib.parse import quote
 
@@ -25,12 +28,36 @@ notes_router = APIRouter(tags=["ノート"])
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024   # 1回のアップロードの上限(20MB)
 MAX_BLOCKS = 500                      # 保存・再評価で受け取るブロック数の上限
-# 再評価を実行中のユーザー(1人につき同時に1件まで。細工した入力を並行して送り続けられないようにする)
-# ワーカーごとの記録なので、複数ワーカーでは、厳密な1件ではない(AIサーバー側にも同時数の上限がある)
-_REEVALUATING_USERS: set[int] = set()
+
+
+def _lock_user_reeval(user_id: int) -> int | None:
+    """再評価を、1人につき同時に1件までにする。取れたらロックの番号、すでに実行中なら None。
+    ワーカー(プロセス)が4つあっても全体で1件になるよう、ファイルのロック(flock)を使う。
+    プロセスが落ちても、OS がロックを外すので、取り残されない。"""
+    path = os.path.join(tempfile.gettempdir(), f"lms-note-reeval-{int(user_id)}.lock")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _unlock_user_reeval(fd: int) -> None:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 _IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 # アップロードで受け付ける画像(note が読めるのは、この3つだけ。HEIC・GIF などは受け付けない)
 _UPLOAD_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
+
+
+# note に渡すファイル名(拡張子は、中身で確かめた形式に合わせる)
+_UPLOAD_FILENAMES = {"image/png": "note.png", "image/jpeg": "note.jpg", "image/webp": "note.webp"}
 
 
 def _sniff_image_type(content: bytes) -> str | None:
@@ -77,7 +104,7 @@ RECOMMEND_LIMIT = 3             # 解析直後に出す演習問題の数
 DASHBOARD_RECOMMEND_LIMIT = 6   # ダッシュボードに出す演習問題の数
 # 推薦に出す問題の形式。その場で解ける形式だけ(記述式は、完全一致の判定で数式を正しく採点できないため除く)
 PRACTICE_TYPES = ("mcq", "numeric", "multiple_numeric")
-MAX_ACTIVE_JOBS = 3   # 1人が処理待ちの列に同時に入れられる枚数
+MAX_ACTIVE_JOBS = 4   # 1人が処理待ちの列に同時に入れられる枚数
 
 
 def _job_view(job, order: list[int], busy: bool, avg_seconds: float) -> dict:
@@ -120,7 +147,7 @@ async def upload_note(
     current_user: user_model.Users = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    # GPUサーバーに重い処理を渡す前に、大きさと種類を確かめる(PDFは画面側で画像に変換して送られる)
+    # GPUサーバーに重い処理を渡す前に、大きさと種類を確かめる(受け付けるのは画像だけ。PDF は扱わない)
     file_content = await file.read(MAX_UPLOAD_BYTES + 1)
     if len(file_content) > MAX_UPLOAD_BYTES:
         raise HTTPException(
@@ -153,7 +180,8 @@ async def upload_note(
     try:
         upload_id = await service.upload_only(
             file_content=file_content,
-            filename=file.filename or "note.jpg",
+            # 名前は、中身で確かめた形式から決める(学生が付けた名前・拡張子は、note に渡さない)
+            filename=_UPLOAD_FILENAMES[sniffed],
             content_type=sniffed,
         )
     except AIServerError:
@@ -162,7 +190,18 @@ async def upload_note(
             detail="AIサーバーとの通信に失敗しました。",
         )
 
-    job = await jobs.create(current_user.id, upload_id, file.filename)
+    # 上の確認のあと、待っている間に同じ人の別のアップロードが入っていることがある。
+    # 数えるのと追加するのを、ロックの中でもう一度行う(同時に送っても、上限を超えない)
+    job = await jobs.create_limited(current_user.id, upload_id, file.filename, MAX_ACTIVE_JOBS)
+    if job is None:
+        try:   # 預けた画像は使わないので消す(失敗しても、学生への応答は変えない)
+            await service.ai_client.delete_note_data(None, upload_id)
+        except AIServerError as exc:
+            logger.warning("預けた画像の削除に失敗: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"処理待ちのノートは{MAX_ACTIVE_JOBS}枚までです。終わってから追加してください。",
+        )
     return (await _jobs_view(db, [job]))[0]
 
 
@@ -188,15 +227,18 @@ async def retry_job(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="見つかりません")
     if job.status != "failed":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="失敗したノートだけ、やり直せます。")
-    if await repo.count_active(current_user.id) >= MAX_ACTIVE_JOBS:
+    health = await service.ai_client.ai_health()
+    if not health.get("ok"):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=AI_DOWN_MESSAGE)
+    # 数えるのと並び直すのを、ロックの中で行う(同時に押しても、上限を超えない)
+    if not await repo.requeue_limited(job, MAX_ACTIVE_JOBS):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"処理待ちのノートは{MAX_ACTIVE_JOBS}枚までです。終わってから追加してください。",
         )
-    health = await service.ai_client.ai_health()
-    if not health.get("ok"):
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=AI_DOWN_MESSAGE)
-    await repo.requeue(job)
+    job = await repo.get(job_id, current_user.id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="見つかりません")
     return (await _jobs_view(db, [job]))[0]
 
 
@@ -217,13 +259,20 @@ async def delete_job(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="見つかりません")
     if job.status == "processing":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="処理中のノートは取り消せません。")
-    if job.status in ("queued", "failed"):
+    seen_status, upload_id = job.status, job.upload_id
+    # 確かめたときと同じ状態のときだけ消す。その間に裏の処理が取り出して「処理中」にしていたら、消さない
+    # (消すと、取り消したはずのノートが履歴に残り、「処理中があるか」の確認もすり抜けてしまう)
+    if not await repo.delete_if_status(job_id, current_user.id, (seen_status,)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="処理が始まったため、取り消せませんでした。",
+        )
+    if seen_status in ("queued", "failed"):
         # 結果のないノートは、AIサーバーに預けた画像も消す(失敗しても、表示は消す)
         try:
-            await ai_client.delete_note_data(None, job.upload_id)
+            await ai_client.delete_note_data(None, upload_id)
         except AIServerError as exc:
             logger.warning("預けた画像の削除に失敗: %s", exc)
-    await repo.delete(job)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -384,12 +433,12 @@ async def re_evaluate_note_document(
     await _require_owned_document(db, document_id, current_user.id)
 
     # 同じユーザーの再評価は、1件ずつ(終わるまで、次は受け付けない)
-    if current_user.id in _REEVALUATING_USERS:
+    lock_fd = _lock_user_reeval(current_user.id)
+    if lock_fd is None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="再評価の処理中です。終わってから、もう一度お試しください。",
         )
-    _REEVALUATING_USERS.add(current_user.id)
     try:
         # AIサーバーで再評価
         try:
@@ -398,6 +447,10 @@ async def re_evaluate_note_document(
                 blocks=blocks,
             )
         except AIServerError as exc:
+            # 採点中の変更(409)・混雑(429)は、その理由をそのまま伝える(AIの故障ではないため)
+            if exc.status_code in (409, 429) and exc.detail:
+                logger.warning("再評価を受け付けられませんでした: %s", exc)
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail)
             # 詳細(内部のホスト名などを含みうる)はログだけに残し、画面には出さない
             logger.error("再評価に失敗: %s", exc)
             raise HTTPException(
@@ -419,7 +472,7 @@ async def re_evaluate_note_document(
             error_tags=result.get("error_tags"),
         )
     finally:
-        _REEVALUATING_USERS.discard(current_user.id)
+        _unlock_user_reeval(lock_fd)
 
     return result
 
