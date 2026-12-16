@@ -149,13 +149,18 @@ def check(text: str, q: str, history: list[dict]) -> str:
     if new:
         return f"new_numbers:{new[:5]}"
     nq = _norm(q)
+    side_mats = _MAT.findall(side)
     for m in _MAT.findall(nq):
-        if m in side:
+        if m in side or _edited(m, side_mats, said):
             continue
-        # 学生が一部を書きかえた行列（「3行目を[3,6,1,5]にしたら」）：どの行も学生が書いた行で、書きかえた行は今の発言にある
-        rows = ["[" + r + "]" for r in _ROW.findall(m[1:-1])]
-        if not (all(r in side for r in rows) and any(r in said for r in rows)):
-            return f"matrix_not_from_student:{m[:60]}"
+        return f"matrix_not_from_student:{m[:60]}"
+    # 名前と行列の結びつき：学生が A と呼んだ行列を、書き直しが B と書いていないか（r18：A と B の中身の入れかえが通った）
+    bound: dict[str, set[str]] = {}
+    for name, m in _NAMED.findall(side):
+        bound.setdefault(m, set()).add(name)
+    for name, m in _NAMED.findall(nq):
+        if m in bound and name not in bound[m]:
+            return f"name_swapped:{name}"
     for t in _TUPLE.findall(nq):
         if "(" + t + ")" not in side:
             return f"tuple_not_from_student:{t[:40]}"
@@ -181,6 +186,39 @@ def check(text: str, q: str, history: list[dict]) -> str:
 
 
 _POW = re.compile(r"(?<![A-Za-z])([A-Z])\^?(\{-?\d+\}|-?\d+)(?![\d.,\]])")
+
+
+def _rows(m: str) -> list[str]:
+    return ["[" + r + "]" for r in _ROW.findall(m[1:-1])]
+
+
+def _edited(m: str, side_mats: list[str], said: str) -> bool:
+    """学生が一部の行を書きかえた行列か（「3行目を[3,6,1,5]にしたら」）：学生が書いた行列と同じ形で、違う行はどれも今の発言に
+    ある行、ほかの行は同じ位置に同じ行（r18：行の入れかえ・落とし・別の行の書きかえが通った）。"""
+    rows = _rows(m)
+    for base in side_mats:
+        brows = _rows(base)
+        if len(brows) != len(rows):
+            continue
+        diff = [i for i, (a, b) in enumerate(zip(rows, brows, strict=True)) if a != b]
+        named = _row_positions(said, len(rows))
+        if diff and all(rows[i] in said for i in diff) and (not named or set(diff) <= named):
+            return True
+    return False
+
+
+_KANJI = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
+
+
+def _row_positions(said: str, n: int) -> set[int]:
+    """今の発言が指す行の位置（0 から）。「3行目」「三行目」「一番下の行」「最初の行」。指していなければ空。"""
+    out = {int(k) - 1 for k in re.findall(r"(\d)行目", said)}
+    out |= {_KANJI[k] - 1 for k in re.findall(r"([一二三四五六])行目", said)}
+    if re.search(r"(?:一番下|いちばん下|最後|下)の行", said):
+        out.add(n - 1)
+    if re.search(r"(?:一番上|いちばん上|最初|上)の行", said):
+        out.add(0)
+    return out
 
 
 _NAMED = re.compile(r"(?<![A-Za-z])([A-Z](?:_\d+|')?)=(\[\[[^\[\]]*\](?:,\[[^\[\]]*\])*\])")

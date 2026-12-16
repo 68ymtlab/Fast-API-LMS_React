@@ -120,6 +120,22 @@ class CheckTests(unittest.TestCase):
         self.assertTrue(FU.check("じゃあ逆行列は？", "A = [[2,4,1],[1,2,0],[3,6,1]] の逆行列は？", h)
                         .startswith("matrix_not_from_student"))
 
+    def test_swapped_names(self):
+        # A と B の中身を入れかえた書き直し（BA を聞かれて AB を計算することになる）
+        q = "A = [[1,-5],[3,6]], B = [[4,7],[2,9]] の BA は？"
+        self.assertEqual(FU.check("じゃあBAは？", q, self.H), "name_swapped:A")
+        self.assertEqual(FU.check("Aの逆行列は？", "A = [[1,-5],[3,6]] の逆行列は？", self.H), "name_swapped:A")
+        # 名前の無い書き方・同じ名前は通す
+        self.assertEqual(FU.check("じゃあBAは？", "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] の BA は？", self.H), "")
+        self.assertEqual(FU.check("Bの行列式は？", "[[1,-5],[3,6]] の行列式は？", self.H), "")
+
+    def test_edited_row_must_stay_in_place(self):
+        h = _h(("A = [[1,2,0],[2,4,1],[3,6,1]] のrankは？", "2"))
+        for q in ["A = [[3,6,2],[2,4,1],[1,2,0]] のrankは？",   # 行の入れかえ
+                  "A = [[1,2,0],[3,6,2]] のrankは？",             # 行を落とす
+                  "A = [[1,2,0],[3,6,2],[3,6,1]] のrankは？"]:    # 別の行を書きかえる
+            self.assertNotEqual(FU.check("3行目を[3,6,2]にしたら？", q, h), "", q)
+
     def test_points(self):
         h = _h(("A = [[4,7],[2,9]] で点(2,-1)を移すと？", "(1,-5)"))
         self.assertEqual(FU.check("2回移すと？", "A = [[4,7],[2,9]] で点 (2, −1) を 2 回移すと？", h), "")
@@ -280,13 +296,25 @@ class TurnGateTests(unittest.TestCase):
             resp, _ = TT.handle_turn(state, {"text": text}, deps(llm))
         return seen, resp
 
-    def test_waiting_for_a_check_answer_uses_the_short_gate(self):
-        # 確かめの問題の答えを待っているあいだは、長い・前を指さない発言を書き直さない（書き直しは確かめの問題を知らない）
+    @staticmethod
+    def _looks(cq, t):  # 確かめの問題の答えらしさ（本物と同じく「？」があれば答えとしない）
+        return "？" not in t and "22" in t
+
+    def test_question_mark_answer_to_a_check_question_is_not_rewritten(self):
+        # 確かめの問題への「？」付きの答えは、長い・前を指さない発言なら書き直さない（書き直しは確かめの問題を知らない）
         llm = FakeLLM(followup=json.dumps({"standalone": "A = [[4,7],[2,9]] の行列式は 22 ですか？"}, ensure_ascii=False))
-        with mock.patch.object(TT.CQ, "looks_like_answer", return_value=False):
+        with mock.patch.object(TT.CQ, "looks_like_answer", side_effect=self._looks):
             seen, _ = self._run({"history": self.HIST, "check_q": {"q": "確かめの問題"}}, "答えは 22 で合ってますか？", llm)
         self.assertEqual(seen, ["答えは 22 で合ってますか？"])
         self.assertNotIn("followup", llm.tasks())
+
+    def test_other_follow_ups_are_rewritten_while_a_check_question_waits(self):
+        # 確かめの問題は計算の答えのたびに出て残る。答えでない続きの質問は、いつもどおり書き直す（r18）
+        q = "A = [[4,7],[2,9]] の逆行列は？"
+        llm = FakeLLM(followup=json.dumps({"standalone": q}, ensure_ascii=False))
+        with mock.patch.object(TT.CQ, "looks_like_answer", side_effect=self._looks):
+            seen, _ = self._run({"history": self.HIST, "check_q": {"q": "確かめの問題"}}, "Aの逆行列も出して", llm)
+        self.assertEqual(seen, [q])
 
     def test_slow_rewrite_falls_back_to_the_message(self):
         import httpx
@@ -309,7 +337,8 @@ class TurnGateTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TUTOR_FOLLOWUP": "1"}), \
                 mock.patch.object(TT, "_route_text", side_effect=fake_route):
             TT.handle_turn({"history": self.HIST}, {"text": "逆行列も出して"}, deps(llm))
-        self.assertEqual(seen_ctx, [(q, "逆行列も出して")])
+        # 学生の答え・途中を読むコードには、直前の学生の発言と今の発言（書き直した文ではない）
+        self.assertEqual(seen_ctx, [(q, "A = [[4,7],[2,9]] の行列式は？\n逆行列も出して")])
 
 
 class RemarkClaimsTests(unittest.TestCase):
@@ -321,7 +350,12 @@ class RemarkClaimsTests(unittest.TestCase):
             self.assertEqual([d["student_claim"] for d in plan["done"]], [False, True])
             ctx.said = "P^-1 Q を計算したら [[1,0],[0,1]] になった"
             TT._remark_claims(ctx, plan)
-        self.assertEqual([d["student_claim"] for d in plan["done"]], [True, True])
+            self.assertEqual([d["student_claim"] for d in plan["done"]], [True, True])
+            # 書き直した文で付いた印は、学生の発言で付かなくても外さない（r18）
+            plan = {"done": [{"tool": "matrix_expr", "student_claim": True}]}
+            ctx.said = "なんで？"
+            TT._remark_claims(ctx, plan)
+        self.assertEqual([d["student_claim"] for d in plan["done"]], [True])
 
 
 if __name__ == "__main__":

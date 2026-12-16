@@ -415,7 +415,10 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     st["pending"] = None
     asked = _followup_question(ctx, text)
     if asked:
-        ctx.said = text
+        # 学生の答え・途中を読むコードに渡す、学生の発言そのもの。答えや途中を前の発言に書き、今は「合ってる？」「次は？」だけの
+        # こともあるので、直前の学生の発言もつける（r18）
+        prev = next((h.get("text") or "" for h in reversed(st.get("history") or []) if h.get("role") == "user"), "")
+        ctx.said = f"{prev}\n{text}" if prev else text
     resp = _route_text(ctx, asked or text)
     if asked and resp.get("text_md") and resp.get("kind") in ("answer", "short"):
         resp["text_md"] = FU.lead_line(asked) + "\n\n" + resp["text_md"]
@@ -423,12 +426,29 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     return resp
 
 
+_ASK_TAIL = re.compile(r"(?:(?:で|って)?(?:合って|あって)(?:る|ます|います)(?:か)?|ですか|でしょうか|かな|でいい|でOK)?\s*[?？]+\s*$")
+
+
+def _answers_check_q(st: dict, text: str) -> bool:
+    """確かめの問題が答えを待っていて、発言が「？」を外せばその答えに見えるか（CQ.looks_like_answer は「？」があると答えとしない）。"""
+    if not _check_active(st):
+        return False
+    t = _ASK_TAIL.sub("", (text or "").strip())
+    if not t or t == (text or "").strip():
+        return False
+    try:
+        return bool(CQ.looks_like_answer(st["check_q"], t))
+    except Exception:  # noqa: BLE001 - 読めなければ、ふつうの発言として書き直しにかける
+        return False
+
+
 def _followup_question(ctx: Ctx, text: str) -> str | None:
     """会話の途中の発言を、前のやりとりから 1 つで読める質問に書き直す（followup.py）。書き直さなければ None。"""
     hist = ctx.state.get("history") or []
-    # 確かめの問題の答えを待っているあいだは、前の決め方（短く前を指す発言だけ）。「答えは -2 ですか？」のような返事を、
-    # 確かめの問題を知らない書き直しが前の問題への問いにしてしまう（r17）
-    if not FU.enabled() or not FU.needs(text, hist, short_only=_check_active(ctx.state)):
+    # 確かめの問題への「？」付きの答え（「-2 ですか？」）は、前の決め方（短く前を指す発言だけ）。確かめの問題を知らない書き直しが、
+    # 前の問題への問いにしてしまう（r17）。確かめの問題は計算の答えのたびに出て残るので、待っているあいだ全部をこうすると、
+    # 計算のあとの続きの質問がほとんど書き直されなくなる（r18）
+    if not FU.enabled() or not FU.needs(text, hist, short_only=_answers_check_q(ctx.state, text)):
         return None
     info: dict = {}
     try:
@@ -1260,14 +1280,15 @@ CLAIM_NOTE = ("（次の計算は、学生が質問に書いた式の値を計�
 
 
 def _remark_claims(ctx: Ctx, plan: dict | None) -> None:
-    """発言を書き直したときは、「学生の式をなぞっただけの計算」の印（PL.restates_claim）を学生の発言そのもので付け直す。
-    計画は書き直した文で印を付けるが、「計算したら」や学生の式は学生の発言にあり、言い回しが変わると印が外れる（r17）。"""
+    """発言を書き直したときは、「学生の式をなぞっただけの計算」の印（PL.restates_claim）を学生の発言そのものでも付ける。
+    計画は書き直した文で印を付けるが、言い回しが変わると印が外れる（r17）。書き直した文で付いた印は外さない（r18：「なんで？」の
+    ように学生の式が前の発言にあるとき、学生の発言だけで付け直すと外れる）。"""
     if not ctx.said or not plan:
         return
     said = CI.normalize_transpose(ctx.said)
     for d in plan.get("done") or []:
         try:
-            d["student_claim"] = PL.restates_claim(d, said)
+            d["student_claim"] = bool(d.get("student_claim")) or PL.restates_claim(d, said)
         except Exception:  # noqa: BLE001 - 読めなければ、計画の印のまま
             continue
 
