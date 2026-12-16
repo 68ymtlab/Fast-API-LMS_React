@@ -136,6 +136,20 @@ class CheckTests(unittest.TestCase):
                   "A = [[1,2,0],[3,6,2],[3,6,1]] のrankは？"]:    # 別の行を書きかえる
             self.assertNotEqual(FU.check("3行目を[3,6,2]にしたら？", q, h), "", q)
 
+    def test_other_ways_of_naming(self):
+        for q in ["A = （[[1,-5],[3,6]]）、B = （[[4,7],[2,9]]）の BA は？", "A：[[1,-5],[3,6]] と B：[[4,7],[2,9]] の BA は？",
+                  "A（[[1,-5],[3,6]]）と B（[[4,7],[2,9]]）の BA は？", "A := [[1,-5],[3,6]], B := [[4,7],[2,9]] の BA は？"]:
+            self.assertTrue(FU.check("じゃあBAは？", q, self.H).startswith("name_swapped"), q)
+
+    def test_edited_rows_need_a_change_word(self):
+        # 今の発言の別の行列の行を混ぜたもの（発言は書きかえを言っていない）
+        h = _h(("A = [[5,6],[7,8]] の行列式は？", "-2"))
+        self.assertNotEqual(FU.check("B = [[1,2],[3,4]] のとき AB は？", "A = [[1,2],[7,8]], B = [[1,2],[3,4]] の AB は？", h), "")
+        self.assertEqual(FU.check("1行目を[1,2]にしたら？", "A = [[1,2],[7,8]] の行列式は？", h), "")
+
+    def test_upper_matrix_is_not_a_row(self):
+        self.assertEqual(FU._row_positions("上の行列の3行目", 3), {2})
+
     def test_points(self):
         h = _h(("A = [[4,7],[2,9]] で点(2,-1)を移すと？", "(1,-5)"))
         self.assertEqual(FU.check("2回移すと？", "A = [[4,7],[2,9]] で点 (2, −1) を 2 回移すと？", h), "")
@@ -330,15 +344,34 @@ class TurnGateTests(unittest.TestCase):
         seen_ctx = []
 
         def fake_route(ctx, t):
-            seen_ctx.append((t, ctx.said))
+            seen_ctx.append((t, ctx.said, ctx.said_prev, TT._student_words(ctx)))
             return ctx.response("answer", "説明です。")
 
         llm = FakeLLM(followup=json.dumps({"standalone": q}, ensure_ascii=False))
         with mock.patch.dict(os.environ, {"TUTOR_FOLLOWUP": "1"}), \
                 mock.patch.object(TT, "_route_text", side_effect=fake_route):
             TT.handle_turn({"history": self.HIST}, {"text": "逆行列も出して"}, deps(llm))
-        # 学生の答え・途中を読むコードには、直前の学生の発言と今の発言（書き直した文ではない）
-        self.assertEqual(seen_ctx, [(q, "A = [[4,7],[2,9]] の行列式は？\n逆行列も出して")])
+        # 学生の答え・途中を読むコードには、今の発言（書き直した文ではない）。今の発言に数が無いので、直前の学生の発言を
+        # つけたものも試す
+        prev = "A = [[4,7],[2,9]] の行列式は？"
+        self.assertEqual(seen_ctx, [(q, "逆行列も出して", prev, ["逆行列も出して", prev + "\n逆行列も出して"])])
+
+    def test_student_words_skip_the_previous_message_when_this_one_has_values(self):
+        ctx = TT.Ctx({}, deps(FakeLLM()))
+        ctx.said, ctx.said_prev = "x=3, y=0, z=0 は答えになってる？", "y と z が任意になるのはなぜ？"
+        self.assertEqual(TT._student_words(ctx), ["x=3, y=0, z=0 は答えになってる？"])
+
+    def test_check_question_is_shown_to_the_rewriter(self):
+        # 確かめの問題の文を書き直しに見せる（会話の記録には残らない）。その数は書き直しに書いてよい
+        cq = {"id": "c1", "text_md": "B = [[3,1],[2,5]] の行列式は？", "answer_format": "number", "gold": {"type": "number"}}
+        q = "確かめの問題「B = [[3,1],[2,5]] の行列式は？」の答えは 13 で合ってる？"
+        llm = FakeLLM(followup=json.dumps({"standalone": q}, ensure_ascii=False))
+        with mock.patch.object(TT.CQ, "looks_like_answer", return_value=False):
+            seen, _ = self._run({"history": self.HIST, "check_q": cq}, "行列式は 13 で合ってる？", llm)
+        self.assertEqual(seen, [q])
+        user = llm.calls[0]["kwargs"]["messages"][1]["content"]
+        self.assertIn("確かめの問題", user)
+        self.assertIn("[[3,1],[2,5]]", user)
 
 
 class RemarkClaimsTests(unittest.TestCase):

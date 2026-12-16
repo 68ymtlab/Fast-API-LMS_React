@@ -45,6 +45,8 @@ SYSTEM = (
     "自分の考えや思い込みを言っただけの発言でも、前の問題の続きなら、その問題の式や行列を書き込む。"
     "学生の発言にある数・式は、すべて残す。\n"
     "- 学生が聞きたいこと・頼んでいること（もっと簡単に、例を出して、理由を知りたい、そこだけ など）はそのまま残す。答えは書かない。\n"
+    "- 前のやりとりの最後に「確かめの問題」があり、学生の発言がその答え（「5 で合ってる？」「正則だと思うけど正しい？」など）なら、"
+    "確かめの問題の文を書き込んで、その答えを聞く質問にする。前の問題の行列についての問いにしない。\n"
     "- 前のやりとりに無い内容・数は足さない。学生の言い方の意味が決めきれないところは、別の言葉に読みかえず、学生の言葉のまま残す。\n"
     "- 学生の口調（です・ます／くだけた言い方）のまま、1 文から 3 文で。\n"
     'JSON だけを返す：{"standalone": "書き直した質問"}'
@@ -133,13 +135,14 @@ def _numbers(text: str) -> list[str]:
     return _nums(_norm(text))
 
 
-def check(text: str, q: str, history: list[dict]) -> str:
+def check(text: str, q: str, history: list[dict], check_q: str = "") -> str:
     """書き直しを使ってよいか。だめなら理由（空なら使ってよい）。
     書き直しの文はそのまま質問になり、計算の入力が「質問にある数か」の確かめはこの文と照らす。なので、書き直しの数・行列・点・式は
     学生が書いたもの（今の発言か、前の学生の発言）と同じでなければならない（数の集まりだけ比べると、符号の入れかえ・行列の
     並べかえ・転置が通る：r17 の指摘）。学生の発言の数は、すべて書き直しに残る。"""
     said = _norm(text)
-    side = _norm(_student_side(history)) + "\n" + said
+    # 確かめの問題の文はコードが計算から作ったもの（確かめた値）なので、学生の側と同じに扱う
+    side = _norm(_student_side(history)) + "\n" + _norm(check_q) + "\n" + said
     got = _numbers(q)
     lost = [n for n in dict.fromkeys(_numbers(text)) if n not in got]
     if lost:
@@ -202,11 +205,12 @@ def _edited(m: str, side_mats: list[str], said: str) -> bool:
             continue
         diff = [i for i, (a, b) in enumerate(zip(rows, brows, strict=True)) if a != b]
         named = _row_positions(said, len(rows))
-        if diff and all(rows[i] in said for i in diff) and (not named or set(diff) <= named):
+        if diff and _CHANGE.search(said) and all(rows[i] in said for i in diff) and (not named or set(diff) <= named):
             return True
     return False
 
 
+_CHANGE = re.compile(r"に(?:し|変え|かえ|換え|替え|変更|なっ)|だったら|なら|として")
 _KANJI = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6}
 
 
@@ -214,14 +218,14 @@ def _row_positions(said: str, n: int) -> set[int]:
     """今の発言が指す行の位置（0 から）。「3行目」「三行目」「一番下の行」「最初の行」。指していなければ空。"""
     out = {int(k) - 1 for k in re.findall(r"(\d)行目", said)}
     out |= {_KANJI[k] - 1 for k in re.findall(r"([一二三四五六])行目", said)}
-    if re.search(r"(?:一番下|いちばん下|最後|下)の行", said):
+    if re.search(r"(?:一番下|いちばん下|最後|下)の行(?!列)", said):
         out.add(n - 1)
-    if re.search(r"(?:一番上|いちばん上|最初|上)の行", said):
+    if re.search(r"(?:一番上|いちばん上|最初|上)の行(?!列)", said):
         out.add(0)
     return out
 
 
-_NAMED = re.compile(r"(?<![A-Za-z])([A-Z](?:_\d+|')?)=(\[\[[^\[\]]*\](?:,\[[^\[\]]*\])*\])")
+_NAMED = re.compile(r"(?<![A-Za-z])([A-Z](?:_\d+|')?)(?::=|=|:|は|\()\(?(\[\[[^\[\]]*\](?:,\[[^\[\]]*\])*\])")
 _QUAL = re.compile(r"(最初の|はじめの|初めの|前の|元の|もとの|新しい|今の|別の|次の)[^=\[\]。、,]{0,8}$")
 
 
@@ -244,9 +248,14 @@ def _name_clash(nq: str) -> str:
     return ""
 
 
-def rewrite(llm, text: str, history: list[dict], info: dict | None = None) -> str | None:
-    """1 つで読める質問（書き直せない・使えなければ None。info に理由を書く）。"""
+def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check_q: str = "") -> str | None:
+    """1 つで読める質問（書き直せない・使えなければ None。info に理由を書く）。check_q は答えを待っている確かめの問題の文
+    （画面には答えの下に別の欄で出て、会話の記録には残らない。書き直しが知らないと、確かめの問題への答えを前の問題への問いに
+    してしまう：r19）。"""
     hist = _history_text(history)
+    if check_q:
+        one = re.sub(r"\s+", " ", check_q).strip()
+        hist += f"\nチューター（確かめの問題。学生はこれに答えているかもしれない）: {one}"
     user = f"前のやりとり:\n{hist}\n\n学生の最新の発言: {text.strip()}"
     data = llm.json("followup", SYSTEM, user, schema_name="v2_followup", schema=SCHEMA, max_tokens=600)
     q = str((data or {}).get("standalone") or "").strip()
@@ -254,7 +263,7 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None) -> st
         if info is not None:
             info["rejected"] = "empty" if not q else "too_long"
         return None
-    why = check(text, q, history)
+    why = check(text, q, history, check_q)
     if why:
         if info is not None:
             info["rejected"], info["proposed"] = why, q[:MAX_OUT]

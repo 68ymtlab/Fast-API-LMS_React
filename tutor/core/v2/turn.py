@@ -10,6 +10,7 @@ import copy
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
+import unicodedata
 import threading
 import time
 import traceback
@@ -172,6 +173,7 @@ class Ctx:
         # コードで読む判定（次の一手・解の 1 つ・学生の式のなぞり）は、書き直した文ではなくこれを読む（r17：書き直しの言い回しで
         # 判定が逆になる）
         self.said: str | None = None
+        self.said_prev = ""  # 書き直したときの、直前の学生の発言（今の発言に値が無いときだけ読む）
         self._time_lock = threading.Lock()  # 検索を同時に流すので、時間の足し算を 1 つずつにする
 
     def inline_figures(self) -> bool:
@@ -416,9 +418,10 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     asked = _followup_question(ctx, text)
     if asked:
         # 学生の答え・途中を読むコードに渡す、学生の発言そのもの。答えや途中を前の発言に書き、今は「合ってる？」「次は？」だけの
-        # こともあるので、直前の学生の発言もつける（r18）
-        prev = next((h.get("text") or "" for h in reversed(st.get("history") or []) if h.get("role") == "user"), "")
-        ctx.said = f"{prev}\n{text}" if prev else text
+        # こともあるので、直前の学生の発言も持っておく（r18）。ただし前の発言の言葉で今の判定が黙らないよう、前の発言は
+        # 今の発言に数が無いときだけ足す（r19）
+        ctx.said = text
+        ctx.said_prev = next((h.get("text") or "" for h in reversed(st.get("history") or []) if h.get("role") == "user"), "")
     resp = _route_text(ctx, asked or text)
     if asked and resp.get("text_md") and resp.get("kind") in ("answer", "short"):
         resp["text_md"] = FU.lead_line(asked) + "\n\n" + resp["text_md"]
@@ -451,9 +454,10 @@ def _followup_question(ctx: Ctx, text: str) -> str | None:
     if not FU.enabled() or not FU.needs(text, hist, short_only=_answers_check_q(ctx.state, text)):
         return None
     info: dict = {}
+    cq_text = str((ctx.state.get("check_q") or {}).get("text_md") or "") if _check_active(ctx.state) else ""
     try:
         with ctx.timer("followup"):
-            q = FU.rewrite(ctx.llm, text, hist, info)
+            q = FU.rewrite(ctx.llm, text, hist, info, check_q=cq_text)
     except LLMDownAbort:
         raise
     except Exception as exc:  # noqa: BLE001 - 書き直せなくても（応答が遅い・混んでいるときも）、発言のままで答える
@@ -1279,16 +1283,24 @@ CLAIM_NOTE = ("（次の計算は、学生が質問に書いた式の値を計�
               "その式が問いの答えを求める正しい方法かは確かめていません。方法が正しいかは、教科書の内容とほかの計算で判断してください）")
 
 
+def _student_words(ctx: Ctx) -> list[str]:
+    """学生の答え・途中を読むコードに渡す文（順に試す）：今の発言、今の発言に数が無ければ直前の学生の発言をつけたもの。"""
+    out = [ctx.said or ""]
+    if ctx.said and ctx.said_prev and not re.search(r"\d", unicodedata.normalize("NFKC", ctx.said)):
+        out.append(f"{ctx.said_prev}\n{ctx.said}")
+    return out
+
+
 def _remark_claims(ctx: Ctx, plan: dict | None) -> None:
     """発言を書き直したときは、「学生の式をなぞっただけの計算」の印（PL.restates_claim）を学生の発言そのものでも付ける。
     計画は書き直した文で印を付けるが、言い回しが変わると印が外れる（r17）。書き直した文で付いた印は外さない（r18：「なんで？」の
     ように学生の式が前の発言にあるとき、学生の発言だけで付け直すと外れる）。"""
     if not ctx.said or not plan:
         return
-    said = CI.normalize_transpose(ctx.said)
+    texts = [CI.normalize_transpose(t) for t in _student_words(ctx)]
     for d in plan.get("done") or []:
         try:
-            d["student_claim"] = bool(d.get("student_claim")) or PL.restates_claim(d, said)
+            d["student_claim"] = bool(d.get("student_claim")) or any(PL.restates_claim(d, t) for t in texts)
         except Exception:  # noqa: BLE001 - 読めなければ、計画の印のまま
             continue
 
@@ -1328,9 +1340,10 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     facts = _tool_facts(tools + support) + (("\n" + CLAIM_NOTE + "\n" + _tool_facts(claims)) if claims else "")
     # 掃き出しの途中で次の一手を聞く問いは、学生がどこまで済ませたかを手順と照らし合わせて、材料の先頭に置く（progress.py。
     # セット A の確かめで、同じ列の残りの一手を飛ばして次の列を案内した）
-    said = CI.normalize_transpose(ctx.said) if ctx.said else wq  # 学生の発言そのもの（書き直していれば元の発言）
+    # 学生の発言そのもの（書き直していれば元の発言。値が前の発言にあれば、それをつけたものも試す）
+    words = [CI.normalize_transpose(t) for t in _student_words(ctx)] if ctx.said else [wq]
     try:
-        next_note = PG.next_step_note(said, tools + support)
+        next_note = next((n for n in (PG.next_step_note(w, tools + support) for w in words) if n), "")
     except Exception as exc:  # noqa: BLE001 - 照らし合わせられなくても答えは続ける
         next_note = ""
         ctx.debug.setdefault("warnings", []).append(f"next_step failed: {type(exc).__name__}"[:200])
@@ -1339,7 +1352,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # 解が無数にある連立方程式に、学生が解の 1 つだけを答えとして見せたときは、そう書いて材料の先頭に置く（student_answer.py。
     # セット A の確かめで「はい、解の一つとしては正しいです」と始め、一般解を任意のように書いた）
     try:
-        partial_note = SAN.partial_solution_note(said, tools + support)
+        partial_note = next((n for n in (SAN.partial_solution_note(w, tools + support) for w in words) if n), "")
     except Exception as exc:  # noqa: BLE001 - 照らし合わせられなくても答えは続ける
         partial_note = ""
         ctx.debug.setdefault("warnings", []).append(f"partial_solution failed: {type(exc).__name__}"[:200])
