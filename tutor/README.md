@@ -68,7 +68,7 @@ VLLM_MANAGER_URL=http://hinton.kanazawa-it.ac.jp:18000 ANTHROPIC_AUTH_TOKEN=... 
 | 項目 | 中身 |
 |---|---|
 | `tier` | `textbook`（教科書の原文で答えた）／ `computed`（教科書の原文は無いが、計算・コードの判定で答えた）／ `outside`（教科書に無く、確かめられるものも無い）／ `unverified`（教科書にあると判定したが、確かめた段に置けるものが無い） |
-| `blocks` | 本文の部品の並び。各部品は `{kind, md, verified, uid?, where?, errata?}`。`kind`：`quote`（教科書の原文、正誤表を当てたもの）・`calc`（コードの計算）・`verdict_code`（コードが決めた「いいえ」：反例・符号の表）・`connective`（つなぎの言葉だけの文）・`figure`・`system`（定型の文）・`model`（モデルが書いた説明、`verified: false`）・`reference`（関連する教科書の箇所。答えとしては示さない） |
+| `blocks` | 本文の部品の並び。各部品は `{kind, md, verified, uid?, where?, errata?}`。`kind`：`quote`（教科書の原文、正誤表を当てたもの）・`calc`（コードの計算）・`calc_student`（学生が質問に書いた式をなぞっただけの計算。値だけを確かめたもので、確かめた段には置かない、`verified: false`）・`verdict_code`（コードが決めた「いいえ」：反例・符号の表）・`connective`（つなぎの言葉だけの文）・`figure`・`system`（定型の文）・`model`（モデルが書いた説明、`verified: false`）・`reference`（関連する教科書の箇所。答えとしては示さない） |
 | `unverified_explanation` | 教科書外（`tier` が `outside`、または教科書外で計算だけがある `computed`）のときのモデルの説明。本文には入れない |
 | `unverified_hidden` | `true` なら、画面は「それでも説明を見る」を押したときだけ `unverified_explanation` を出す |
 

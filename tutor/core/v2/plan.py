@@ -49,6 +49,7 @@ text は、その問いを質問の言葉で短く言い直した文。
 - 方法が指定されていれば、method に必ず入れる（サラス・余因子・くくり出し・クラメル など）。
 - 比べる問い（「同じこと？」「順番で変わる？」）は、比べる両方を計算する（2 つの transform、"AB, BA" など）。
 - 学生の考えを確かめる問い（「成分ごとに 2 乗でいいよね？」）は、正しい計算（A^2）を入れる。
+- 学生が自分の計算の結果を見せて「これが〜？」「合ってる？」と聞く問いは、学生の式の計算だけで終わらせず、問いが求めるもの（表現行列・解・逆行列など）を正しく求める計算も入れる（学生の式の値が合っていても、その式が求め方として正しいとは限らない）。
 - 「やって見せて」「〜で見せて」は、質問の行列でその計算をする。
 - 入力の数は質問に書かれた数だけを使い、自分で計算した数を入れない（y = 2x を point [0,0]・direction [1,2] にするような書き換えはよい）。
 - √2 などの無理数は小数にせず、質問のとおり "√2"、"−√3"、"3√2" のような文字列で書く（小数で書いた計算は使われない）。
@@ -195,13 +196,56 @@ def execute(plan: dict, text: str, uses_exercise=None) -> dict:
         if not tool.ok:  # 検算に通らない計算は出さない
             rejected.append({**c, "why": "check_failed"})
             continue
-        done.append({**c, "result": tool})
+        d = {**c, "result": tool}
+        if restates_claim(d, text):
+            d["student_claim"] = True
+        done.append(d)
     plan["done"], plan["rejected"] = done, rejected
     return plan
 
 
-# 「(2,3,5) に移る点」「移すと Q になる」「像が (4,1)」「元の点」：質問がその座標を移したあとの点として書いている言い回し
-_AFTER_RE = re.compile(r"(に|へ)(移る|移され|写る|写され|うつる|うつされ)|移すと.{0,30}になる|像が|元の点|もとの点")
+def restates_claim(d: dict, text: str) -> bool:
+    """計算が、学生が質問に書いた式をそのままなぞって、学生が書いた結果の行列を出し直しただけか。
+    次の 3 つがそろうとき：行列 2 つ以上を使う 1 つの行列の式（matrix_expr、コンマ区切りの比べる式は含めない）、
+    その式が質問に書かれている（学生の式）、答えの行列が、質問にある入力でない行列（学生が書いた結果）と同じ。
+    この計算は値（掛け算）を確かめただけで、その式が問いの答えを求める方法として正しいかは確かめていない
+    （2026-12-16、セット A の 7 の答え合わせ：学生が順の逆な式とその結果を書いて「これが f の行列？」と聞き、計画がその式だけを
+    計算した。確かめた欄に出たその値に引っぱられて「はい」と答えた。21 回中 3 回）。
+    計画が自分で足した正しい式（質問に無い式）・点の行き先から直接求めた計算・行列 1 つの式には付けない。"""
+    if d.get("tool") != "matrix_expr":
+        return False
+    args = d.get("args") or {}
+    mats = args.get("matrices") or {}
+    expr = str(args.get("expr") or "")
+    if not expr or "," in expr:
+        return False
+    if sum(1 for n in mats if re.search(r"(?<![a-z])" + re.escape(str(n)) + r"(?![a-z])", expr)) < 2:
+        return False
+    if _expr_key(expr) not in _expr_key(text):
+        return False
+    try:
+        from calc.parse_text import scan
+
+        inputs = [m for v in mats.values() for m in CTL._given_mats(v)]
+        outs = [m for x in scan(getattr(d.get("result"), "answer", "") or "").matrices
+                for m in CTL._given_mats([[_unlatex(v) for v in r] for r in x.matrix])]
+        claims = [m for x in scan(text).matrices for m in CTL._given_mats(x.matrix) if not any(m == i for i in inputs)]
+    except Exception:  # noqa: BLE001 - 読めなければ、ふつうの計算として扱う
+        return False
+    return any(o.shape == c.shape and (o - c).applyfunc(lambda v: v.simplify()).is_zero_matrix for o in outs for c in claims)
+
+
+def _unlatex(v) -> str:
+    """計算の答えの成分の LaTeX（3\\sqrt{2}・\\frac{1}{2}）を、質問の書き方（3√(2)・(1)/(2)）にする。"""
+    v = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1)/(\2)", str(v))
+    return re.sub(r"\\sqrt\{([^{}]+)\}", r"√(\1)", v).replace(" ", "")
+
+
+def _expr_key(t: str) -> str:
+    """式の書き方の違いをならす（空白・$・*・·・波かっこ、逆行列の ^{-1}・^(-1)・⁻¹、転置の ^T・^{T}・ᵀ）。"""
+    t = re.sub(r"\\(?:left|right|cdot|,)|[\s$*·{}]", "", str(t or ""))
+    t = t.replace("^(-1)", "⁻¹").replace("^-1", "⁻¹").replace("^(T)", "ᵀ").replace("^T", "ᵀ").replace("^t", "ᵀ")
+    return t.replace("−", "-")
 
 
 def point_as_preimage(c: dict, text: str) -> dict:
@@ -212,7 +256,7 @@ def point_as_preimage(c: dict, text: str) -> dict:
     a = c.get("args") or {}
     if c.get("tool") != "transform" or a.get("preimage") is not None or a.get("points") or a.get("point") is None:
         return c
-    if not _AFTER_RE.search(_flat(text)):
+    if not _after_point(text, a["point"]):
         return c
     try:
         import sympy as sp
@@ -228,6 +272,21 @@ def point_as_preimage(c: dict, text: str) -> dict:
     if total.cols == n or total.rows != n:
         return c
     return {**c, "args": {**a, "point": None, "preimage": a["point"]}, "point_as_preimage": True}
+
+
+def _after_point(text: str, point) -> bool:
+    """質問が、その座標を「移したあとの点」として書いているか。言い回しは座標のすぐ後ろ（「(2,3,5) に移る」「(2,3,5) になる」）か
+    すぐ前（「像が (2,3,5)」）にあるときだけ（質問のどこかに「に移る」があるだけでは決めない：「点 (2,3,5) は何に移る？」は
+    像を聞いている。push 前の最後の Opus のレビュー）。"""
+    def num(x):
+        return str(int(x)) if isinstance(x, float) and x.is_integer() else _flat(str(x))
+
+    try:
+        pt = r"[A-Z]?[(（]" + r"[,，、]".join(re.escape(num(x)) for x in point) + r"[)）](?:\^\{?T\}?|ᵀ)?"
+    except TypeError:
+        return False
+    flat = _flat(text).replace("$", "")
+    return bool(re.search(pt + r"(?:に|へ)(?:移る|移され|写る|写され|うつる|うつされ)|" + pt + r"(?:に|と)なる|像(?:が|は)" + pt, flat))
 
 
 def _flat(t: str) -> str:

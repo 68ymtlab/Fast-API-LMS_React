@@ -44,7 +44,9 @@ class PendingMatrixTests(unittest.TestCase):
         self.assertIn("6", resp.get("text_md") or "")
 
 
-class PreimageRuleAmbiguityTests(unittest.TestCase):
+class PreimageHelpers:
+    """移る点のテストの部品（偽の判定役と、逆像に直した計算）。「移る点」の決まりを外したので、ここ自体のテストは無い。"""
+
     class _Judge:
         def __init__(self, checks):
             self.checks = checks
@@ -57,18 +59,6 @@ class PreimageRuleAmbiguityTests(unittest.TestCase):
         from v2 import calc_tools as CTL
         c = {"tool": "transform", "args": {"sequence": [], "point": None, "points": None, "matrix": matrix, "preimage": [2, 3, 5]}}
         return {**c, "result": CTL.run(c), "point_as_preimage": True}
-
-    def test_two_calcs_with_the_same_point_are_not_guessed(self):
-        ask = "B = [[2,0],[0,3],[2,3]] の表す 1 次変換で (2,3,5) に移る点"
-        done = [self.calc([[1, 0], [0, 1], [1, 1]]), self.calc([[2, 0], [0, 3], [2, 3]])]
-        judge = self._Judge([{"asked": ask, "calc": 0, "skipped": False, "same": False, "part": False}])
-        self.assertEqual(PL.match(judge, ask, [{"text": ask, "kind": "compute"}], done)["answers"], [0])
-
-    def test_a_calc_judged_skipped_is_not_used(self):
-        ask = "A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点"
-        judge = self._Judge([{"asked": ask, "calc": 1, "skipped": True, "same": False, "part": False}])
-        out = PL.match(judge, ask, [{"text": ask, "kind": "compute"}], [self.calc([[1, 0], [0, 1], [1, 1]])])
-        self.assertEqual(out["answers"], [0])
 
 
 class PageReferenceTests(unittest.TestCase):
@@ -214,8 +204,8 @@ class MorePreimageTests(unittest.TestCase):
     M = "A = [[1,0],[0,1],[1,1]]"
 
     def _match(self, ask, same):
-        judge = PreimageRuleAmbiguityTests._Judge([{"asked": ask, "calc": 1, "skipped": False, "same": same, "part": False}])
-        done = [PreimageRuleAmbiguityTests.calc([[1, 0], [0, 1], [1, 1]])]
+        judge = PreimageHelpers._Judge([{"asked": ask, "calc": 1, "skipped": False, "same": same, "part": False}])
+        done = [PreimageHelpers.calc([[1, 0], [0, 1], [1, 1]])]
         return PL.match(judge, ask, [{"text": ask, "kind": "compute"}], done)["answers"]
 
     def test_judged_other_is_not_overridden(self):

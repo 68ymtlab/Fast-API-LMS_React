@@ -1237,6 +1237,20 @@ def _qa_rescue(ctx: Ctx, question: str, plan: dict | None, results: list[dict], 
     return results, aj, mode
 
 
+# 学生の式をなぞっただけの計算の見出しと、答えのモデルに渡す断り書き（PL.restates_claim）
+CLAIM_TITLE = "あなたの式の計算（値だけを確かめました。この式で求めてよいかは確かめていません）"
+CLAIM_NOTE = ("（次の計算は、学生が質問に書いた式の値を計算し直しただけです。値が合っているかしか確かめておらず、"
+              "その式が問いの答えを求める正しい方法かは確かめていません。方法が正しいかは、教科書の内容とほかの計算で判断してください）")
+
+
+def _claim_results(plan: dict | None, plan_job, support: list) -> list:
+    """説明の根拠に残した計算のうち、学生の式をなぞって学生の結果を出し直しただけのもの（PL.restates_claim の印）。"""
+    if plan_job is None:
+        return []
+    marked = [d["result"] for d in (plan or {}).get("done") or [] if d.get("student_claim")]
+    return [t for t in support if any(t is m for m in marked)]
+
+
 def _qa_calcs(plan: dict | None, plan_job, ptools: list) -> list:
     """確かめた計算（計算の問いの答えと照合済みの計算・コードで作った計算）。分解が無いときは質問の数の計算。"""
     if plan_job is None:
@@ -1254,12 +1268,18 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # hv の i013・i221：照合が「一部」の計算を材料から外して、値が出なかった）
     kept = [d["result"] for d in (plan or {}).get("done") or []] if plan_job is not None else list(tools)
     support = [t for t in kept if not any(t is m for m in tools)]
+    # 学生が書いた式をなぞって学生の結果を出し直しただけの計算（PL.restates_claim）は、確かめた欄に置かない。値しか確かめていないので、
+    # 答えのモデルにもそう書いて渡す（セット A の 7 の答え合わせ：P⁻¹Q だけが確かめた欄に出て「はい」と答えた）
+    claims = _claim_results(plan, plan_job, support)
+    support = [t for t in support if not any(t is c for c in claims)]
+    kept = [t for t in kept if not any(t is c for c in claims)]
     # 説明の材料にする計算と、画面に出す計算を同じにする（hv の qa2：根拠の計算を材料にしながら画面に出さず、「下の計算を見ると」と
     # 書いた回答が 60 中 15）。問いと照合した計算のあとに、説明の根拠として残した計算を出す
-    facts = _tool_facts(tools + support)
+    facts = _tool_facts(tools + support) + (("\n" + CLAIM_NOTE + "\n" + _tool_facts(claims)) if claims else "")
     calc_md = "\n\n".join([CTL.block(t, title="この問題の計算" if len(tools) == 1 else f"この問題の計算（{i + 1}）")
                             for i, t in enumerate(tools)]
                            + [CTL.block(t, title="計算（説明の根拠）") for t in support])
+    claim_md = "\n\n".join(CTL.block(t, title=CLAIM_TITLE) for t in claims)
     code_md = SA.verdict_md(vrows)
     # 最初の検索の上位 8 塊を、判定・探し直しが集めた塊のあとに必ず足す（bench_v2 dev 576 問：判定の根拠を先頭に並べ替えると、
     # 最初の並びにあった答えの塊が材料から外れた。集めた塊だけ 0.951 → 最初の上位 8 を足すと 0.977。bench_agentic_dev.md）
@@ -1324,9 +1344,10 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         if aux_fig:
             aux_future = _AUX_POOL.submit(_aux_gate_call, ctx, wq, aux_fig)
     tail = _qa_tail(calc_md, code_md, premise_md, ref_md)
-    if ctx.on_progress and tail:  # 計算と教科書の該当箇所を先に見せる（説明はこのあと）
+    if ctx.on_progress and (tail or claim_md):  # 計算と教科書の該当箇所を先に見せる（説明はこのあと）
         try:
-            ctx.on_progress({"type": "partial", "text_md": tail, "figures": book_figs, "has_calc": bool(calc_md or code_md),
+            ctx.on_progress({"type": "partial", "text_md": "\n\n".join(x for x in [claim_md, tail] if x), "figures": book_figs,
+                             "has_calc": bool(calc_md or code_md or claim_md),
                              "elapsed_ms": int((time.monotonic() - ctx.t0) * 1000)})
         except Exception:  # noqa: BLE001
             pass
@@ -1400,7 +1421,8 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         pre, _pre_infer, _ = _checks(expl, infer)
         if pre.strip():
             ctx_text = "\n".join(f"[{sid}] {s}" for sid, s, _r in sents)
-            flags = _verify_flags(ctx, wq, ctx_text, tools, vrows, pre, calc_md)
+            flags = _verify_flags(ctx, wq, ctx_text, tools, vrows, pre,
+                                  "\n\n".join(x for x in [calc_md, (CLAIM_NOTE + "\n" + claim_md) if claim_md else ""] if x))
             expl, infer, ask_data = _checks(QA.drop_sentences(expl, _impl_drop()), infer)
             if flags and expl.strip():
                 expl, removed = VC.remove_flagged(expl, flags)
@@ -1415,7 +1437,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         info["requested_added"] = len(req)
         calc_md = "\n\n".join(x for x in [calc_md, "\n\n".join(req)] if x)
         tail = _qa_tail(calc_md, code_md, premise_md, ref_md)
-    if not calc_md:  # 画面に計算が無いのに計算を指す文は消す
+    if not calc_md and not claim_md:  # 画面に計算が無いのに計算を指す文は消す（学生の式の欄があれば、それを指す文は残す）
         expl, crem = QA.drop_calc_refs(expl)
         info["calc_ref_dropped"] = crem
     if ask_data:
@@ -1424,7 +1446,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # システムが描く図（固有ベクトル・1次変換・連立方程式）：使うかどうか、行列、前後の文はすべてコードが決める（モデルの文は使わない）。
     # 学生の問題の計算を付けるときは出さない（前の流れと同じ：別の例の図と計算が並ぶと混ざる）
     fplan = None
-    if ctx.inline_figures() and route in ("concept", "procedure", "reason") and not (tools or support):
+    if ctx.inline_figures() and route in ("concept", "procedure", "reason") and not (tools or support or claims):
         try:
             fplan = FP.select(question, results, None, ctx.hidden_figures())
         except Exception as exc:  # noqa: BLE001 - 図が作れなくても回答は返す
@@ -1458,6 +1480,8 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         info["inferred"] = True
     if calc_md:
         blocks.append({"kind": "calc", "md": calc_md, "verified": True})
+    if claim_md:
+        blocks.append({"kind": "calc_student", "md": claim_md, "verified": False})
     if code_md:
         blocks.append({"kind": "verdict_code", "md": code_md, "verified": True})
     if premise_md:
@@ -1480,7 +1504,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     if aux_pub:  # 本文（text）には入れない。画面は figures の kind="aux" を、回答の下の閉じた 1 行として出す
         blocks.append({"kind": "aux_figure", "md": "", "fig": aux_pub["id"], "verified": False, "source": "pregen"})
     text = "\n\n".join(x for x in [expl, (QA.INFER_HEAD + "\n\n" + infer) if infer else "",
-                                   (QA.LABEL_OUTSIDE + "\n\n" + outside_md) if outside_md else "", fig_md, tail] if x)
+                                   (QA.LABEL_OUTSIDE + "\n\n" + outside_md) if outside_md else "", fig_md, claim_md, tail] if x)
     tier = "textbook" if any(a.get("cite") for a in answers) else ("computed" if calc_md or code_md else "unverified")
     used_uids = list(dict.fromkeys(b["uid"] for b in ref_blocks))
     used_refs = [i + 1 for i, r in enumerate(results) if (r.get("uid") or r.get("entity_id")) in used_uids]
@@ -1599,7 +1623,7 @@ def _assemble_tiers(ctx: Ctx, question: str, plan: dict | None, mode: str, aj: d
         aux = [d for d in done if d not in good]
         title = (lambda i, n: "この問題の計算" if n == 1 else f"この問題の計算（{i + 1}）")
         calc_md = "\n\n".join(CTL.block(d["result"], title=title(i, len(good))) for i, d in enumerate(good))
-        aux_md = "\n\n".join(CTL.block(d["result"], title="計算") for d in aux)
+        aux_md = "\n\n".join(CTL.block(d["result"], title=CLAIM_TITLE if d.get("student_claim") else "計算") for d in aux)
     else:
         aux_md = ""
     verified = [{"kind": "quote", "qid": q} for q in auto] + verified
