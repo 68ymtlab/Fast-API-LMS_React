@@ -40,6 +40,7 @@ from . import qa_flow as QA
 from . import verdict as V
 from . import followup as FU
 from . import progress as PG
+from . import student_answer as SAN
 from . import verify_claims as VC
 from .llm import LLM
 from .retrieval import build_context, citations, default_searcher, search, sections_for_prompt
@@ -1286,6 +1287,15 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         ctx.debug.setdefault("warnings", []).append(f"next_step failed: {type(exc).__name__}"[:200])
     if next_note:
         facts = next_note + "\n" + facts
+    # 解が無数にある連立方程式に、学生が解の 1 つだけを答えとして見せたときは、そう書いて材料の先頭に置く（student_answer.py。
+    # セット A の確かめで「はい、解の一つとしては正しいです」と始め、一般解を任意のように書いた）
+    try:
+        partial_note = SAN.partial_solution_note(wq, tools + support)
+    except Exception as exc:  # noqa: BLE001 - 照らし合わせられなくても答えは続ける
+        partial_note = ""
+        ctx.debug.setdefault("warnings", []).append(f"partial_solution failed: {type(exc).__name__}"[:200])
+    if partial_note:
+        facts = partial_note + "\n" + facts
     calc_md = "\n\n".join([CTL.block(t, title="この問題の計算" if len(tools) == 1 else f"この問題の計算（{i + 1}）")
                             for i, t in enumerate(tools)]
                            + [CTL.block(t, title="計算（説明の根拠）") for t in support])
@@ -1304,6 +1314,8 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     info: dict = {"premise_excluded": sorted(bad)}
     if next_note:
         info["next_step"] = next_note
+    if partial_note:
+        info["partial_solution"] = partial_note
     ctx.debug["qa"] = info
     with ctx.timer("qa_subs"):
         subs = QA.sub_questions(ctx.llm, wq, asks, uncovered=PL.uncovered(plan) if plan_job is not None else None)
