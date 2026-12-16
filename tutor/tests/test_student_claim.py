@@ -66,6 +66,14 @@ class RestatesClaimTests(unittest.TestCase):
         self.assertTrue(PL.restates_claim(t, "A=[[2,1],[1,1]]、B=[[3,1],[4,2]] で ᵗA ᵗB を計算したら [[7,10],[4,6]] になった。これが ᵗ(AB)？"))
         self.assertFalse(PL.restates_claim(done("A^(-1)B"), "A=[[2,1],[1,1]]、B=[[3,1],[4,2]] のとき A^(-1)B = [[-1,-1],[5,3]] を確かめよ"))
 
+    def test_did_wording(self):
+        # 「計算したら」が拾えていなかった（Opus の再々レビュー）
+        for t in ("AB を計算したら [[1,2],[3,4]]", "AB を計算して [[1,2],[3,4]]", "AB は [[1,2],[3,4]] となった",
+                  "AB が [[1,2],[3,4]] と出た", "AB は [[1,2],[3,4]] だった", "AB は [[1,2],[3,4]] でした"):
+            with self.subTest(t):
+                self.assertTrue(PL._DID.search(PL._flat(t)))
+        self.assertFalse(PL._DID.search(PL._flat("AB を計算せよ")))
+
     def test_execute_marks_the_claim(self):
         plan = PL.execute({"calcs": [{"tool": "matrix_expr", "args": {"matrices": {"A": A, "B": B}, "expr": e}}
                                      for e in ("B A^(-1)", "A^(-1)B")]}, Q)
@@ -142,6 +150,16 @@ class AfterPointTests(unittest.TestCase):
                   "A = [[1,0],[0,1],[1,1]] で \\left(2,3,5\\right) に移る点", "A = [[1,0],[0,1],[1,1]] で (2,3,5) の元の点"):
             with self.subTest(q):
                 self.assertTrue(PL.point_as_preimage(c, q).get("point_as_preimage"))
+
+    def test_image_question_with_wording_apart_from_the_point(self):
+        # 行き先を聞く言い回しが座標から離れていても移す点のまま（Opus の再々レビュー）
+        c = self.calc([2, 3, 5])
+        for q in ("A = [[1,0],[0,1],[1,1]] とする。点 (2,3,5) は A によってどこに移るか。A で移される点の集合も述べよ",
+                  "A = [[1,0],[0,1],[1,1]]、x = (2,3,5) とする。x は A でどこに移る？元の点と比べて",
+                  "A = [[1,0],[0,1],[1,1]]、b = [[2],[3],[5]] は A で何に移る？像が平面になるか",
+                  "A = [[1,0],[0,1],[1,1]] による (2,3,5) の行き先は？"):
+            with self.subTest(q):
+                self.assertIs(PL.point_as_preimage(c, q), c)
 
 
 if __name__ == "__main__":

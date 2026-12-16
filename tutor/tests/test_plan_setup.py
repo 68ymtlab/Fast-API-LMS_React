@@ -39,8 +39,8 @@ def done(tool, **args):
     return {"tool": tool, "args": args, "result": r}
 
 
-def verdict(order="free", point="unknown"):
-    return {"q_first": "", "calc_first": "", "order": order, "q_point": "", "point": point}
+def verdict(order="free", point="unknown", **kw):
+    return {"q_first": "", "calc_first": "", "order": order, "q_point": "", "point": point, **kw}
 
 
 class SupportTransformTests(unittest.TestCase):
@@ -53,6 +53,23 @@ class SupportTransformTests(unittest.TestCase):
         self.assertEqual(plan["done"], [])
         self.assertEqual(plan["rejected"][0]["why"], "setup_differs_from_question")
         self.assertEqual(plan["setup"][0]["ok"], False)
+
+    def test_calc_using_fewer_transforms_than_the_question_is_not_shown(self):
+        # f のあと g の問いに、g の行列だけで逆算した計算（実験用の問いの確認で 1 回、確かめた欄に出た）
+        llm = FakeJSON(plan_setup=verdict("free", "after", q_steps=2))
+        plan = self.verify(llm, done("transform", sequence=[], matrix=B, preimage=[-2, -3]))
+        self.assertEqual(plan["done"], [])
+        self.assertEqual(plan["rejected"][0]["why"], "setup_differs_from_question")
+        self.assertEqual(plan["setup"][0]["q_steps"], 2)
+
+    def test_calc_with_all_the_transforms_or_unknown_count_is_kept(self):
+        for d, kw in ((done("transform", sequence=[], matrix=[A, B], preimage=[-2, -3]), {"q_steps": 2}),
+                      (done("transform", sequence=[], matrix=B, preimage=[-2, -3]), {"q_steps": 1}),
+                      (done("transform", sequence=[], matrix=B, preimage=[-2, -3]), {"q_steps": "2"}),
+                      (done("transform", sequence=[], matrix=B, preimage=[-2, -3]), {})):
+            with self.subTest(kw):
+                plan = self.verify(FakeJSON(plan_setup=verdict("same", "after", **kw)), d)
+                self.assertEqual(len(plan["done"]), 1)
 
     def test_image_point_used_as_the_point_to_move_is_not_shown(self):
         llm = FakeJSON(plan_setup=verdict("free", "after"))

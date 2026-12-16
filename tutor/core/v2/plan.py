@@ -242,7 +242,8 @@ def restates_claim(d: dict, text: str) -> bool:
 
 
 # 学生が自分で計算・変形した結果を書いている言い回し
-_DID = re.compile(r"(?:計算|求め|出し|解い|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ)|になった|になりました|になったけど")
+_DID = re.compile(r"(?:計算し|求め|出し|解い|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ|て)"
+                  r"|(?:に|と)なった|(?:に|と)なりました|だった|でした|が出た|と出た|が出ました")
 
 
 def _unlatex(v) -> str:
@@ -288,6 +289,12 @@ def point_as_preimage(c: dict, text: str) -> dict:
 _AFTER_RE = re.compile(r"(に|へ)(移る|移され|写る|写され|うつる|うつされ)|移すと.{0,30}になる|像が|元の点|もとの点")
 
 
+# 移す点の行き先（像）を聞く言い回し。質問のどこにあっても、座標を移したあとの点とは読まない（「点 (2,3,5) は A によってどこに移るか」：
+# push 前の Opus の再々レビュー）。読み違えると、積が定義されない問いに「元の点は …」の計算を確かめた欄に出す
+_IMAGE_ASK = re.compile(r"(?:どこ|何|なに|どの点|どんな点)に(?:移る|移され|写る|写され|うつる|うつされ)|の行き先(?:は|を)|移すと(?:何|どこ|どんな)"
+                        r"|の像は[?？]|の像を求め")
+
+
 def _after_point(text: str, point) -> bool:
     """質問が、その座標を「移したあとの点」として書いているか。言い回しは質問のどこにあってもよい（行列入力の [[2],[3],[5]]・
     縦の pmatrix・\\left( の座標でも読めるように）。ただし、その座標を「移す点」として聞いているとき（「(2,3,5) は何に移る？」
@@ -303,7 +310,7 @@ def _after_point(text: str, point) -> bool:
         pt = None
     if pt and re.search(r"像は" + pt, flat):   # 「像は (2,3,5)」（「(2,3,5) の像は？」は像を聞いている）
         return True
-    if not _AFTER_RE.search(flat):
+    if not _AFTER_RE.search(flat) or _IMAGE_ASK.search(flat):
         return False
     return not (pt and re.search(pt + r"(?:は|が)(?:何|どこ|どんな|どの)|" + pt + r"を(?:[^。？?]{0,20}?)移す(?:と|とき)|"
                                  + pt + r"の像", flat))
@@ -586,6 +593,8 @@ SETUP_SYSTEM = """あなたは採点者です。学生の質問と、システ�
 - q_first：質問が「先に行う」と決めている変換を、質問での名前と中身で短く（「g（行列 [[2,0],[0,1]]）」「x 軸の折り返し」）。
   「f で移してから g」「f のあと g」「g∘f」「g の前に f」は、どれも f が先。質問が順を決めていなければ ""。
 - calc_first：計算が 1 番目に行った変換を、そのまま短く。
+- q_steps：質問が、その点（図形）に続けて行うと決めている変換の数。「f で移してから g で移す」「f のあと g」「g∘f で移す」は 2、
+  「A で移す」「A の表す 1 次変換」は 1。続けて行う変換を決めていない・比べるだけ（「A で移した点と B で移した点」）なら 0。
 - order：計算が 2 つ以上の変換を続けて行っているとき、その順を質問と比べる。
   "same"：q_first と calc_first が同じ変換（質問が決めた順と同じ）。
   "reversed"：q_first が、計算では後に行われている（質問が決めた順と逆）。
@@ -596,9 +605,9 @@ SETUP_SYSTEM = """あなたは採点者です。学生の質問と、システ�
   "before"：変換で移す前の点（「点 (1,2) を移すと」「(1,2) の行き先」「頂点 (0,0),(1,0),(1,1) を移す」「最初の点は (1,2)？」）。
   "after"：変換で移したあとの点（「移すと Q(−2,−3) になる」「(−2,−3) に移る点」「像が (4,1)」「点が (4,1) に来た」）。
   "unknown"：質問に無い座標、どちらとも読めない、「点」が（なし）。
-JSON {"q_first": "...", "calc_first": "...", "order": "...", "q_point": "...", "point": "..."} だけを書く。"""
+JSON {"q_first": "...", "calc_first": "...", "q_steps": 0, "order": "...", "q_point": "...", "point": "..."} だけを書く。"""
 SETUP_SCHEMA = {"type": "object", "properties": {
-    "q_first": {"type": "string"}, "calc_first": {"type": "string"},
+    "q_first": {"type": "string"}, "calc_first": {"type": "string"}, "q_steps": {"type": "integer"},
     "order": {"type": "string", "enum": ["same", "reversed", "free"]},
     "q_point": {"type": "string"},
     "point": {"type": "string", "enum": ["before", "after", "unknown"]}},
@@ -668,7 +677,11 @@ def setup_check(llm, question: str, d: dict) -> dict:
         return {"ok": False, "why": "no_verdict"}
     wrong_role = used is not None and ((as_image and point == "before") or (not as_image and point == "after"))
     wrong_order = len(steps) >= 2 and order == "reversed" and _order_matters(a)
-    return {"ok": not (wrong_role or wrong_order), "order": order, "point": point,
+    # 質問が続けて行う変換のうち、計算が一部しか行っていない（実験用の問いの確認：f のあと g の問いに、g の行列だけで
+    # 逆算した計算が説明の根拠として確かめた欄に出た。1 回）。判定が多く数えても、根拠の計算が 1 つ出なくなるだけ（合成を 1 つの行列にした計算も出なくなる）
+    q_steps = data.get("q_steps") if isinstance(data.get("q_steps"), int) else 0
+    missing = q_steps >= 2 and len(steps) < q_steps
+    return {"ok": not (wrong_role or wrong_order or missing), "order": order, "point": point, "q_steps": q_steps,
             "q_first": str(data.get("q_first") or "")[:60], "q_point": str(data.get("q_point") or "")[:60]}
 
 
