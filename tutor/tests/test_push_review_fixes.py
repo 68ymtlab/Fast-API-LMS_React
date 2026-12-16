@@ -225,7 +225,15 @@ class MorePreimageTests(unittest.TestCase):
                     "f で移し、続けて g で移すと (2,3,5) になる点", f"{M} で移したあと 90° 回すと (2,3,5) になる点",
                     "Ａで移したあとＢで移すと (2,3,5) になる点", "A_1 で移し A_2 で移すと (2,3,5) になる点", f"{M} で移して 2 倍すると (2,3,5) になる点",
                     "g∘f で (2,3,5) に移る点", "f に続いて g を施すと (2,3,5) になる点", "f のあと g を行うと (2,3,5) になる点",
-                    "BA で (2,3,5) に移る点", "A で 2 回移すと (2,3,5) になる点", "A で移したのち B で移すと (2,3,5) になる点"):
+                    "BA で (2,3,5) に移る点", "A で 2 回移すと (2,3,5) になる点", "A で移したのち B で移すと (2,3,5) になる点",
+                    # P・Q は行列の名前にもよく使う（点の名前として外すと、2 つ目の行列を見落とした：Opus のレビュー）
+                    f"{M} で移した点を P で移すと (2,3,5) になる点", f"{M} で移した点を直交行列 Q で移すと (2,3,5) になる点",
+                    f"P で移して {M} で移すと (2,3,5) になる点",
+                    f"{M} で移した点を z 軸のまわりに 90° まわすと (2,3,5) に移る点",
+                    f"{M} で移した点の x 座標と y 座標を入れ替えると (2,3,5) になる元の点",
+                    f"{M} で移した点に (1,1,1) を足すと (2,3,5) になる点", "A₁ で移し A₂ で移すと (2,3,5) になる点",
+                    f"{M} で移し、ψ で移すと (2,3,5) になる点", f"{M} で移し、f で移すと (2,3,5) になる点",
+                    "2 つの変換で (2,3,5) に移る点", "最終的に (2,3,5) に移る点"):
             with self.subTest(ask):
                 self.assertFalse(PL._plainly_one_move(ask))
 
@@ -238,7 +246,9 @@ class MorePreimageTests(unittest.TestCase):
                     f"R^2 の点で、{M} により (2,3,5) に移る点", f"\\mathbb{{R}}^2 の点で {M} で (2,3,5) に移る点",
                     f"{M}, A^T で (2,3,5) に移る点", "Ａ＝[[1,0],[0,1],[1,1]] で (2,3,5) に移る点",
                     "A：[[1,0],[0,1],[1,1]] とする。A で (2,3,5) に移る点", "行列 [[1,0],[0,1],[1,1]] を A とする。A で (2,3,5) に移る点",
-                    "A_1 = [[1,0],[0,1],[1,1]] とし、A_1 で (2,3,5) に移る点", f"{M} の表す 1 次変換で (2,3,5) に移る点は？"):
+                    "A_1 = [[1,0],[0,1],[1,1]] とし、A_1 で (2,3,5) に移る点", f"{M} の表す 1 次変換で (2,3,5) に移る点は？",
+                    f"{M} の表す 1 次変換を f とするとき、f によって (2,3,5) に移る点",
+                    f"{M} の表す 1 次変換を T とするとき、T によって (2,3,5) に移る点"):
             with self.subTest(ask):
                 self.assertTrue(PL._plainly_one_move(ask))
 
@@ -253,6 +263,23 @@ class MorePreimageTests(unittest.TestCase):
         self.assertEqual(self._match(f"さらに、{self.M} で (2,3,5) に移る点を求めよ", A), [1])     # 文の頭のつなぎの言葉
         self.assertEqual(self._match("A：[[1,0],[0,1],[1,1]] とする。A で (2,3,5) に移る点", A), [1])  # 名前を読めない書き方の同じ A
         self.assertEqual(self._match("g∘f で (2,3,5) に移る点", A), [0])
+
+    def test_rule_needs_a_single_matrix_calc_and_looks_at_the_whole_question(self):
+        A = [[1, 0], [0, 1], [1, 1]]
+        ask = f"{self.M} で (2,3,5) に移る点"
+        for args in ({"matrix": [A, [[0, -1, 0], [1, 0, 0], [0, 0, 1]]], "sequence": []},   # 行列を並べた合成の計算
+                     {"matrix": A, "sequence": ["rotate_z_90"]}):                           # 変換の列がある計算
+            with self.subTest(args):
+                d = {"tool": "transform", "args": {"point": None, "points": None, "preimage": [2, 3, 5], **args},
+                     "result": PreimageRuleAmbiguityTests.calc(A)["result"], "point_as_preimage": True}  # 結果の形だけ借りる
+                judge = PreimageRuleAmbiguityTests._Judge([{"asked": ask, "calc": 0, "skipped": False, "same": False, "part": False}])
+                self.assertEqual(PL.match(judge, ask, [{"text": ask, "kind": "compute"}], [d])["answers"], [0])
+        # 計画が短く言い直した問いに 2 つ目の変換が無くても、質問の全文にあれば使わない
+        question = f"f は {self.M} の表す変換、g は z 軸のまわりの回転。f のあと g で移すと (2,3,5) になる点は？"
+        short = "(2,3,5) に移る点"
+        judge = PreimageRuleAmbiguityTests._Judge([{"asked": short, "calc": 0, "skipped": False, "same": False, "part": False}])
+        done = [PreimageRuleAmbiguityTests.calc(A)]
+        self.assertEqual(PL.match(judge, question, [{"text": short, "kind": "compute"}], done)["answers"], [0])
         # 合成の計算（行列を並べたもの）には使わない（判定まかせ。数を比べると順の違いなどを見落とす）
         self.assertEqual(self._match(f"{self.M} で移したあと [[0,-1,0],[1,0,0],[0,0,1]] で移すと (2,3,5) になる点",
                                      [A, [[0, -1, 0], [1, 0, 0], [0, 0, 1]]]), [0])
