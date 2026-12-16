@@ -159,11 +159,17 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         # 選んだ発言が、それ自体前の発言につないで答えたもの（「じゃあ右辺を 8 にしたら？」）なら、そのときつないだ発言もつなぐ
         # （選んだ発言だけでは元の問題が無い：sel12 の m002・m017・m003 など）。多ければ、いちばん古いもの（元の問題）と新しい順
         sel = sorted(use)[-MAX_USE:]
-        order = sorted({j for i in sel for j in (i, *chains[i - 1])})
-        if len(order) > MAX_CHAIN:
-            order = order[:1] + order[-(MAX_CHAIN - 1):]
-        if len(order) > len(sel):
-            info["chain"] = [i for i in order if i not in sel]
+        traced = sorted({j for i in sel for j in chains[i - 1]} - set(sel))
+        # たどった発言の行列が、あとの発言で名前なし・別の名前の行列に決め直されていたら、たどった発言はつながない（同じ名前の
+        # 決め直しは、あとで伏せる。名前が違うと伏せられず、古い行列と新しい行列が並ぶ：r34）
+        traced = [j for j in traced if not _replaced(items[j - 1], items[j:] + [text])]
+        # 多ければ、選んだ発言は必ず残し、たどった発言はいちばん古いもの（元の問題）と新しい順に（r34）
+        room = max(0, MAX_CHAIN - len(sel))
+        if len(traced) > room:
+            traced = (traced[:1] + traced[len(traced) - room + 1:]) if room else []
+        order = sorted({*sel, *traced})
+        if traced:
+            info["chain"] = traced
         idx, parts = [], []
         for i in order:  # 古い順
             if items[i - 1] not in parts:
@@ -305,6 +311,25 @@ def _spans(text: str) -> list[tuple[int, int]]:
 _POS_AFTER = re.compile(r"\s*(?:成分|要素|番目|行目|列目)")  # 「(2,2)成分」の (2,2) は行列・ベクトルではない
 # 「2x+y=5」「x_1+x_2=3」「x_{1}-x_{2}=1」（x₁ は正規化で x1 になる：r31）
 _EQS = re.compile(r"\d*\s*[a-z](?:_?\{?\d+\}?)?\s*[-+]\s*\d*\s*[a-z](?:_?\{?\d+\}?)?[^=\n]{0,20}=\s*-?\d")
+
+
+def _replaced(part: str, later: list[str]) -> bool:
+    """part に行列・ベクトル・連立方程式があり、later のどれかが名前の無いもの・part に無い名前のもの・連立方程式を出しているか
+    （同じ名前の決め直しだけなら False：それは _mask_redefined が伏せる）。"""
+    if not _has_data(part):
+        return False
+    mine = set(_named(part))
+    for t in later:
+        norm = _norm(t)
+        named = {a: n for n, _, a, _ in _found(t)}
+        for a, b in _spans(t):
+            if _POS_AFTER.match(norm[b:]):
+                continue
+            if a not in named or named[a] not in mine:
+                return True
+        if _EQS.search(norm):
+            return True
+    return False
 
 
 def _has_data(text: str) -> bool:
