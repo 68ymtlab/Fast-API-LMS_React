@@ -39,6 +39,7 @@ from . import strict_answer as SA
 from . import qa_flow as QA
 from . import verdict as V
 from . import followup as FU
+from . import progress as PG
 from . import verify_claims as VC
 from .llm import LLM
 from .retrieval import build_context, citations, default_searcher, search, sections_for_prompt
@@ -1276,6 +1277,11 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # 説明の材料にする計算と、画面に出す計算を同じにする（hv の qa2：根拠の計算を材料にしながら画面に出さず、「下の計算を見ると」と
     # 書いた回答が 60 中 15）。問いと照合した計算のあとに、説明の根拠として残した計算を出す
     facts = _tool_facts(tools + support) + (("\n" + CLAIM_NOTE + "\n" + _tool_facts(claims)) if claims else "")
+    # 掃き出しの途中で次の一手を聞く問いは、学生がどこまで済ませたかを手順と照らし合わせて、材料の先頭に置く（progress.py。
+    # セット A の確かめで、同じ列の残りの一手を飛ばして次の列を案内した）
+    next_note = PG.next_step_note(wq, tools + support)
+    if next_note:
+        facts = next_note + "\n" + facts
     calc_md = "\n\n".join([CTL.block(t, title="この問題の計算" if len(tools) == 1 else f"この問題の計算（{i + 1}）")
                             for i, t in enumerate(tools)]
                            + [CTL.block(t, title="計算（説明の根拠）") for t in support])
@@ -1292,6 +1298,8 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     sents = [x for x in sents_all if x[0].rsplit("-", 1)[0] not in bad]
     premise_md = "\n\n".join(dict.fromkeys(bad.values()))
     info: dict = {"premise_excluded": sorted(bad)}
+    if next_note:
+        info["next_step"] = next_note
     ctx.debug["qa"] = info
     with ctx.timer("qa_subs"):
         subs = QA.sub_questions(ctx.llm, wq, asks, uncovered=PL.uncovered(plan) if plan_job is not None else None)
