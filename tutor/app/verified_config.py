@@ -62,7 +62,7 @@ def differences(model: str, env: Mapping[str, str] | None = None) -> list[str]:
         raw = env.get(key)
         if _READ[key](raw) != want:
             # 書いていない → コードの既定。空で書いた → 「（空）」（THINK_ANSWER の空は既定の nonfull ではなく、考えさせない）
-            shown = _DEFAULT[key] if raw is None else (raw if raw else "（空）")
+            shown = _DEFAULT[key] if raw is None else (raw if raw.strip() else ("（空白）" if raw else "（空）"))
             out.append(f"{key}={shown}（監査したときは {want}）")
     for key, (ok, want) in _SWITCHES.items():
         if not ok(env.get(key)):

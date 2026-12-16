@@ -116,6 +116,8 @@ class VerifiedConfigReadingTests(unittest.TestCase):
         unset = {k: v for k, v in self.OK.items() if k != "TUTOR_THINK_ANSWER"}
         self.assertEqual(VC.differences(model, {**unset, "TUTOR_UNITS_FILE": __file__}),
                          ["TUTOR_THINK_ANSWER=nonfull（監査したときは all）"])
+        self.assertEqual(VC.differences(model, {**self.OK, "TUTOR_FLOW": "  ", "TUTOR_UNITS_FILE": __file__}),
+                         ["TUTOR_FLOW=（空白）（監査したときは qa）"])
         self.assertIn("TUTOR_V2_RETRIEVER=（空）（監査したときは units）",
                       VC.differences(model, {**self.OK, "TUTOR_V2_RETRIEVER": "", "TUTOR_UNITS_FILE": __file__}))
 
@@ -167,6 +169,11 @@ class ConfirmMatrixFixTests(unittest.TestCase):
                 mock.patch.object(T, "_route_text", side_effect=AssertionError("new question")):
             T.handle_turn(state, {"text": "A = [[2,1],[1,1]]、"}, deps(FakeLLM()))
         self.assertEqual((seen["p"].method_hint, seen["p"].matrices), ("cofactor", {"A": [["2", "1"], ["1", "1"]]}))
+        # 操作が変わったら（入力欄で別の操作を選んだ）、前の操作の方法は引き継がない
+        state["pending"]["problem"]["operation"] = "det"
+        with mock.patch.object(T.CF, "from_problem", side_effect=lambda ctx, p, *a, **k: seen.update(p=p)):
+            T.CF.from_grid(mock.MagicMock(state=state, debug={}), {"name": "A", "rows": [["2", "1"], ["1", "1"]], "operation": "inverse"}, "")
+        self.assertIsNone(seen["p"].method_hint)
 
 
 class OfftopicRescuePairTests(unittest.TestCase):
@@ -207,20 +214,44 @@ class MorePreimageTests(unittest.TestCase):
         done = [PreimageRuleAmbiguityTests.calc([[1, 0], [0, 1], [1, 1]])]
         self.assertEqual(PL.match(judge, ask, [{"text": ask, "kind": "compute"}], done)["answers"], [0])
 
+    ONE = {"args": {"matrix": [[1, 0], [0, 1], [1, 1]], "sequence": [], "preimage": [2, 3, 5]}}
+    TWO = {"args": {"matrix": [[[1, 0], [0, 1], [1, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]]], "sequence": [], "preimage": [2, 3, 5]}}
+    M = "A = [[1,0],[0,1],[1,1]]"
+
     def test_more_ways_of_saying_a_second_move(self):
-        for ask in ("A = [[1,0],[0,1],[1,1]] で移したあと B で移すと (2,3,5) になる点",
-                    "A = [[1,0],[0,1],[1,1]] で移し、続けて B で移すと (2,3,5) になる点",
-                    "A = [[1,0],[0,1],[1,1]] で移してさらに回転すると (2,3,5) になる点"):
+        # 問いが言う変換の数が、計算の変換（行列 1 つ）より多い
+        M = self.M
+        for ask in (f"{M} で移したあと B で移すと (2,3,5) になる点", f"{M} で移し、続けて B で移すと (2,3,5) になる点",
+                    f"{M} で移してさらに回転すると (2,3,5) になる点", f"{M} で移したあと [[0,-1,0],[1,0,0],[0,0,1]] で移すと (2,3,5) になる点",
+                    "f で移し、続けて g で移すと (2,3,5) になる点", f"{M} で移したあと 90° 回すと (2,3,5) になる点",
+                    "Ａで移したあとＢで移すと (2,3,5) になる点", "A_1 で移し A_2 で移すと (2,3,5) になる点", f"{M} で移して 2倍すると (2,3,5) になる点"):
             with self.subTest(ask):
-                self.assertTrue(PL._more_moves(ask))
+                self.assertTrue(PL._more_moves(ask, self.ONE))
         # 変換 1 回だけの言い方は拾わない（拾うと、この決まりを入れた元の誤り（別の量と判定）に戻る：Opus の再レビュー）
-        for ask in ("A = [[1,0],[0,1],[1,1]] で移した後の点が (2,3,5) になる元の点を求めよ",
-                    "A = [[1,0],[0,1],[1,1]] による変換後の点が (2,3,5) となる元の点",
-                    "次に、A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点を求めよ",
-                    "A = [[1,0],[0,1],[1,1]] で点 P が (2,3,5) に移るとき P を求めよ",
-                    "A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点を最後まで求めて"):
+        for ask in (f"{M} で移した後の点が (2,3,5) になる元の点を求めよ", f"{M} による変換後の点が (2,3,5) となる元の点",
+                    f"次に、{M} で (2,3,5) に移る点を求めよ", f"{M} で点 P が (2,3,5) に移るとき P を求めよ",
+                    f"{M} の表す1次変換 T で (2,3,5) に移る点", f"R^2 の点で、{M} により (2,3,5) に移る点",
+                    f"\\mathbb{{R}}^2 の点で {M} で (2,3,5) に移る点", f"{M}, A^T で (2,3,5) に移る点", "Ａ＝[[1,0],[0,1],[1,1]] で (2,3,5) に移る点",
+                    f"{M} で (2,3,5) に移る点を最後まで求めて"):
             with self.subTest(ask):
-                self.assertFalse(PL._more_moves(ask))
+                self.assertFalse(PL._more_moves(ask, self.ONE))
+
+    def test_composite_calc_covers_two_moves(self):
+        # 2 つの行列を並べた合成の計算は、2 回の変換の問いに使える（行列だけとみなして外していた：Opus の再レビュー）
+        for ask in (f"{self.M} で移したあと [[0,-1,0],[1,0,0],[0,0,1]] で移すと (2,3,5) になる点", "f で移し、続けて g で移すと (2,3,5) になる点"):
+            with self.subTest(ask):
+                self.assertFalse(PL._more_moves(ask, self.TWO))
+
+    def _match(self, ask, calc_matrix):
+        judge = PreimageRuleAmbiguityTests._Judge([{"asked": ask, "calc": 0, "skipped": False, "same": False, "part": False}])
+        return PL.match(judge, ask, [{"text": ask, "kind": "compute"}], [PreimageRuleAmbiguityTests.calc(calc_matrix)])["answers"]
+
+    def test_rule_through_match(self):
+        A = [[1, 0], [0, 1], [1, 1]]
+        self.assertEqual(self._match(f"{self.M} の表す1次変換 T で (2,3,5) に移る点", A), [1])  # 1 次変換の名前 T は 2 つ目の行列ではない
+        self.assertEqual(self._match("f で移し、続けて g で移すと (2,3,5) になる点", A), [0])   # 行列 1 つの計算は合成の答えにしない
+        self.assertEqual(self._match(f"{self.M} で移したあと [[0,-1,0],[1,0,0],[0,0,1]] で移すと (2,3,5) になる点",
+                                     [A, [[0, -1, 0], [1, 0, 0], [0, 0, 1]]]), [1])         # 合成の計算なら使う
 
     def test_one_move_wording_still_uses_the_preimage_rule(self):
         ask = "A = [[1,0],[0,1],[1,1]] で移した後の点が (2,3,5) になる元の点を求めよ"

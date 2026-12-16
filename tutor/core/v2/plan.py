@@ -434,8 +434,8 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
     for k, a in enumerate(comp):
         if ans[k] == 0:
             js = [j for j, d in enumerate(done) if d.get("point_as_preimage") and asks_preimage_of(a["text"], d)
-                  # 問いが回転・対称などの変換も言っているのに、計算が行列だけ（変換の列が空）なら別の量（Opus のレビュー）
-                  and not (_more_moves(a["text"]) and not (d.get("args") or {}).get("sequence"))]
+                  # 問いが言う変換の数が、計算が行った変換の数より多ければ別の量（回転のあとの点を、行列だけで計算した：Opus のレビュー）
+                  and not _more_moves(a["text"], d)]
             c = checks[k] if k < len(checks) else {}
             if len(js) == 1 and not (c.get("calc") == js[0] + 1 and c.get("skipped") is True) and js[0] + 1 not in ans:
                 ans[k] = js[0] + 1
@@ -452,16 +452,43 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
     return {"answers": ans, "checks": checks, "skipped": skipped, "other": other}
 
 
-# 行列のほかの変換の言葉。「あと」「後」「次に」だけでは拾わない（「移した後の点」「変換後の点」は変換 1 回：Opus の再レビュー）
-_MORE_MOVES = re.compile(r"回転|対称|反転|折り返|拡大(?!係数)|縮小|射影|せん断|ずら|合成")
-# 行列の名前（大文字 1 文字）。E（単位行列）・O（零行列）・P・Q（点の名前）は数えない
-_MATRIX_NAME = re.compile(r"(?<![A-Za-z])([A-DF-NRS-Z])(?![A-Za-z])")
+# 問いが言う変換の数と、計算が行った変換の数を比べる（言い回しの決め打ちだけで「2 回目の変換」を見分けると、
+# 「移した後の点」まで拾って決まりが効かず、また「f で移し g で移す」を取りこぼした：Opus の再レビュー 2 回）。
+# 変換の種類の言葉（種類ごとに 1 つと数える）
+_MOVE_KINDS = [re.compile(x) for x in (r"回転|回す", r"対称|反転|折り返|鏡映", r"拡大(?!係数)|縮小|\d+倍", r"射影",
+                                         r"せん断", r"ずら|平行移動")]
+# 2 回以上の変換を言う言葉
+_SEVERAL = re.compile(r"合成|続け|さらに|それから|してから")
+# 行列の名前で移す（「B で」「A により」「A をかけ」）。名前の後ろの _1・' も名前のうち。数えないもの：E・O（単位・零行列）、
+# 点の名前（「点 X」）、1 次変換・写像の名前（「1 次変換 T で」）、指数の字（A^T、R^2 の R）
+_MOVE_BY_NAME = re.compile(r"(?<![A-Za-z^{\\])(?<!点)(?<!変換)(?<!写像)([A-DF-NP-Z](?:_\{?\d+\}?|')?)(?![A-Za-z^])\s*(?:で|により|による|を(?:かけ|掛け|作用))")
+# 関数の名前で移す（「f で移し、続けて g で」）
+_MOVE_BY_FUNC = re.compile(r"(?<![A-Za-z\\])([fgh])(?![A-Za-z])\s*(?:で|により|による)")
 
 
-def _more_moves(text: str) -> bool:
-    """問いが、行列 1 つで移す以外の変換も言っているか（回転などの言葉、または 2 つ目の行列「移したあと B で」）。"""
-    t = _flat(text)
-    return bool(_MORE_MOVES.search(t)) or len(set(_MATRIX_NAME.findall(t))) >= 2
+def _moves_in_question(text: str) -> int:
+    from calc.parse_text import normalize_text, scan
+
+    t = normalize_text(text or "")
+    found = scan(t).matrices
+    # 名前の付いた行列（「A = [[…]]」）と移すのに使った名前（「B で」）を合わせ、名前の無い行列はそれぞれ 1 つと数える
+    flat = re.sub(r"\s+", "", t)   # 「1 次変換 T で」「点 X で」の空白で、除く条件を外さない
+    names = {m.name for m in found if m.name} | set(_MOVE_BY_NAME.findall(flat))
+    mats = max(len(names) + sum(1 for m in found if not m.name), len(set(_MOVE_BY_FUNC.findall(flat))))
+    n = mats + sum(1 for k in _MOVE_KINDS if k.search(t))
+    return max(n, 2) if _SEVERAL.search(t) else n
+
+
+def _moves_in_calc(d: dict) -> int:
+    args = d.get("args") or {}
+    m = args.get("matrix")
+    many = isinstance(m, list) and m and isinstance(m[0], list) and m[0] and isinstance(m[0][0], list)
+    return len(args.get("sequence") or []) + (len(m) if many else (1 if m else 0))
+
+
+def _more_moves(text: str, d: dict) -> bool:
+    """問いが、計算が行った変換（行列・変換の列）より多くの変換を言っているか。"""
+    return _moves_in_question(text) > _moves_in_calc(d)
 
 
 def asks_preimage_of(ask: str, d: dict) -> bool:
