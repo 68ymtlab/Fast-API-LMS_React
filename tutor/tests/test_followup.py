@@ -127,10 +127,10 @@ class RewriteTests(unittest.TestCase):
                   "asked": _j("じゃあ A = [[2,1],[1,1]] だったら？", "A = [[1,2],[3,4]] の行列式は？")},
                  {"role": "assistant", "text": "1 です。"}]
         q, info, _ = self._rw({"use": [2]}, text="その逆行列は？", hist=hist)
-        # 選んだ発言がつないでいた前の発言もつなぐ（連鎖）。決め直す前の A は伏せる（sel12）
-        self.assertEqual(q, _j("その逆行列は？", "A = （決め直す前の行列） の行列式は？", "じゃあ A = [[2,1],[1,1]] だったら？"))
+        # 選んだ発言に行列があれば、たどらない（r35）
+        self.assertEqual(q, _j("その逆行列は？", "じゃあ A = [[2,1],[1,1]] だったら？"))
         self.assertNotIn("[[1,2],[3,4]]", q)
-        self.assertEqual(info["chain"], [1])
+        self.assertNotIn("chain", info)
 
     def test_chain_of_follow_ups_carries_the_original_problem(self):
         # 「じゃあ右辺を 9 にしたら？」→「そのとき z は？」：選んだ発言がつないでいた元の問題もつなぐ（sel12 の m002・m017）
@@ -147,12 +147,16 @@ class RewriteTests(unittest.TestCase):
         for n in range(2, 7):
             said = f"続き{n}"
             hist += [{"role": "user", "text": said, "asked": _j(said, *prev)}, {"role": "assistant", "text": "…"}]
-            prev = [orig, *[*prev[1:], said][-2:]]  # つなぐ側も、いちばん古いもの（元の問題）を残す
-        q, _, _ = self._rw({"use": [6]}, text="で？", hist=hist)
-        self.assertEqual(q.split(FU.SEP, 1)[1].split("\n")[0], orig)
-        self.assertEqual(len(q.split(FU.SEP, 1)[1].split("\n")), FU.MAX_CHAIN)
-        q, _, _ = self._rw({"use": [5, 6]}, text="で？", hist=hist)  # 5 つ以上になっても、元の問題は残す
-        self.assertEqual(q.split(FU.SEP, 1)[1].split("\n"), [orig, "続き4", "続き5", "続き6"])
+            prev = [*prev, said]
+        q, info, _ = self._rw({"use": [4]}, text="で？", hist=hist)  # 収まれば、元の問題から順にすべて
+        self.assertEqual(q.split(FU.SEP, 1)[1].split("\n"), [orig, "続き2", "続き3", "続き4"])
+        q, info, _ = self._rw({"use": [6]}, text="で？", hist=hist)  # 長すぎれば、たどらない（間を切らない：r35）
+        self.assertEqual(q, _j("で？", "続き6"))
+        q, info, _ = self._rw({"use": [5, 6]}, text="で？", hist=hist)  # 複数を選んだら、たどらない（r35）
+        self.assertEqual(q, _j("で？", "続き5", "続き6"))
+        q, info, _ = self._rw({"use": [2, 3]}, text="で？", hist=hist)
+        self.assertEqual(q, _j("で？", "続き2", "続き3"))
+        self.assertNotIn("chain", info)
 
     def test_traced_messages_replaced_by_other_data_are_not_joined(self):
         # たどった発言の行列が、あとで名前なし・別の名前の行列に変わっていたら、たどった発言はつながない（r34）
@@ -163,27 +167,33 @@ class RewriteTests(unittest.TestCase):
             q, info, _ = self._rw({"use": [2]}, text="その逆行列は？", hist=hist)
             self.assertEqual(q, _j("その逆行列は？", new), old)
             self.assertNotIn("chain", info)
-        # 同じ名前の決め直しなら、たどって伏せる。データの無い続きならそのままたどる
-        old, new = "A=[[2,7],[1,8]], b=(4,9) のとき Ax=b を解いて", "じゃあ b=(8,6) なら？"
-        hist = _h((old, "…")) + [{"role": "user", "text": new, "asked": _j(new, old)}, {"role": "assistant", "text": "…"}]
-        q, _, _ = self._rw({"use": [2]}, text="そのとき x は？", hist=hist)
-        self.assertIn("A=[[2,7],[1,8]]", q)
-        self.assertNotIn("(4,9)", q)
+        # データの無い続きの先で、別の名前の行列に変わっていたら、たどらない
+        old, mid = "A=[[2,7],[1,8]] の行列式は？", "じゃあトレースは？"
+        hist = _h((old, "…")) + [{"role": "user", "text": mid, "asked": _j(mid, old)}, {"role": "assistant", "text": "…"}]
+        hist += _h(("B=[[6,1],[5,3]] は？", "…"))
+        q, info, _ = self._rw({"use": [2]}, text="なんで？", hist=hist)
+        self.assertEqual(q, _j("なんで？", mid))
+        self.assertNotIn("chain", info)
 
-    def test_chain_cap_keeps_the_chosen_messages(self):
-        # 多いときに切るのは、たどった発言だけ。選んだ発言は残す（r34）
+    def test_chain_needs_a_single_choice_without_data(self):
+        # 複数を選んだとき、選んだ発言・今の発言に行列があるときは、たどらない（r35）
+        p1, p2, p3 = "A=[[2,7],[1,8]] の行列式は？", "A=[[6,1],[5,3]] の行列式は？", "じゃあ逆行列は？"
+        hist = _h((p1, "…"), (p2, "…")) + [{"role": "user", "text": p3, "asked": _j(p3, p2)}, {"role": "assistant", "text": "…"}]
+        q, info, _ = self._rw({"use": [1, 3]}, text="最初の A でも逆行列を求めて", hist=hist)
+        self.assertNotIn("[[6,1],[5,3]]", q)
+        self.assertNotIn("chain", info)
+        q, info, _ = self._rw({"use": [3]}, text="じゃあ A=[[4,9],[1,3]] だったら？", hist=hist)
+        self.assertNotIn("chain", info)
+        q, info, _ = self._rw({"use": [3]}, text="なんで？", hist=hist)  # 1 つでデータが無ければたどる
+        self.assertEqual(info["chain"], [2])
+
+    def test_chain_matches_whole_lines_only(self):
+        # 短い発言（「2」）が、つないだ文の行列の中に当たってたどられない（r35）
         p1 = "A=[[2,7],[1,8]] の行列式は？"
-        hist = _h((p1, "…"))
-        hist += [{"role": "user", "text": "じゃあトレースは？", "asked": _j("じゃあトレースは？", p1)}, {"role": "assistant", "text": "…"}]
-        hist += _h(("固有値は？", "…"), ("その対角成分の和は？", "…"))
-        hist += [{"role": "user", "text": "じゃあ階数は？", "asked": _j("じゃあ階数は？", "固有値は？", "その対角成分の和は？")},
-                 {"role": "assistant", "text": "…"}]
-        q, info, _ = self._rw({"use": [2, 5]}, text="それぞれの逆行列は？", hist=hist)
-        joined = q.split(FU.SEP, 1)[1].split("\n")
-        self.assertIn("じゃあトレースは？", joined)
-        self.assertIn("じゃあ階数は？", joined)
-        self.assertEqual(len(joined), FU.MAX_CHAIN)
-        self.assertEqual(joined[0], p1)
+        hist = _h(("2", "…"), (p1, "…")) + [{"role": "user", "text": "じゃあトレースは？", "asked": _j("じゃあトレースは？", p1)},
+                                           {"role": "assistant", "text": "…"}]
+        q, info, _ = self._rw({"use": [3]}, text="なんで？", hist=hist)
+        self.assertEqual(info["chain"], [2])
 
     def test_redefinition_in_unselected_later_message_masks(self):
         # 選ばなかったあとの発言で A が決め直されていたら、選んだ発言の古い A は伏せる（sel12 の m021）

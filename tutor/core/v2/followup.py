@@ -104,7 +104,8 @@ def _listing(history: list[dict], check_q: str = "", turns: int = TURNS,
             else:
                 block = asked.split(SEP, 1)[1] if SEP in asked else ""
                 if chains is not None:
-                    chains.append([n + 1 for n, it in enumerate(items) if block and not it.startswith(CQ_PART) and it in block])
+                    lines_in = set(block.split("\n"))  # 行ごとに丸ごと一致したものだけ（短い「2」が行列の中に当たらない：r35）
+                    chains.append([n + 1 for n, it in enumerate(items) if not it.startswith(CQ_PART) and it in lines_in])
                 items.append(str(h.get("text")).strip())
                 lines.append(f"[{len(items)}] 学生: {said}")
                 continue
@@ -159,14 +160,17 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         # 選んだ発言が、それ自体前の発言につないで答えたもの（「じゃあ右辺を 8 にしたら？」）なら、そのときつないだ発言もつなぐ
         # （選んだ発言だけでは元の問題が無い：sel12 の m002・m017・m003 など）。多ければ、いちばん古いもの（元の問題）と新しい順
         sel = sorted(use)[-MAX_USE:]
-        traced = sorted({j for i in sel for j in chains[i - 1]} - set(sel))
-        # たどった発言の行列が、あとの発言で名前なし・別の名前の行列に決め直されていたら、たどった発言はつながない（同じ名前の
-        # 決め直しは、あとで伏せる。名前が違うと伏せられず、古い行列と新しい行列が並ぶ：r34）
-        traced = [j for j in traced if not _replaced(items[j - 1], items[j:] + [text])]
-        # 多ければ、選んだ発言は必ず残し、たどった発言はいちばん古いもの（元の問題）と新しい順に（r34）
-        room = max(0, MAX_CHAIN - len(sel))
-        if len(traced) > room:
-            traced = (traced[:1] + traced[len(traced) - room + 1:]) if room else []
+        traced: list[int] = []
+        # たどるのは、選んだ発言が 1 つで、それにも今の発言にも行列などが無いときだけ（「じゃあ右辺を 8 にしたら？」→「そのとき
+        # z は？」）。複数を選んだとき・データのある発言は、ほかの行列を押しのける・並べる道になる（r35）
+        if len(sel) == 1 and not _has_data(items[sel[0] - 1]) and not _has_data(text):
+            traced = list(chains[sel[0] - 1])
+            # たどった発言の行列が、あとの発言で名前なし・別の名前の行列に決め直されていたら、そこまででやめる（r34）
+            if any(_replaced(items[j - 1], items[j:] + [text]) for j in traced):
+                traced = []
+            # 長すぎれば、たどらない（間を切ると、積み重ねた変更の一部が落ちて別の問題になる：r35）
+            if len(traced) + 1 > MAX_CHAIN:
+                traced = []
         order = sorted({*sel, *traced})
         if traced:
             info["chain"] = traced
