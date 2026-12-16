@@ -228,6 +228,37 @@ class RewriteTests(unittest.TestCase):
         q, _, _ = self._rw({"use": [1]}, text="これの逆行列は？", hist=hist)  # 新しい行列が無ければ、そのまま
         self.assertIn("pmatrix", q)
 
+    def test_check_question_part_masks_every_matrix_and_vector(self):
+        # 確かめの問題の行は、あとに行列・ベクトルが 1 つでもあれば、名前の有無を問わずすべて伏せる。(A|b)・太字のベクトルは
+        # 名前つきに読めない（r27）
+        def cq(body):
+            j = "合ってる？" + FU.SEP_CQ + body
+            return [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
+        ab = "$$(A\\,|\\,\\boldsymbol{b}) = \\begin{pmatrix}2 & 7 & 4\\\\ 1 & 8 & 9\\end{pmatrix}$$ の連立方程式を解いてください。"
+        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=cq(ab))
+        self.assertNotIn("pmatrix", q)
+        inner = ("$$\\boldsymbol{a} = \\begin{pmatrix}4\\\\ 9\\end{pmatrix},\\quad \\boldsymbol{b} = \\begin{pmatrix}7\\\\ 6"
+                 "\\end{pmatrix}$$ の内積を求めてください。")
+        q, _, _ = self._rw({"use": [1]}, text="b=(8,6) だったら？", hist=cq(inner))
+        self.assertNotIn("pmatrix", q)
+        q, _, _ = self._rw({"use": [1]}, text="[[6,1],[5,3]] ならどう？", hist=cq(ab))  # 名前の無い新しい行列でも
+        self.assertNotIn("pmatrix", q)
+        # 新しい行列が、あとに選んだ学生の発言にあっても伏せる。伏せた所の外に数が残る行（$B^{-1}$）は外す
+        inv = "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $B^{-1}$ を求めてください。"
+        hist = cq(inv) + [{"role": "user", "text": "A=[[6,1],[5,3]] だったら？"}, {"role": "assistant", "text": "…"}]
+        q, _, _ = self._rw({"use": [1, 2]}, text="じゃあその行列式は？", hist=hist)
+        self.assertEqual(q, _j("じゃあその行列式は？", "A=[[6,1],[5,3]] だったら？"))
+
+    def test_named_answers_after_separators_are_dropped(self):
+        # 「は、v=」「: v=」「→ B=」と、名前つきのものが残る「ですか」「かな」も外す（r27）
+        for said in ("A=[[2,7],[1,8]] の固有ベクトルは、v=(7,-1)？", "A=[[2,7],[1,8]] の固有ベクトル: v=(7,-1)?",
+                     "A=[[2,7],[1,8]] の逆行列 → B=[[8,-7],[-1,2]] ？", "A=[[2,7],[1,8]] の固有ベクトル v=(7,-1) ですか",
+                     "A=[[2,7],[1,8]], b=(4,9) で Ax=b の解、x=(8,6) かな"):
+            q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=_h((said, "…")))
+            self.assertIsNone(q, said)
+        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=_h(("A=[[2,7],[1,8]]、b=(4,9) のとき Ax=b を解いて", "…")))
+        self.assertIsNotNone(q)
+
     def test_answer_like_message_with_check_question_and_others_is_not_joined(self):
         # 答えに見える言葉のある発言で [0] とほかの番号が一緒に返ったら、つながない。確かめの問題だけにすると「何ですか」の
         # 問いが確かめの問題の行列で答えられ（r25）、元の問題だけにすると答えが元の問題で判定される（r24）
@@ -322,6 +353,8 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(FU.lead_line(long2).count("$$") % 2, 0)  # $$…$$ の途中でも切らない
         long3 = _j("なんで？", FU.CQ_PART + "$$B=\\begin{pmatrix}" + "1&0&2\\\\" * 12 + "\\end{pmatrix}$$ の階数を求めてください。")
         self.assertIn("（式） の階数を求めてください", FU.lead_line(long3))  # 長い式で中身が空にならない（r26）
+        long4 = _j("なんで？", "$A=" + "\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}" * 4 + "$ の行列式を求めてください。")
+        self.assertIn("（式） の行列式を求めてください", FU.lead_line(long4))  # インラインの長い $…$ も（r27）
 
 
     def test_only_check_question_only_joins_are_offered_as_joined(self):

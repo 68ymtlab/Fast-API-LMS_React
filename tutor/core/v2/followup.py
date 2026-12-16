@@ -147,16 +147,26 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         # 選んだ発言の名前つきの行列が、あとの発言（今の発言も）で別の行列に決め直されていたら、その行列の中身を伏せる（同じ
         # 名前の行列が 2 つ入ると、後ろの段がどちらを使うか決まらない：r22。発言ごと外すと「じゃあ A=… だったら？」で何を
         # 求めるかが消える）
-        # 確かめの問題の行は、今の発言に名前つきの行列・ベクトルがあれば中身をすべて伏せる。確かめの問題は A を B と呼びかえる
-        # ので、名前では決め直しが見つからない（r26）
-        now_named = bool(_named(text))
-        masked = [_mask_all(p) if now_named and p.startswith(CQ_PART) else _mask_redefined(p, parts[k + 1:] + [text])
-                  for k, p in enumerate(parts)]
-        if masked != parts:
-            info["redefined"] = sum(a != b for a, b in zip(masked, parts, strict=True))
-        # 伏せた発言に学生の結果（「-2 になった」）があれば、その発言はつながない。伏せたあとは、その結果が新しい行列についての
-        # ものに読める（r23）
-        parts = [m for m, p in zip(masked, parts, strict=True) if m == p or not _claims(m)]
+        # 確かめの問題の行は、あとの発言（今の発言も）に行列・ベクトルが 1 つでもあれば、名前に関係なく中身をすべて伏せ、
+        # 伏せた所の外に数が残れば外す。確かめの問題は A を B と呼びかえ、(A|b)・太字のベクトルは名前つきに読めないので、名前
+        # では決め直しが見つからない（r26・r27）
+        kept, changed = [], 0
+        for k, p in enumerate(parts):
+            later = parts[k + 1:] + [text]
+            if p.startswith(CQ_PART) and any(_spans(t) for t in later):
+                m = _mask_all(p)
+                ok = not re.search(r"\d", m) and not _claims(m)
+            else:
+                m = _mask_redefined(p, later)
+                # 伏せた発言に学生の結果（「-2 になった」）があれば、その発言はつながない。伏せたあとは、その結果が新しい行列に
+                # ついてのものに読める（r23）
+                ok = m == p or not _claims(m)
+            changed += m != p
+            if ok:
+                kept.append(m)
+        if changed:
+            info["redefined"] = changed
+        parts = kept
         if not parts:
             return None
     q = text.strip() + SEP + "\n".join(parts)
@@ -172,7 +182,8 @@ _ANSWERISH = re.compile(r"合って|あって|正し|ですか|でしょうか|�
 _WORK = re.compile(r"(?:に|と)(?:なった|なりました)|(?:計算し|求め|解い|出し|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ)"
                    r"|(?:が|と)出た|が出ました|でした|だった")  # plan._DID と同じ範囲
 _CLAIM = re.compile(r"思|合って|あって|正し|だよね|でいい|で大丈夫|でOK")
-_ANSWER_SLOT = re.compile(r"(?:は|が|って|で)\s*[A-Za-z](?:_?\w)?\s*=\s*$")  # 「は v=」のあとの中身は、学生の答え
+# 「は v=」「は、v=」「: v=」「→ v=」のあとの中身は、学生の答え（「A=…、B=… のとき」の区切りは含めない）
+_ANSWER_SLOT = re.compile(r"(?:(?:は|が|って)\s*[、，,]?|[:：→]|で)\s*[A-Za-z](?:_?\w)?\s*=\s*$")
 _CHOICE_ID = re.compile(r"[a-z][a-z0-9]*(?:[_:][\w.\-]+)+")  # more_detail・op:det など（「_」か「:」を含む）
 
 
@@ -192,8 +203,10 @@ def _claims(part: str) -> bool:
         return True
     # 名前を付けた答え（「固有ベクトルは v=(1,-1)？」「逆行列は B=[[…]] かな」）：伏せずに残った名前つきの行列・ベクトルが
     # 「は」「が」「って」のすぐあとにあれば外す（r26）。「A=…, B=… のとき AB は？」のように条件として並べたものは残す
+    # 名前つきのものが残っていて「ですか」「かな」などで問い返す発言も外す（「固有ベクトル v=(…) ですか」：r27）
     norm = _norm(part)
-    return any(_ANSWER_SLOT.search(norm[:a]) for _, _, a, _ in _found(part))
+    found = _found(part)
+    return any(_ANSWER_SLOT.search(norm[:a]) for _, _, a, _ in found) or bool(found and _ANSWERISH.search(part))
 
 
 def _cq_body(check_q: str) -> str:
@@ -247,14 +260,31 @@ def _named(text: str) -> dict[str, tuple[str, ...]]:
 _OLD = "（決め直す前の行列）"
 
 
+def _spans(text: str) -> list[tuple[int, int]]:
+    """行列・ベクトルの位置（名前の有無を問わない。正規化した文の上）。"""
+    norm = _norm(text)
+    try:
+        from calc.parse_text import scan
+
+        sc = scan(norm)
+        out = [(m.start, m.end) for m in sc.matrices] + [(v.start, v.end) for v in sc.vectors]
+    except Exception:  # noqa: BLE001
+        out = []
+    for m in _VEC1.finditer(norm):
+        a = m.start() + m.group(0).index("[")
+        if not any(x < m.end() and a < y for x, y in out):
+            out.append((a, m.end()))
+    return out
+
+
 def _mask_all(part: str) -> str:
-    """part の名前つきの行列・ベクトルの中身をすべて伏せる（位置の扱いは _mask_redefined と同じ）。"""
-    found = _found(part)
-    if not found:
+    """part の行列・ベクトルの中身を、名前の有無を問わずすべて伏せる（位置の扱いは _mask_redefined と同じ）。"""
+    spans = _spans(part)
+    if not spans:
         return part
     norm = _norm(part)
     out = part if len(norm) == len(part) else norm
-    for _, _, a, b in sorted(found, key=lambda f: f[2], reverse=True):
+    for a, b in sorted(spans, reverse=True):
         out = out[:a] + _OLD + out[b:]
     return out
 
@@ -290,7 +320,7 @@ def lead_line(question: str, check: bool = False) -> str:
     prev = question.split(SEP, 1)[1].replace(SEP_CQ, "\n確かめの問題: ")
     prev = " ／ ".join(_one(x) for x in prev.split("\n") if x.strip())
     if len(prev) > 120:
-        prev = re.sub(r"\$\$.*?\$\$", "（式）", prev)  # 長い式で 1 行が空にならないように（r26）
+        prev = re.sub(r"\$\$.*?\$\$|\$[^$]{30,}?\$", "（式）", prev)  # 長い式で 1 行が空にならないように（r26・r27）
     if len(prev) > 120:
         prev = prev[:120]
         if prev.count("$$") % 2:  # 数式の途中で切らない（$$…$$ も）
