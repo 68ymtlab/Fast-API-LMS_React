@@ -151,7 +151,8 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         # の問題は A を B と呼びかえ値も変えるので、別の問題・新しい値と並ぶと、どれで答えるか決まらない。言い回しで見分けて
         # 伏せる作りは、直すたびに別の言い方で抜けた（r26〜r30）。つながなければ、前の動き（今の発言だけ）に戻る
         others = [p for p in parts if not p.startswith(CQ_PART)]
-        if len(others) < len(parts) and any(_has_data(t) for t in [*others, text]):
+        # 確かめの問題の行が 2 つ以上なら、値の違う問題が並ぶのでつながない（r31）
+        if len(parts) - len(others) > 1 or (len(others) < len(parts) and any(_has_data(t) for t in [*others, text])):
             info["rejected"] = "check_question_with_data"
             return None
         kept, changed = [], 0
@@ -276,7 +277,8 @@ def _spans(text: str) -> list[tuple[int, int]]:
 
 
 _POS_AFTER = re.compile(r"\s*(?:成分|要素|番目|行目|列目)")  # 「(2,2)成分」の (2,2) は行列・ベクトルではない
-_EQS = re.compile(r"\d*\s*[a-z]\s*[-+]\s*\d*\s*[a-z][^=\n]{0,20}=\s*-?\d")  # 「2x+y=5」
+# 「2x+y=5」「x_1+x_2=3」「x_{1}-x_{2}=1」（x₁ は正規化で x1 になる：r31）
+_EQS = re.compile(r"\d*\s*[a-z](?:_?\{?\d+\}?)?\s*[-+]\s*\d*\s*[a-z](?:_?\{?\d+\}?)?[^=\n]{0,20}=\s*-?\d")
 
 
 def _has_data(text: str) -> bool:

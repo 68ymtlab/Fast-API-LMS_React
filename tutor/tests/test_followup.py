@@ -241,6 +241,16 @@ class RewriteTests(unittest.TestCase):
         later = det + _h(("A=[[6,1],[5,3]] だったら？", "…"))
         q, _, _ = self._rw({"use": [1, 2]}, text="じゃあその行列式は？", hist=later)
         self.assertIsNone(q)
+        # 確かめの問題の行が 2 つなら、つながない（r31）
+        ab2 = cq("$$(A\\,|\\,\\boldsymbol{b}) = \\begin{pmatrix}6 & 1 & 2\\\\ 5 & 3 & 4\\end{pmatrix}$$ を解いてください。", "-2 ですか？")
+        q, info, _ = self._rw({"use": [1, 2]}, text="なんでそうなるの？", hist=ab + ab2)
+        self.assertIsNone(q)
+        self.assertEqual(info["rejected"], "check_question_with_data")
+        # 添字つきの連立方程式も新しいデータ（r31）
+        for text in ("じゃあ x_1+x_2=3, x_1-x_2=1 だったら？", "じゃあ x₁+x₂=3, x₁−x₂=1 だったら？",
+                     "じゃあ $x_{1}+x_{2}=3,\\ x_{1}-x_{2}=1$ だったら？"):
+            q, _, _ = self._rw({"use": [1]}, text=text, hist=ab)
+            self.assertIsNone(q, text)
         # 行列の無い発言とは一緒につなぐ
         plain = _h(("そもそも行列式って何？", "…")) + det
         q, _, _ = self._rw({"use": [1, 2]}, text="なんでそうなるの？", hist=plain)
