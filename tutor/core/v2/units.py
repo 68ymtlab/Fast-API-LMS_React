@@ -525,7 +525,11 @@ def _build_in_background(d: dict, embed=None) -> None:
         finally:
             _BUILDING.clear()
 
-    threading.Thread(target=run, name="unit-vectors", daemon=True).start()
+    try:
+        threading.Thread(target=run, name="unit-vectors", daemon=True).start()
+    except Exception:  # noqa: BLE001  スレッドを起こせなければ、印を下ろして次の検索でまた試す
+        _BUILDING.clear()
+        raise
 
 
 def _vllm_embed(texts: list[str], timeout: float | None = None) -> list[list[float]]:

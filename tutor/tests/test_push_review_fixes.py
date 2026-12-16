@@ -116,6 +116,8 @@ class VerifiedConfigReadingTests(unittest.TestCase):
         unset = {k: v for k, v in self.OK.items() if k != "TUTOR_THINK_ANSWER"}
         self.assertEqual(VC.differences(model, {**unset, "TUTOR_UNITS_FILE": __file__}),
                          ["TUTOR_THINK_ANSWER=nonfull（監査したときは all）"])
+        self.assertIn("TUTOR_V2_RETRIEVER=（空）（監査したときは units）",
+                      VC.differences(model, {**self.OK, "TUTOR_V2_RETRIEVER": "", "TUTOR_UNITS_FILE": __file__}))
 
 
 class PingTests(unittest.TestCase):
@@ -143,7 +145,7 @@ class ConfirmMatrixFixTests(unittest.TestCase):
         cases = [("solve", {"matrices": {"A": [["1", "1"], ["1", "-1"]], "b": [["3"], ["1"]]}}),
                  ("det", {"matrices": {"A": A}, "vectors": {"v": ["1", "2"]}}),
                  ("power", {"matrices": {"A": A}, "params": {"n": "3"}}),
-                 ("det", {"matrices": {"A": A}, "method_hint": "sarrus"})]
+                 ("independence", {"matrices": {"vectors": [["1", "0", "1"], ["0", "1", "1"]]}})]
         for op, prob in cases:
             state = {"pending": {"type": "confirm_matrix", "operation": op, "problem": {"operation": op, **prob}}}
             with self.subTest(prob), mock.patch.object(T.CF, "from_grid", side_effect=AssertionError("rebuilt")), \
@@ -151,6 +153,20 @@ class ConfirmMatrixFixTests(unittest.TestCase):
                 resp, _ = T.handle_turn(state, {"text": "A = [[2,1],[1,1]]、"}, deps(FakeLLM()))
             self.assertTrue(route.called)
             self.assertEqual(resp.get("text_md"), "new")
+
+    def test_method_hint_is_kept_when_the_matrix_is_corrected(self):
+        state = {"pending": {"type": "confirm_matrix", "operation": "det",
+                             "problem": {"operation": "det", "matrices": {"A": [["1", "2"], ["3", "4"]]}, "method_hint": "cofactor"}}}
+        seen = {}
+        real = T.CF.from_problem
+
+        def spy(ctx, p, *a, **k):
+            seen["p"] = p
+            return real(ctx, p, *a, **k)
+        with mock.patch.object(T.CF, "from_problem", side_effect=spy), \
+                mock.patch.object(T, "_route_text", side_effect=AssertionError("new question")):
+            T.handle_turn(state, {"text": "A = [[2,1],[1,1]]、"}, deps(FakeLLM()))
+        self.assertEqual((seen["p"].method_hint, seen["p"].matrices), ("cofactor", {"A": [["2", "1"], ["1", "1"]]}))
 
 
 class OfftopicRescuePairTests(unittest.TestCase):
@@ -175,6 +191,9 @@ class GridIntoTextGuardTests(unittest.TestCase):
         self.assertIsNone(CF.grid_into_text(m, "[[1,2],[3,4]] で (2,3,5) に移る点は？"))       # 名前の無い行列は A
         self.assertEqual(CF.grid_into_text({**m, "name": "B"}, "A = [[1,2],[3,4]] として AB は？"),
                          "B = [[1,0],[0,1],[1,1]] とする。A = [[1,2],[3,4]] として AB は？")  # 別の名前なら書き込む
+        for text in ("Bを[[1,2],[3,4]]として AB は？", "B:[[1,2],[3,4]] として AB は？"):  # 名前を読めない書き方の B
+            with self.subTest(text):
+                self.assertIsNone(CF.grid_into_text({**m, "name": "B"}, text))
         self.assertIsNone(CF.grid_into_text({**m, "rows": [["1", "0"], ["1"]]}, "A で (2,3) に移る点は？"))  # 行の長さ
         self.assertIsNone(CF.grid_into_text({**m, "name": "AB"}, "AB で (2,3,5) に移る点は？"))
         self.assertEqual(CF.grid_into_text({**m, "rows": [[None, "1"], ["1", "1"]]}, "A で (2,3) に移る点は？"),
@@ -189,12 +208,25 @@ class MorePreimageTests(unittest.TestCase):
         self.assertEqual(PL.match(judge, ask, [{"text": ask, "kind": "compute"}], done)["answers"], [0])
 
     def test_more_ways_of_saying_a_second_move(self):
-        for ask in ("A = [[1,0],[0,1],[1,1]] で移したあとの点が (2,3,5) になる点",
+        for ask in ("A = [[1,0],[0,1],[1,1]] で移したあと B で移すと (2,3,5) になる点",
                     "A = [[1,0],[0,1],[1,1]] で移し、続けて B で移すと (2,3,5) になる点",
-                    "A = [[1,0],[0,1],[1,1]] で移してさらに B をかけると (2,3,5) になる点"):
+                    "A = [[1,0],[0,1],[1,1]] で移してさらに回転すると (2,3,5) になる点"):
             with self.subTest(ask):
-                self.assertTrue(PL._MORE_MOVES.search(PL._flat(ask)))
-        self.assertFalse(PL._MORE_MOVES.search(PL._flat("A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点を最後まで求めて")))
+                self.assertTrue(PL._more_moves(ask))
+        # 変換 1 回だけの言い方は拾わない（拾うと、この決まりを入れた元の誤り（別の量と判定）に戻る：Opus の再レビュー）
+        for ask in ("A = [[1,0],[0,1],[1,1]] で移した後の点が (2,3,5) になる元の点を求めよ",
+                    "A = [[1,0],[0,1],[1,1]] による変換後の点が (2,3,5) となる元の点",
+                    "次に、A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点を求めよ",
+                    "A = [[1,0],[0,1],[1,1]] で点 P が (2,3,5) に移るとき P を求めよ",
+                    "A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点を最後まで求めて"):
+            with self.subTest(ask):
+                self.assertFalse(PL._more_moves(ask))
+
+    def test_one_move_wording_still_uses_the_preimage_rule(self):
+        ask = "A = [[1,0],[0,1],[1,1]] で移した後の点が (2,3,5) になる元の点を求めよ"
+        judge = PreimageRuleAmbiguityTests._Judge([{"asked": ask, "calc": 0, "skipped": False, "same": False, "part": False}])
+        done = [PreimageRuleAmbiguityTests.calc([[1, 0], [0, 1], [1, 1]])]
+        self.assertEqual(PL.match(judge, ask, [{"text": ask, "kind": "compute"}], done)["answers"], [1])
 
     def test_symbolic_rectangular_preimage_is_not_decided(self):
         from v2 import calc_tools as CTL

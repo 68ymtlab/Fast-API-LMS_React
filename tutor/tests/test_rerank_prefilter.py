@@ -41,6 +41,7 @@ class PrefilterTests(unittest.TestCase):
         units.set_data(U)
         units._VEC.clear()
         units._DOWN["until"] = 0.0
+        units._BUILDING.clear()
         self.calls = []
 
     def tearDown(self):
@@ -176,6 +177,28 @@ class PrefilterTests(unittest.TestCase):
         self.assertEqual(n["calls"], 1)
         self.assertNotIn("fallback", third["prefilter"])
         self.assertEqual(len(self.calls[-1][1]), 3)
+
+    def test_background_build_failure_starts_a_cooldown(self):
+        n = {"calls": 0}
+
+        def broken(texts):
+            n["calls"] += 1
+            raise RuntimeError("down")
+        with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
+            s = units.UnitSearcher(rerank=self.rerank, embed=broken)
+            s.search("q1", top_k=2)
+            self.join_builds()
+            hit = s.search("q1", top_k=2)
+        self.assertEqual(n["calls"], 1)  # 背景で 1 回失敗したら、休止のあいだは作り始めない
+        self.assertIn("cooldown", hit["prefilter"]["fallback"])
+        self.assertFalse(units._BUILDING.is_set())
+
+    def test_thread_start_failure_does_not_leave_the_building_mark(self):
+        with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}), \
+                mock.patch.object(units.threading.Thread, "start", side_effect=RuntimeError("can't start new thread")):
+            hit = units.UnitSearcher(rerank=self.rerank, embed=fake_embed).search("q1", top_k=2)
+        self.assertIn("start new thread", hit["prefilter"]["fallback"])
+        self.assertFalse(units._BUILDING.is_set())
 
     def test_each_query_has_its_own_candidates(self):
         self.ready()

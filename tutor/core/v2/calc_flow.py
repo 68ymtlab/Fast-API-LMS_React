@@ -164,8 +164,11 @@ def grid_into_text(matrix: dict, text: str, pending: dict | None = None) -> str 
     name = (matrix.get("name") or "A").strip() or "A"
     if not re.fullmatch(r"[A-Z]", name):
         return None   # チューターが文の中で名前として読むのは大文字 1 文字だけ
-    if any((m.name or "A") == name for m in scan(text).matrices):
-        return None   # 文に同じ名前の行列がもうある（名前の無い行列は A とみなす）。別の名前なら両方を書いたまま渡す
+    found = scan(text).matrices
+    if any(m.name == name for m in found):
+        return None   # 文に同じ名前の行列がもうある。別の名前なら両方を書いたまま渡す
+    if any(m.name is None for m in found) and (name == "A" or re.search(rf"(?<![A-Za-z]){name}\s*(?:を|は|が|[:：=＝])", text)):
+        return None   # 名前を読めない行列（名前なしは A、「Bを[[…]]として」など）と、名前がかぶるかもしれない
     body = ",".join("[" + ",".join(x or "0" for x in r) + "]" for r in rows)  # 空のマスは 0（画面と同じ）
     return f"{name} = [{body}] とする。{text}"
 
@@ -196,11 +199,13 @@ def from_grid(ctx, matrix: dict, text: str) -> dict:
         return request_input(ctx, op, reason="empty_grid")
     if not op:
         return choose_operation(ctx, rows, name)
+    # 読み取りの確認の途中に行列だけを直したときは、学生が指定した方法（「サラスで」など）も引き継ぐ
+    hint = (pend.get("problem") or {}).get("method_hint") if pend.get("type") == "confirm_matrix" else None
     if op == "solve" and len(rows[0]) >= 2:
         # 入力欄の連立方程式は拡大係数行列（最後の列が右辺）として受け取る（画面の選択肢も「拡大係数行列」）
-        p = ExtractedProblem(operation=op, matrices={"Ab": rows}, source_text_span="")
+        p = ExtractedProblem(operation=op, matrices={"Ab": rows}, source_text_span="", method_hint=hint)
     else:
-        p = ExtractedProblem(operation=op, matrices={name: rows}, source_text_span="")
+        p = ExtractedProblem(operation=op, matrices={name: rows}, source_text_span="", method_hint=hint)
     ctx.state["pending"] = None
     chk = validate_extraction(p, None)
     ctx.debug["extraction"] = {"source": "grid", "problem": p.model_dump(), "check": chk.model_dump()}

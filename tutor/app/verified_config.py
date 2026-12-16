@@ -66,7 +66,8 @@ def differences(model: str, env: Mapping[str, str] | None = None) -> list[str]:
             out.append(f"{key}={shown}（監査したときは {want}）")
     for key, (ok, want) in _SWITCHES.items():
         if not ok(env.get(key)):
-            out.append(f"{key}={env.get(key)}（監査したときは {want}）")
+            raw = env.get(key)
+            out.append(f"{key}={raw if raw and raw.strip() else ('（空白）' if raw else '（空）')}（監査したときは {want}）")
     if (model or "").strip() != VERIFIED_MODEL:
         out.append(f"モデル={model or '（なし）'}（監査したときは {VERIFIED_MODEL}）")
     return out + missing_data(env)

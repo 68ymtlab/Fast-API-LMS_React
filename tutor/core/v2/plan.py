@@ -435,7 +435,7 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
         if ans[k] == 0:
             js = [j for j, d in enumerate(done) if d.get("point_as_preimage") and asks_preimage_of(a["text"], d)
                   # 問いが回転・対称などの変換も言っているのに、計算が行列だけ（変換の列が空）なら別の量（Opus のレビュー）
-                  and not (_MORE_MOVES.search(_flat(a["text"])) and not (d.get("args") or {}).get("sequence"))]
+                  and not (_more_moves(a["text"]) and not (d.get("args") or {}).get("sequence"))]
             c = checks[k] if k < len(checks) else {}
             if len(js) == 1 and not (c.get("calc") == js[0] + 1 and c.get("skipped") is True) and js[0] + 1 not in ans:
                 ans[k] = js[0] + 1
@@ -452,8 +452,16 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
     return {"answers": ans, "checks": checks, "skipped": skipped, "other": other}
 
 
-# 変換を続けて行う言い方（「移したあと」「移し、続けて」「さらに」）も拾う。拾いすぎても、この決まりを使わずモデルの判断に戻るだけ
-_MORE_MOVES = re.compile(r"回転|対称|反転|折り返|拡大(?!係数)|縮小|射影|せん断|ずら|合成|あと|(?<!最)後|続け|さらに|次に|それから|してから")
+# 行列のほかの変換の言葉。「あと」「後」「次に」だけでは拾わない（「移した後の点」「変換後の点」は変換 1 回：Opus の再レビュー）
+_MORE_MOVES = re.compile(r"回転|対称|反転|折り返|拡大(?!係数)|縮小|射影|せん断|ずら|合成")
+# 行列の名前（大文字 1 文字）。E（単位行列）・O（零行列）・P・Q（点の名前）は数えない
+_MATRIX_NAME = re.compile(r"(?<![A-Za-z])([A-DF-NRS-Z])(?![A-Za-z])")
+
+
+def _more_moves(text: str) -> bool:
+    """問いが、行列 1 つで移す以外の変換も言っているか（回転などの言葉、または 2 つ目の行列「移したあと B で」）。"""
+    t = _flat(text)
+    return bool(_MORE_MOVES.search(t)) or len(set(_MATRIX_NAME.findall(t))) >= 2
 
 
 def asks_preimage_of(ask: str, d: dict) -> bool:

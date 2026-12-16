@@ -387,9 +387,10 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     if ptype == "confirm_matrix":
         # 入力欄で直した行列だけを送ってきた（画面は行列を「A = [[…]]、」の文で送る）：求める操作はそのまま、行列だけ直す
         # 直すのは行列 1 つだけの問題のときに限る（A と b、A と B などに分かれた問題を 1 つの行列で作り直すと右辺などが消える）
+        # 1 次独立などのベクトルの組（matrices の "vectors"、行がベクトル）も外す（行列にすると列をベクトルと読む）
         prob = pend.get("problem") or {}
-        single = len(prob.get("matrices") or {}) == 1 and not prob.get("vectors") \
-            and not prob.get("params") and not prob.get("method_hint")
+        mats = prob.get("matrices") or {}
+        single = len(mats) == 1 and "vectors" not in mats and not prob.get("vectors") and not prob.get("params")
         only = CF.only_matrix(text) if single else None
         if only:
             return CF.from_grid(ctx, only, "")
