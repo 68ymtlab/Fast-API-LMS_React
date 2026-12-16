@@ -580,6 +580,21 @@ class TutorStore:
                    WHERE id = %s""",
                 (seq + 1, _jsonb(state), auto_title, conversation_id),
             )
+            if turn.get("engine") == "v2":
+                # v2 は理解度・目標・スタイル・既知の話題・直近の概念を持たない（debug_state の learner_state は空）。
+                # 前の版と同じ文で保存すると、前の版で貯めたプロフィールが NULL・空で上書きされる（Codex のレビュー）。
+                # 会話・ページ・回数だけを更新する
+                conn.execute(
+                    """INSERT INTO tutor.learner_profiles (student_id, last_lesson_page_id, last_conversation_id, turn_count)
+                       VALUES (%s, %s, %s, 1)
+                       ON CONFLICT (student_id) DO UPDATE SET
+                           last_lesson_page_id = COALESCE(EXCLUDED.last_lesson_page_id, tutor.learner_profiles.last_lesson_page_id),
+                           last_conversation_id = EXCLUDED.last_conversation_id,
+                           turn_count = tutor.learner_profiles.turn_count + 1, updated_at = CURRENT_TIMESTAMP""",
+                    (student_id, lesson_page_id, conversation_id),
+                )
+                conn.commit()
+                return tutor_turn_id
             conn.execute(
                 """INSERT INTO tutor.learner_profiles (student_id, understanding_level, goal, style, known_topics, topic_level_log,
                        last_focus_concept, last_focus_section, last_lesson_page_id, last_conversation_id, turn_count)

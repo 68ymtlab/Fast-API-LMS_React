@@ -754,6 +754,11 @@ async def tutor_message_stream(
                     ev = {"type": "error", "status": err.status_code, "detail": err.detail, "code": err.code,
                           **(err.extra or {})}
                 yield jsonlib.dumps(ev, ensure_ascii=False) + "\n"
+        except httpx.ReadTimeout:
+            # チューターは 15 秒ごとに ping を流すので、ここに来るのは本当に応答が止まったとき。故障ではなく時間切れとして出す
+            yield jsonlib.dumps({"type": "error", "status": 504, "code": "timeout",
+                                 "detail": "チューターの応答がタイムアウトしました。しばらくしてから再度お試しください。"},
+                                ensure_ascii=False) + "\n"
         except httpx.HTTPError:
             yield jsonlib.dumps({"type": "error", "status": 502, "detail": MAINTENANCE_MESSAGE,
                                  "code": "tutor_unavailable"}, ensure_ascii=False) + "\n"
