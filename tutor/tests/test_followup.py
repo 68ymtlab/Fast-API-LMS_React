@@ -81,6 +81,26 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(FU.check("（１，２）だけもう一回", "A = [[4,7],[2,9]], B = [[1,5],[3,6]] の AB の (1,2) 成分", self.H), "")
 
 
+class NameClashTests(unittest.TestCase):
+    """書き直しが 1 つの名前に違う行列を 2 つ書いたら使わない（答えの段が古い行列を取りちがえる）。"""
+    H = ("学生: A = [[4,7],[2,9]], B = [[1,5],[3,6]] のとき AB は？\nチューター: AB = [[25,62],[29,64]]\n"
+         "学生: 次は別の問題。A = [[2,8],[1,3]] の行列式は？\nチューター: 行列式は -2")
+
+    def test_same_name_two_matrices(self):
+        q = "A = [[2,8],[1,3]] と、A = [[4,7],[2,9]], B = [[1,5],[3,6]] のときの B の積 BA は？"
+        self.assertEqual(FU.check("このAと最初のBの積BAは？", q, self.H), "name_clash:A")
+
+    def test_named_apart_is_ok(self):
+        q = "新しい A = [[2,8],[1,3]] と、最初の B = [[1,5],[3,6]] の積 BA は？"
+        self.assertEqual(FU.check("このAと最初のBの積BAは？", q, self.H), "")
+        q = "最初の A = [[4,7],[2,9]] と 新しい A = [[2,8],[1,3]] の積は？"
+        self.assertEqual(FU.check("最初のAと今のAの積は？", q, self.H), "")
+
+    def test_same_matrix_twice_is_ok(self):
+        q = "A = [[2,8],[1,3]] の逆行列を求め、A = [[2, 8], [1, 3]] に掛けて確かめて"
+        self.assertEqual(FU.check("それで確かめて", q, self.H), "")
+
+
 class HistoryTextTests(unittest.TestCase):
     def test_rewritten_question_is_shown_with_the_message(self):
         hist = [{"role": "user", "text": "A = [[4,7],[2,9]] の逆行列は？"}, {"role": "assistant", "text": "逆行列は…"},
