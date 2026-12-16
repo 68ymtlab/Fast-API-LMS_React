@@ -147,7 +147,11 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         # 選んだ発言の名前つきの行列が、あとの発言（今の発言も）で別の行列に決め直されていたら、その行列の中身を伏せる（同じ
         # 名前の行列が 2 つ入ると、後ろの段がどちらを使うか決まらない：r22。発言ごと外すと「じゃあ A=… だったら？」で何を
         # 求めるかが消える）
-        masked = [_mask_redefined(p, parts[k + 1:] + [text]) for k, p in enumerate(parts)]
+        # 確かめの問題の行は、今の発言に名前つきの行列・ベクトルがあれば中身をすべて伏せる。確かめの問題は A を B と呼びかえる
+        # ので、名前では決め直しが見つからない（r26）
+        now_named = bool(_named(text))
+        masked = [_mask_all(p) if now_named and p.startswith(CQ_PART) else _mask_redefined(p, parts[k + 1:] + [text])
+                  for k, p in enumerate(parts)]
         if masked != parts:
             info["redefined"] = sum(a != b for a, b in zip(masked, parts, strict=True))
         # 伏せた発言に学生の結果（「-2 になった」）があれば、その発言はつながない。伏せたあとは、その結果が新しい行列についての
@@ -168,6 +172,7 @@ _ANSWERISH = re.compile(r"合って|あって|正し|ですか|でしょうか|�
 _WORK = re.compile(r"(?:に|と)(?:なった|なりました)|(?:計算し|求め|解い|出し|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ)"
                    r"|(?:が|と)出た|が出ました|でした|だった")  # plan._DID と同じ範囲
 _CLAIM = re.compile(r"思|合って|あって|正し|だよね|でいい|で大丈夫|でOK")
+_ANSWER_SLOT = re.compile(r"(?:は|が|って|で)\s*[A-Za-z](?:_?\w)?\s*=\s*$")  # 「は v=」のあとの中身は、学生の答え
 _CHOICE_ID = re.compile(r"[a-z][a-z0-9]*(?:[_:][\w.\-]+)+")  # more_detail・op:det など（「_」か「:」を含む）
 
 
@@ -181,9 +186,14 @@ def _claims(part: str) -> bool:
         from calc.parse_text import scan
 
         sc = scan(part)
-        return bool(sc.leftover_numbers) or any(not m.name for m in sc.matrices) or any(not v.name for v in sc.vectors)
+        if sc.leftover_numbers or any(not m.name for m in sc.matrices) or any(not v.name for v in sc.vectors):
+            return True
     except Exception:  # noqa: BLE001 - 読めなければ、外す側に倒す
         return True
+    # 名前を付けた答え（「固有ベクトルは v=(1,-1)？」「逆行列は B=[[…]] かな」）：伏せずに残った名前つきの行列・ベクトルが
+    # 「は」「が」「って」のすぐあとにあれば外す（r26）。「A=…, B=… のとき AB は？」のように条件として並べたものは残す
+    norm = _norm(part)
+    return any(_ANSWER_SLOT.search(norm[:a]) for _, _, a, _ in _found(part))
 
 
 def _cq_body(check_q: str) -> str:
@@ -237,6 +247,18 @@ def _named(text: str) -> dict[str, tuple[str, ...]]:
 _OLD = "（決め直す前の行列）"
 
 
+def _mask_all(part: str) -> str:
+    """part の名前つきの行列・ベクトルの中身をすべて伏せる（位置の扱いは _mask_redefined と同じ）。"""
+    found = _found(part)
+    if not found:
+        return part
+    norm = _norm(part)
+    out = part if len(norm) == len(part) else norm
+    for _, _, a, b in sorted(found, key=lambda f: f[2], reverse=True):
+        out = out[:a] + _OLD + out[b:]
+    return out
+
+
 def _mask_redefined(part: str, later: list[str]) -> str:
     """part の名前つきの行列・ベクトルのうち、later のどれかで別の中身に決め直されたものの中身を伏せる。位置は正規化した文の
     上のものなので、正規化で長さが変わる発言（「…」「⁻¹」）は正規化した文に伏せて返す（r24）。"""
@@ -267,6 +289,8 @@ def lead_line(question: str, check: bool = False) -> str:
         return f"（「{question}」として答えます）"
     prev = question.split(SEP, 1)[1].replace(SEP_CQ, "\n確かめの問題: ")
     prev = " ／ ".join(_one(x) for x in prev.split("\n") if x.strip())
+    if len(prev) > 120:
+        prev = re.sub(r"\$\$.*?\$\$", "（式）", prev)  # 長い式で 1 行が空にならないように（r26）
     if len(prev) > 120:
         prev = prev[:120]
         if prev.count("$$") % 2:  # 数式の途中で切らない（$$…$$ も）

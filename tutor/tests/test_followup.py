@@ -206,6 +206,28 @@ class RewriteTests(unittest.TestCase):
         q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
         self.assertEqual(q, _j("A=[[6,1],[5,3]] だったら？", FU.CQ_PART + "A = （決め直す前の行列） の行列式を求めてください。"))
 
+    def test_masked_parts_with_named_answers_are_dropped(self):
+        # 名前を付けた答え（「は v=(…)？」「は B=[[…]] かな」）も、伏せた発言に残れば外す。条件として並べた行列は残す（r26）
+        new = "A=[[6,1],[5,3]] だったら？"
+        for said in ("A=[[2,7],[1,8]] の固有ベクトルは v=(7,-1)？", "A=[[2,7],[1,8]] の逆行列は B=[[8,-7],[-1,2]] かな",
+                     "A=[[2,7],[1,8]], b=(4,9) の解は x=(8,6)？"):
+            q, _, _ = self._rw({"use": [1]}, text=new, hist=_h((said, "…")))
+            self.assertIsNone(q, said)
+        for said in ("A=[[2,7],[1,8]], b=(4,9) のとき Ax=b を解いて", "A=[[2,7],[1,8]], B=[[0,2],[3,0]] のとき AB は？"):
+            q, _, _ = self._rw({"use": [1]}, text=new, hist=_h((said, "…")))
+            self.assertIsNotNone(q, said)
+
+    def test_check_question_part_is_masked_when_new_data_is_given(self):
+        # 確かめの問題は A を B と呼びかえるので、名前では決め直しが見つからない。今の発言に名前つきの行列があれば、確かめの
+        # 問題の行列の中身はすべて伏せる（r26）
+        joined = "9 で合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
+        hist = [{"role": "user", "text": "9 で合ってる？", "asked": joined}, {"role": "assistant", "text": "…"}]
+        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
+        self.assertNotIn("pmatrix", q)
+        self.assertIn(FU.CQ_PART + "$$B = （決め直す前の行列）$$", q)
+        q, _, _ = self._rw({"use": [1]}, text="これの逆行列は？", hist=hist)  # 新しい行列が無ければ、そのまま
+        self.assertIn("pmatrix", q)
+
     def test_answer_like_message_with_check_question_and_others_is_not_joined(self):
         # 答えに見える言葉のある発言で [0] とほかの番号が一緒に返ったら、つながない。確かめの問題だけにすると「何ですか」の
         # 問いが確かめの問題の行列で答えられ（r25）、元の問題だけにすると答えが元の問題で判定される（r24）
@@ -298,6 +320,8 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(FU.lead_line(long).count("$") % 2, 0)  # 数式の途中で切らない
         long2 = _j("なんで？", "x" * 100 + " $$A=\\begin{pmatrix}2&1\\\\0&3\\end{pmatrix}$$ の行列式")
         self.assertEqual(FU.lead_line(long2).count("$$") % 2, 0)  # $$…$$ の途中でも切らない
+        long3 = _j("なんで？", FU.CQ_PART + "$$B=\\begin{pmatrix}" + "1&0&2\\\\" * 12 + "\\end{pmatrix}$$ の階数を求めてください。")
+        self.assertIn("（式） の階数を求めてください", FU.lead_line(long3))  # 長い式で中身が空にならない（r26）
 
 
     def test_only_check_question_only_joins_are_offered_as_joined(self):
