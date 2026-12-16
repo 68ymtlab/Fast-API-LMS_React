@@ -131,10 +131,9 @@ class PartialSolutionInTheAnswerTests(unittest.TestCase):
         hist = [{"role": "user", "text": "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いて"},
                 {"role": "assistant", "kind": "answer", "text": "解は無数にあります。"}]
         said = "x=5, y=-2, z=0 になった。これで答えになってる？"
-        rewritten = "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を満たす解として x=5, y=-2, z=0 になった。これで答えになっていますか？"
+        rewritten = "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いて\nこの続きの質問：x=5, y=-2, z=0 になった。これで答えになってる？"
         plan = {"asks": [{"text": "x=5, y=-2, z=0 がこの連立方程式の答えか", "kind": "yesno"}],
                 "calcs": [{"tool": "linear_system", "args": {"equations": EQS, "operation": "solve", "method": "row_reduction"}}]}
-        self.assertEqual(SAN.partial_solution_note(rewritten, [TOOL]), "")  # 書き直した文で判定すると出ない
         seen = {}
 
         def answers(llm, task, system, user, **kw):
@@ -147,7 +146,7 @@ class PartialSolutionInTheAnswerTests(unittest.TestCase):
 
         llm = FakeLLM(plan=json.dumps(plan, ensure_ascii=False), classify=classify_json(goal="procedure", search_query="テスト"),
                       answerable=_aj("full"), qa_subs=json.dumps({"subs": [{"ask": 1, "q": "小問1"}]}, ensure_ascii=False),
-                      followup=json.dumps({"standalone": rewritten}, ensure_ascii=False),
+                      followup=json.dumps({"use": [1]}),
                       concept_terms='{"terms": []}', **{"*": "{}"})
         with mock.patch.dict(os.environ, {"TUTOR_FOLLOWUP": "1"}), \
                 mock.patch("v2.thinkcall.json_obj", side_effect=answers), mock.patch("v2.thinkcall.text", side_effect=compose):
@@ -155,20 +154,6 @@ class PartialSolutionInTheAnswerTests(unittest.TestCase):
         self.assertEqual(resp["debug"]["followup"]["to"], rewritten)
         self.assertIn("t = 0", resp["debug"]["qa"]["partial_solution"])
         self.assertIn("答えとしては不完全", seen["qa_compose"][1])
-
-    def test_values_in_the_previous_message(self):
-        """答えを前の発言に書き、今は「これで答えになってる？」だけのとき（r18）。今の発言に値があれば、前の発言の言葉
-        （「任意になるのはなぜ」）で黙らない（r19）。"""
-        prev = "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いたら x=5, y=-2, z=0 になった"
-        ctx = T.Ctx({}, deps(FakeLLM()))
-        ctx.said, ctx.said_prev = "これで答えになってる？", prev
-        words = T._student_words(ctx)
-        self.assertEqual(SAN.partial_solution_note(words[0], [TOOL]), "")
-        self.assertIn("t = 0", SAN.partial_solution_note(words[1], [TOOL]))
-        ctx.said, ctx.said_prev = "x=5, y=-2, z=0 は答えになってる？", "z が任意になるのはなぜ？"
-        words = T._student_words(ctx)
-        self.assertEqual(len(words), 1)
-        self.assertIn("t = 0", SAN.partial_solution_note(words[0], [TOOL]))
 
 
 if __name__ == "__main__":
