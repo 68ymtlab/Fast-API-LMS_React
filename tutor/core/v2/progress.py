@@ -15,8 +15,9 @@ push 前の Opus のレビューで、緩い照らし合わせが元の行・0 �
   学生が書いた操作も、その位置までに済んだ操作と同じでなければならない。
 - 行が無ければ、学生が書いた操作（「2 行目から 1 行目の 3 倍を引いた」「R2-3R1」）が、ある段の操作（対象の行・使う行・倍数）と同じなら済んでいる。
 - 学生のいる段の残りの操作が次の一手。その段の操作が全部済んでいれば、次の段の操作。
-- 再レビューで足した：読めなかった行への言及がある（省略した並べ方・入れかえ）、根拠の行が 2 つの段に当たる、
+- 再レビューで足した：読めた操作の外に、行への言及・操作の言葉が残る（省略した並べ方・漢数字・入れかえ）、根拠の行が 2 つの段に当たる、
   その位置より前の行の何倍か・入れかえの段の行を学生が書いていない、ときも何も言わない。「〜たら」は、したことに数えない。
+  行列全体（行の数がそろう）を書いたときは、同じ位置の行どうしで比べる。
 """
 from __future__ import annotations
 
@@ -86,12 +87,25 @@ def student_ops(text: str) -> list[tuple[int, int, object]]:
     return out
 
 
+# 操作を表す言葉・行の別の言い方（漢数字の行、「3 番目の行」「3 つ目の式」）。読めた操作の外にこれが残れば、した操作を読み落としている
+_OP_WORD = re.compile(r"引|足し|足す|足せ|加え|消|[0０]\s*に(?:し|な)|ゼロに|入れ(?:か|替|換)|割|倍(?:し|に)|掛け|かけ"
+                      r"|番目|つ目|[一二三四五六七八九]\s*行")
+
+
 def unread_row_mentions(text: str) -> int:
-    """読めた操作・行の結果のどちらにも入らない行への言及の数。省略した並べ方（「2 行目から 1 行目の 3 倍、3 行目から 1 行目を引いた」
-    「3 行目も消した」「2 行目と 3 行目を入れかえて」）で、した操作の一部しか読めないと、済んだ操作を次の一手と言う（Opus の再レビュー）。"""
+    """読めた操作・行の結果・数の並びのどれにも入らない、行への言及と操作の言葉の数。省略した並べ方（「2 行目から 1 行目の 3 倍、
+    3 行目から 1 行目を引いた」「3 行目も消した」「三行目からも」「1 列目は全部消しました」「2 行目と 3 行目を入れかえて」）で、
+    した操作の一部しか読めないと、済んだ操作を次の一手と言う（Opus の再レビュー・再々レビュー）。"""
     t = (text or "").translate(_FULL)
-    spans = [m.span() for rx in (_STU_SUB, _STU_ADD) for m in rx.finditer(t)] + [m.span() for m in _REPORT.finditer(t)]
-    return sum(1 for m in _MENTION.finditer(t) if not any(a <= m.start() < b for a, b in spans))
+    spans = sorted(m.span() for rx in (_STU_SUB, _STU_ADD, _STU_R, _REPORT, _GROUP) for m in rx.finditer(t))
+    rest, at = [], 0
+    for a, b in spans:
+        if a > at:
+            rest.append(t[at:a])
+        at = max(at, b)
+    rest.append(t[at:])
+    left = " ".join(rest)
+    return len(_MENTION.findall(left)) + len(_OP_WORD.findall(left))
 
 
 def _op_parts(op: str):
@@ -189,7 +203,10 @@ def _position(rows, sops, steps):
             return None
         k, hit = best
         now = _now(mats, k, hit)
-        if not all(any(_same(r, x) for x in now) for r in rows):   # 学生が書いたほかの行が、その位置の行列と合わない
+        if len(rows) == len(now):   # 行列全体を書いた：同じ位置の行どうしで比べる（再々レビュー：位置を見ずに別の段と取り違えた）
+            if not all(_same(r, x) for r, x in zip(rows, now)):
+                return None
+        elif not all(any(_same(r, x) for x in now) for r in rows):   # 学生が書いたほかの行が、その位置の行列と合わない
             return None
     else:
         k, hit = None, set()
