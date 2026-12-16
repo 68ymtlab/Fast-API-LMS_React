@@ -48,7 +48,6 @@ SEP = "\n（この質問は、学生が前に送った次の発言の続き）\n
 SEP_CQ = "\n（この質問は、チューターが出した次の確かめの問題への答え）\n"
 CQ_PART = "チューターが出した確かめの問題: "  # 確かめの問題への答えにつないだ発言の、続きとしてつなぐ形
 MAX_USE = 3
-MAX_CHAIN = 4  # 選んだ発言と、それがつないでいた前の発言を合わせて
 MAX_OUT = 1200  # 前の発言は 1 つ 300 字まで
 
 
@@ -78,12 +77,9 @@ def _one(t) -> str:
     return re.sub(r"\s+", " ", str(t or "")).strip()
 
 
-def _listing(history: list[dict], check_q: str = "", turns: int = TURNS,
-             chains: list[list[int]] | None = None) -> tuple[str, list[str]]:
+def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tuple[str, list[str]]:
     """モデルに見せる前のやりとり（学生の発言に [番号]）と、番号ごとにつなぐ文。つなぐのは学生が打った文そのもので、前につないだ
-    質問（"asked"）は使わない：入れ子になると、決め直す前の古い行列と新しい行列が両方入り、見せた文とつなぐ文も食い違う（r21）。
-    chains を渡すと、番号ごとに「その発言に答えるときにつないだ、前の学生の発言の番号」を入れる（asked の中に、前の学生の文が
-    そのまま入っているもの。伏せて書きかえた文は入らない）。"""
+    質問（"asked"）は使わない：入れ子になると、決め直す前の古い行列と新しい行列が両方入り、見せた文とつなぐ文も食い違う（r21）。"""
     rows = [h for h in history if h.get("role") in ("user", "assistant")][-2 * turns:]
     lines, items = [], []
     for h in rows:
@@ -97,18 +93,11 @@ def _listing(history: list[dict], check_q: str = "", turns: int = TURNS,
             # モデルにもその問題を見せる（見せる文とつなぐ文をそろえる：r25）。学生の発言にもつないだ形は学生の文で出す（入れ子：r24）
             if SEP_CQ in asked and SEP not in asked:
                 cq = asked.split(SEP_CQ, 1)[1].strip()
-                if chains is not None:
-                    chains.append([])
                 items.append(CQ_PART + cq)
                 lines.append(f"[{len(items)}] 学生: {said}（チューターが出した確かめの問題への答え。その問題: {_one(cq)[:200]}）")
             else:
-                block = asked.split(SEP, 1)[1] if SEP in asked else ""
-                if chains is not None:
-                    lines_in = set(block.split("\n"))  # 行ごとに丸ごと一致したものだけ（短い「2」が行列の中に当たらない：r35）
-                    chains.append([n + 1 for n, it in enumerate(items) if not it.startswith(CQ_PART) and it in lines_in])
                 items.append(str(h.get("text")).strip())
                 lines.append(f"[{len(items)}] 学生: {said}")
-                continue
         else:
             body = _one(h.get("text"))[:300]
             if body:
@@ -122,8 +111,7 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
     """選んだ前の発言（そのまま）に今の発言（そのまま）をつないだ質問。何も選ばなければ None。info に選んだ番号・理由を書く。
     check_q は答えを待っている確かめの問題の文（画面には答えの下に別の欄で出て、会話の記録には残らない：r19）。"""
     info = info if info is not None else {}
-    chains: list[list[int]] = []
-    listing, items = _listing(history, check_q, chains=chains)
+    listing, items = _listing(history, check_q)
     user = f"前のやりとり:\n{listing}\n\n学生の最新の発言: {text.strip()}"
     data = llm.json("followup", SYSTEM, user, schema_name="v2_followup", schema=SCHEMA, max_tokens=200)
     raw = (data or {}).get("use") if isinstance(data, dict) else None
@@ -157,25 +145,10 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
     else:  # 学生の発言と確かめの問題を両方選んだら、学生の発言だけ（確かめの問題は値を変えた同じ名前の行列を使う：r21）
         use = [i for i in use if i != 0]
         info["use"] = use
-        # 選んだ発言が、それ自体前の発言につないで答えたもの（「じゃあ右辺を 8 にしたら？」）なら、そのときつないだ発言もつなぐ
-        # （選んだ発言だけでは元の問題が無い：sel12 の m002・m017・m003 など）。多ければ、いちばん古いもの（元の問題）と新しい順
-        sel = sorted(use)[-MAX_USE:]
-        traced: list[int] = []
-        # たどるのは、選んだ発言が 1 つで、それにも今の発言にも行列などが無いときだけ（「じゃあ右辺を 8 にしたら？」→「そのとき
-        # z は？」）。複数を選んだとき・データのある発言は、ほかの行列を押しのける・並べる道になる（r35）
-        if len(sel) == 1 and not _has_data(items[sel[0] - 1]) and not _has_data(text):
-            traced = list(chains[sel[0] - 1])
-            # たどった発言の行列が、あとの発言で名前なし・別の名前の行列に決め直されていたら、そこまででやめる（r34）
-            if any(_replaced(items[j - 1], items[j:] + [text]) for j in traced):
-                traced = []
-            # 長すぎれば、たどらない（間を切ると、積み重ねた変更の一部が落ちて別の問題になる：r35）
-            if len(traced) + 1 > MAX_CHAIN:
-                traced = []
-        order = sorted({*sel, *traced})
-        if traced:
-            info["chain"] = traced
+        # 選んだ発言が、それ自体前の発言につないで答えたものでも、そのときつないだ発言はたどらない。たどる作り（6054c2f〜99a4a0a）
+        # は、チューターの例を指す続き・改行のある発言・複数の選択で、古い行列や変更前の問題を持ちこんだ（r34〜r36）
         idx, parts = [], []
-        for i in order:  # 古い順
+        for i in sorted(use)[-MAX_USE:]:  # 古い順
             if items[i - 1] not in parts:
                 idx.append(i)
                 parts.append(items[i - 1])
@@ -315,25 +288,6 @@ def _spans(text: str) -> list[tuple[int, int]]:
 _POS_AFTER = re.compile(r"\s*(?:成分|要素|番目|行目|列目)")  # 「(2,2)成分」の (2,2) は行列・ベクトルではない
 # 「2x+y=5」「x_1+x_2=3」「x_{1}-x_{2}=1」（x₁ は正規化で x1 になる：r31）
 _EQS = re.compile(r"\d*\s*[a-z](?:_?\{?\d+\}?)?\s*[-+]\s*\d*\s*[a-z](?:_?\{?\d+\}?)?[^=\n]{0,20}=\s*-?\d")
-
-
-def _replaced(part: str, later: list[str]) -> bool:
-    """part に行列・ベクトル・連立方程式があり、later のどれかが名前の無いもの・part に無い名前のもの・連立方程式を出しているか
-    （同じ名前の決め直しだけなら False：それは _mask_redefined が伏せる）。"""
-    if not _has_data(part):
-        return False
-    mine = set(_named(part))
-    for t in later:
-        norm = _norm(t)
-        named = {a: n for n, _, a, _ in _found(t)}
-        for a, b in _spans(t):
-            if _POS_AFTER.match(norm[b:]):
-                continue
-            if a not in named or named[a] not in mine:
-                return True
-        if _EQS.search(norm):
-            return True
-    return False
 
 
 def _has_data(text: str) -> bool:
