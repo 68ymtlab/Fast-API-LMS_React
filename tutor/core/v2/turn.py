@@ -1478,10 +1478,10 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     if infer:
         blocks.append({"kind": "inferred", "md": infer, "verified": False})
         info["inferred"] = True
+    if claim_md:  # 本文と同じ順（学生の式の計算 → 確かめた欄）
+        blocks.append({"kind": "calc_student", "md": claim_md, "verified": False})
     if calc_md:
         blocks.append({"kind": "calc", "md": calc_md, "verified": True})
-    if claim_md:
-        blocks.append({"kind": "calc_student", "md": claim_md, "verified": False})
     if code_md:
         blocks.append({"kind": "verdict_code", "md": code_md, "verified": True})
     if premise_md:

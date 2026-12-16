@@ -58,6 +58,14 @@ class RestatesClaimTests(unittest.TestCase):
         self.assertFalse(PL.restates_claim(done("AB, BA"), q))
         self.assertFalse(PL.restates_claim(done("AB"), "A=[[2,1],[1,1]]、B=[[3,1],[4,2]] の AB と BA は同じ？"))
 
+    def test_second_review_cases(self):
+        # √ が分数の中にある成分、教科書の転置の書き方（ᵗA）、確かめる問い・学生の結果の言い回しが無い問い（Opus の再レビュー）
+        r2 = {"A": [["√2", 0], [0, 2]], "B": [[1, 0], [0, 1]]}
+        self.assertTrue(PL.restates_claim(done("A^(-1)B", r2), "A=[[√2,0],[0,2]]、B=[[1,0],[0,1]] で A^(-1)B を計算したら [[√2/2,0],[0,1/2]] になった。これが X？"))
+        t = done("A^T B^T")
+        self.assertTrue(PL.restates_claim(t, "A=[[2,1],[1,1]]、B=[[3,1],[4,2]] で ᵗA ᵗB を計算したら [[7,10],[4,6]] になった。これが ᵗ(AB)？"))
+        self.assertFalse(PL.restates_claim(done("A^(-1)B"), "A=[[2,1],[1,1]]、B=[[3,1],[4,2]] のとき A^(-1)B = [[-1,-1],[5,3]] を確かめよ"))
+
     def test_execute_marks_the_claim(self):
         plan = PL.execute({"calcs": [{"tool": "matrix_expr", "args": {"matrices": {"A": A, "B": B}, "expr": e}}
                                      for e in ("B A^(-1)", "A^(-1)B")]}, Q)
@@ -128,7 +136,10 @@ class AfterPointTests(unittest.TestCase):
                 self.assertIs(PL.point_as_preimage(c, q), c)
         for q in ("A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点は？", "A = [[1,0],[0,1],[1,1]] で移すと Q(2, 3, 5) になる点",
                   "A = [[1,0],[0,1],[1,1]] による像が (2,3,5) になる元の点", "A = [[1,0],[0,1],[1,1]] で $(2,3,5)$ に移る点",
-                  "A = [[1,0],[0,1],[1,1]] で (2,3,5)^T に移る点", "A = [[1,0],[0,1],[1,1]] による像は (2,3,5) である。元の点は？"):
+                  "A = [[1,0],[0,1],[1,1]] で (2,3,5)^T に移る点", "A = [[1,0],[0,1],[1,1]] による像は (2,3,5) である。元の点は？",
+                  # 行列入力の形・縦の pmatrix・\left( の座標、「元の点」（Opus の再レビュー：狭めすぎた）
+                  "A = [[1,0],[0,1],[1,1]]、b = [[2],[3],[5]] とする。A で b に移る点", "A = [[1,0],[0,1],[1,1]] で \\begin{pmatrix}2\\\\3\\\\5\\end{pmatrix} に移る点",
+                  "A = [[1,0],[0,1],[1,1]] で \\left(2,3,5\\right) に移る点", "A = [[1,0],[0,1],[1,1]] で (2,3,5) の元の点"):
             with self.subTest(q):
                 self.assertTrue(PL.point_as_preimage(c, q).get("point_as_preimage"))
 

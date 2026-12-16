@@ -221,7 +221,13 @@ def restates_claim(d: dict, text: str) -> bool:
         return False
     if sum(1 for n in mats if re.search(r"(?<![a-z])" + re.escape(str(n)) + r"(?![a-z])", expr)) < 2:
         return False
-    if _expr_key(expr) not in _expr_key(text):
+    from .calc_inputs import normalize_transpose
+
+    # 学生が自分で計算した結果を書いている（「計算したら」「になった」）。「P⁻¹AP = D を確かめよ」のような問いには付けない
+    if not _DID.search(_flat(text)):
+        return False
+    # 計画には転置を A^T の形に直した質問を渡している（ᵗA ᵗB → Aᵀ Bᵀ）ので、同じ形にして比べる
+    if _expr_key(expr) not in _expr_key(normalize_transpose(text)):
         return False
     try:
         from calc.parse_text import scan
@@ -235,10 +241,14 @@ def restates_claim(d: dict, text: str) -> bool:
     return any(o.shape == c.shape and (o - c).applyfunc(lambda v: v.simplify()).is_zero_matrix for o in outs for c in claims)
 
 
+# 学生が自分で計算・変形した結果を書いている言い回し
+_DID = re.compile(r"(?:計算|求め|出し|解い|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ)|になった|になりました|になったけど")
+
+
 def _unlatex(v) -> str:
     """計算の答えの成分の LaTeX（3\\sqrt{2}・\\frac{1}{2}）を、質問の書き方（3√(2)・(1)/(2)）にする。"""
-    v = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1)/(\2)", str(v))
-    return re.sub(r"\\sqrt\{([^{}]+)\}", r"√(\1)", v).replace(" ", "")
+    v = re.sub(r"\\sqrt\{([^{}]+)\}", r"√(\1)", str(v))   # √ を先に（\\frac{\\sqrt{2}}{2} の入れ子）
+    return re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1)/(\2)", v).replace(" ", "")
 
 
 def _expr_key(t: str) -> str:
@@ -274,19 +284,29 @@ def point_as_preimage(c: dict, text: str) -> dict:
     return {**c, "args": {**a, "point": None, "preimage": a["point"]}, "point_as_preimage": True}
 
 
+# 「(2,3,5) に移る点」「移すと Q になる」「像が (4,1)」「元の点」：質問がその座標を移したあとの点として書いている言い回し
+_AFTER_RE = re.compile(r"(に|へ)(移る|移され|写る|写され|うつる|うつされ)|移すと.{0,30}になる|像が|元の点|もとの点")
+
+
 def _after_point(text: str, point) -> bool:
-    """質問が、その座標を「移したあとの点」として書いているか。言い回しは座標のすぐ後ろ（「(2,3,5) に移る」「(2,3,5) になる」）か
-    すぐ前（「像が (2,3,5)」）にあるときだけ（質問のどこかに「に移る」があるだけでは決めない：「点 (2,3,5) は何に移る？」は
-    像を聞いている。push 前の最後の Opus のレビュー）。"""
+    """質問が、その座標を「移したあとの点」として書いているか。言い回しは質問のどこにあってもよい（行列入力の [[2],[3],[5]]・
+    縦の pmatrix・\\left( の座標でも読めるように）。ただし、その座標を「移す点」として聞いているとき（「(2,3,5) は何に移る？」
+    「(2,3,5) はどこに移る」「(2,3,5) を移すと」）は除く（push 前の Opus のレビュー 2 回）。"""
+    flat = _flat(text).replace("$", "")
+
     def num(x):
         return str(int(x)) if isinstance(x, float) and x.is_integer() else _flat(str(x))
 
     try:
-        pt = r"[A-Z]?[(（]" + r"[,，、]".join(re.escape(num(x)) for x in point) + r"[)）](?:\^\{?T\}?|ᵀ)?"
+        pt = r"[(（]" + r"[,，、]".join(re.escape(num(x)) for x in point) + r"[)）](?:\^\{?T\}?|ᵀ)?"
     except TypeError:
+        pt = None
+    if pt and re.search(r"像は" + pt, flat):   # 「像は (2,3,5)」（「(2,3,5) の像は？」は像を聞いている）
+        return True
+    if not _AFTER_RE.search(flat):
         return False
-    flat = _flat(text).replace("$", "")
-    return bool(re.search(pt + r"(?:に|へ)(?:移る|移され|写る|写され|うつる|うつされ)|" + pt + r"(?:に|と)なる|像(?:が|は)" + pt, flat))
+    return not (pt and re.search(pt + r"(?:は|が)(?:何|どこ|どんな|どの)|" + pt + r"を(?:[^。？?]{0,20}?)移す(?:と|とき)|"
+                                 + pt + r"の像", flat))
 
 
 def _flat(t: str) -> str:
