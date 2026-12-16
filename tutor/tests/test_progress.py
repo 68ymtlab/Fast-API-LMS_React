@@ -64,8 +64,57 @@ class NextStepNoteTests(unittest.TestCase):
         mx = CTL.run({"tool": "matrix_expr", "args": {"matrices": {"A": [[1, 2], [3, 4]]}, "expr": "A^2"}})
         self.assertEqual(self.note("A = [[1,2],[3,4]] の 2 乗を計算して (7 10) になった。次は？", [mx]), "")
 
-    def test_coordinates_next_to_成分_are_not_rows(self):
-        self.assertEqual(PR.student_rows("(2,1) 成分を0にしたら (0 -5 4 | -1) になった"), [[0, -5, 4, -1]])
+    def test_full_width_rows(self):
+        self.assertEqual(PR.student_rows("(2,1) 成分を0にしたら (０ －５ ４ | －１) になった"), [[0, -5, 4, -1]])
+
+
+def ls(eqs):
+    return CTL.run({"tool": "linear_system", "args": {"equations": eqs, "operation": "solve", "method": "row_reduction"}})
+
+
+def mop(op, A):
+    return CTL.run({"tool": "matrix_op", "args": {"operation": op, "A": A}})
+
+
+class ReviewCasesTests(unittest.TestCase):
+    """push 前の Opus のレビューで、誤った位置・誤った次の操作を言った入力（どれも何も言わないか、正しい位置を言う）。"""
+
+    def silent(self, q, tool):
+        self.assertEqual(PR.next_step_note(q, [tool]), "", q)
+
+    def test_rows_of_the_problem_itself_are_not_progress(self):
+        t = ls(["y+2z=1", "x+y+z=2", "2x+y+3z=3"])   # 最初の段が行の入れかえ
+        self.silent("(0 1 2 | 1), (1 1 1 | 2), (2 1 3 | 3) を書き写しました。まず何をすれば？どうすればいい？", t)
+        self.silent("(0 1 2 | 1), (1 1 1 | 2), (2 1 3 | 3) になった。次は？", t)
+
+    def test_zero_row_is_not_evidence(self):
+        self.silent("2行目から1行目の2倍を引いたら (0 0 0) になった。次は？", mop("rank", [[1, 2, 3], [2, 4, 6], [1, 3, 5]]))
+
+    def test_other_rows_must_fit_the_position(self):
+        self.silent(SYS + "(1 2 -1 | 3), (0 1 -4/5 | 1/5), (1 -1 2 | 2) になった。次は？", TOOL)   # 3 行目がまだ元のまま
+        self.silent(SYS + "3行目から2行目の3/5倍を引いて (0 0 3/5 | -2/5) になった。2行目は (0 -5 4 | -1) のまま。次は？", TOOL)
+
+    def test_operation_written_with_the_rows_must_be_done(self):
+        self.silent(SYS + "(0 -5 4 | -1) と (0 -3 3 | -1) になって、さらに3行目に2行目の3倍を足しました。次は？", TOOL)
+
+    def test_narrative_next_and_check_questions(self):
+        self.silent(SYS + "次に3行目から1行目を引いたら (0 -3 3 | -1)。合っていますか？", TOOL)
+        self.silent(SYS + "2行目から1行目の3倍を引いて、そのあと3行目からも引きました。合っていますか？", TOOL)
+
+    def test_steps_that_cannot_be_read_stop_the_note(self):
+        self.silent("2行目から1行目を引きました。次は？", ls(["x+y=1", "x+a*y=2"]))
+
+    def test_determinant_and_lu_are_not_used(self):
+        self.silent("2行目から1行目の2倍を引いたら (0 -1 1) になった。次は？", mop("det", [[1, 2, 3], [2, 3, 7], [1, 1, 1]]))
+
+    def test_r_notation_with_other_coefficients_is_not_read(self):
+        for q in ("2R2-R1 をしました。次は？", "R2-R1×3 をしました。次は？", "R3+R2*3 をしました。次は？"):
+            with self.subTest(q):
+                self.assertEqual(PR.student_ops(q), [])
+
+    def test_coordinates_are_not_rows(self):
+        self.silent("(1,2)の所はこの後どうなりますか？1行目を3で割りました", mop("rref", [[3, 6], [1, 4]]))
+        self.assertEqual(PR.student_rows("(2,1) の成分と (1,2)要素"), [])
 
 
 @mock.patch.dict(os.environ, {"TUTOR_FLOW": "qa", "TUTOR_PLAN": "1", "TUTOR_VERIFY": "0", "TUTOR_VERDICT": "0",

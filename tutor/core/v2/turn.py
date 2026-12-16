@@ -1279,7 +1279,11 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     facts = _tool_facts(tools + support) + (("\n" + CLAIM_NOTE + "\n" + _tool_facts(claims)) if claims else "")
     # 掃き出しの途中で次の一手を聞く問いは、学生がどこまで済ませたかを手順と照らし合わせて、材料の先頭に置く（progress.py。
     # セット A の確かめで、同じ列の残りの一手を飛ばして次の列を案内した）
-    next_note = PG.next_step_note(wq, tools + support)
+    try:
+        next_note = PG.next_step_note(wq, tools + support)
+    except Exception as exc:  # noqa: BLE001 - 照らし合わせられなくても答えは続ける
+        next_note = ""
+        ctx.debug.setdefault("warnings", []).append(f"next_step failed: {type(exc).__name__}"[:200])
     if next_note:
         facts = next_note + "\n" + facts
     calc_md = "\n\n".join([CTL.block(t, title="この問題の計算" if len(tools) == 1 else f"この問題の計算（{i + 1}）")
