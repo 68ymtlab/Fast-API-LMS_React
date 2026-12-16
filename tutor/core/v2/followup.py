@@ -48,6 +48,7 @@ SEP = "\n（この質問は、学生が前に送った次の発言の続き）\n
 SEP_CQ = "\n（この質問は、チューターが出した次の確かめの問題への答え）\n"
 CQ_PART = "チューターが出した確かめの問題: "  # 確かめの問題への答えにつないだ発言の、続きとしてつなぐ形
 MAX_USE = 3
+MAX_CHAIN = 4  # 選んだ発言と、それがつないでいた前の発言を合わせて
 MAX_OUT = 1200  # 前の発言は 1 つ 300 字まで
 
 
@@ -77,9 +78,12 @@ def _one(t) -> str:
     return re.sub(r"\s+", " ", str(t or "")).strip()
 
 
-def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tuple[str, list[str]]:
+def _listing(history: list[dict], check_q: str = "", turns: int = TURNS,
+             chains: list[list[int]] | None = None) -> tuple[str, list[str]]:
     """モデルに見せる前のやりとり（学生の発言に [番号]）と、番号ごとにつなぐ文。つなぐのは学生が打った文そのもので、前につないだ
-    質問（"asked"）は使わない：入れ子になると、決め直す前の古い行列と新しい行列が両方入り、見せた文とつなぐ文も食い違う（r21）。"""
+    質問（"asked"）は使わない：入れ子になると、決め直す前の古い行列と新しい行列が両方入り、見せた文とつなぐ文も食い違う（r21）。
+    chains を渡すと、番号ごとに「その発言に答えるときにつないだ、前の学生の発言の番号」を入れる（asked の中に、前の学生の文が
+    そのまま入っているもの。伏せて書きかえた文は入らない）。"""
     rows = [h for h in history if h.get("role") in ("user", "assistant")][-2 * turns:]
     lines, items = [], []
     for h in rows:
@@ -93,11 +97,17 @@ def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tupl
             # モデルにもその問題を見せる（見せる文とつなぐ文をそろえる：r25）。学生の発言にもつないだ形は学生の文で出す（入れ子：r24）
             if SEP_CQ in asked and SEP not in asked:
                 cq = asked.split(SEP_CQ, 1)[1].strip()
+                if chains is not None:
+                    chains.append([])
                 items.append(CQ_PART + cq)
                 lines.append(f"[{len(items)}] 学生: {said}（チューターが出した確かめの問題への答え。その問題: {_one(cq)[:200]}）")
             else:
+                block = asked.split(SEP, 1)[1] if SEP in asked else ""
+                if chains is not None:
+                    chains.append([n + 1 for n, it in enumerate(items) if block and not it.startswith(CQ_PART) and it in block])
                 items.append(str(h.get("text")).strip())
                 lines.append(f"[{len(items)}] 学生: {said}")
+                continue
         else:
             body = _one(h.get("text"))[:300]
             if body:
@@ -111,7 +121,8 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
     """選んだ前の発言（そのまま）に今の発言（そのまま）をつないだ質問。何も選ばなければ None。info に選んだ番号・理由を書く。
     check_q は答えを待っている確かめの問題の文（画面には答えの下に別の欄で出て、会話の記録には残らない：r19）。"""
     info = info if info is not None else {}
-    listing, items = _listing(history, check_q)
+    chains: list[list[int]] = []
+    listing, items = _listing(history, check_q, chains=chains)
     user = f"前のやりとり:\n{listing}\n\n学生の最新の発言: {text.strip()}"
     data = llm.json("followup", SYSTEM, user, schema_name="v2_followup", schema=SCHEMA, max_tokens=200)
     raw = (data or {}).get("use") if isinstance(data, dict) else None
@@ -145,9 +156,18 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
     else:  # 学生の発言と確かめの問題を両方選んだら、学生の発言だけ（確かめの問題は値を変えた同じ名前の行列を使う：r21）
         use = [i for i in use if i != 0]
         info["use"] = use
-        parts = []
-        for i in sorted(use)[-MAX_USE:]:  # 古い順
+        # 選んだ発言が、それ自体前の発言につないで答えたもの（「じゃあ右辺を 8 にしたら？」）なら、そのときつないだ発言もつなぐ
+        # （選んだ発言だけでは元の問題が無い：sel12 の m002・m017・m003 など）。多ければ、いちばん古いもの（元の問題）と新しい順
+        sel = sorted(use)[-MAX_USE:]
+        order = sorted({j for i in sel for j in (i, *chains[i - 1])})
+        if len(order) > MAX_CHAIN:
+            order = order[:1] + order[-(MAX_CHAIN - 1):]
+        if len(order) > len(sel):
+            info["chain"] = [i for i in order if i not in sel]
+        idx, parts = [], []
+        for i in order:  # 古い順
             if items[i - 1] not in parts:
+                idx.append(i)
                 parts.append(items[i - 1])
         # 選んだ発言の名前つきの行列が、あとの発言（今の発言も）で別の行列に決め直されていたら、その行列の中身を伏せる（同じ
         # 名前の行列が 2 つ入ると、後ろの段がどちらを使うか決まらない：r22。発言ごと外すと「じゃあ A=… だったら？」で何を
@@ -162,7 +182,8 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
             return None
         kept, changed = [], 0
         for k, p in enumerate(parts):
-            m = _mask_redefined(p, parts[k + 1:] + [text])
+            # 決め直しは、選ばなかった発言も含めて、あとの学生の発言すべてで見る（sel12 の m021：選ばなかった発言の新しい A）
+            m = _mask_redefined(p, items[idx[k]:] + [text])
             changed += m != p
             # 伏せた発言に学生の結果（「-2 になった」）があれば、その発言はつながない。伏せたあとは、その結果が新しい行列に
             # ついてのものに読める（r23）
@@ -297,7 +318,10 @@ def _mask_redefined(part: str, later: list[str]) -> str:
     """part の名前つきの行列・ベクトルのうち、later のどれかで別の中身に決め直されたものの中身を伏せる。位置は正規化した文の
     上のものなので、正規化で長さが変わる発言（「…」「⁻¹」）は正規化した文に伏せて返す（r24）。"""
     mine = _named(part)
-    gone = {n for t in later for n, b in _named(t).items() if n in mine and mine[n] != b}
+    last: dict = {}
+    for t in later:  # 名前ごとに、いちばんあとの決め方と比べる（あとで元の行列に戻したら伏せない）
+        last.update(_named(t))
+    gone = {n for n, b in last.items() if n in mine and mine[n] != b}
     if not gone:
         return part
     norm = _norm(part)

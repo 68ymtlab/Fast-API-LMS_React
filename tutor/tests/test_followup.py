@@ -126,9 +126,39 @@ class RewriteTests(unittest.TestCase):
         hist += [{"role": "user", "text": "じゃあ A = [[2,1],[1,1]] だったら？",
                   "asked": _j("じゃあ A = [[2,1],[1,1]] だったら？", "A = [[1,2],[3,4]] の行列式は？")},
                  {"role": "assistant", "text": "1 です。"}]
-        q, _, _ = self._rw({"use": [2]}, text="その逆行列は？", hist=hist)
-        self.assertEqual(q, _j("その逆行列は？", "じゃあ A = [[2,1],[1,1]] だったら？"))
+        q, info, _ = self._rw({"use": [2]}, text="その逆行列は？", hist=hist)
+        # 選んだ発言がつないでいた前の発言もつなぐ（連鎖）。決め直す前の A は伏せる（sel12）
+        self.assertEqual(q, _j("その逆行列は？", "A = （決め直す前の行列） の行列式は？", "じゃあ A = [[2,1],[1,1]] だったら？"))
         self.assertNotIn("[[1,2],[3,4]]", q)
+        self.assertEqual(info["chain"], [1])
+
+    def test_chain_of_follow_ups_carries_the_original_problem(self):
+        # 「じゃあ右辺を 9 にしたら？」→「そのとき z は？」：選んだ発言がつないでいた元の問題もつなぐ（sel12 の m002・m017）
+        orig = "x + y + z = 6, x - y = 4, y + z = 5 を解いて"
+        hist = _h((orig, "…"))
+        hist += [{"role": "user", "text": "じゃあ右辺の 6 を 9 にしたら？", "asked": _j("じゃあ右辺の 6 を 9 にしたら？", orig)},
+                 {"role": "assistant", "text": "…"}]
+        q, info, _ = self._rw({"use": [2]}, text="そのとき z は？", hist=hist)
+        self.assertEqual(q, _j("そのとき z は？", orig, "じゃあ右辺の 6 を 9 にしたら？"))
+        self.assertEqual(info["chain"], [1])
+        # 多ければ、いちばん古いもの（元の問題）と新しい順に MAX_CHAIN まで
+        hist = _h((orig, "…"))
+        prev = [orig]
+        for n in range(2, 7):
+            said = f"続き{n}"
+            hist += [{"role": "user", "text": said, "asked": _j(said, *prev)}, {"role": "assistant", "text": "…"}]
+            prev = [orig, *[*prev[1:], said][-2:]]  # つなぐ側も、いちばん古いもの（元の問題）を残す
+        q, _, _ = self._rw({"use": [6]}, text="で？", hist=hist)
+        self.assertEqual(q.split(FU.SEP, 1)[1].split("\n")[0], orig)
+        self.assertEqual(len(q.split(FU.SEP, 1)[1].split("\n")), FU.MAX_CHAIN)
+        q, _, _ = self._rw({"use": [5, 6]}, text="で？", hist=hist)  # 5 つ以上になっても、元の問題は残す
+        self.assertEqual(q.split(FU.SEP, 1)[1].split("\n"), [orig, "続き4", "続き5", "続き6"])
+
+    def test_redefinition_in_unselected_later_message_masks(self):
+        # 選ばなかったあとの発言で A が決め直されていたら、選んだ発言の古い A は伏せる（sel12 の m021）
+        hist = _h(("A = [[2,7],[1,8]] の逆行列は？", "…"), ("A = [[6,1],[5,3]] にしたら行列式は？", "…"))
+        q, _, _ = self._rw({"use": [1]}, text="このAの逆行列は？", hist=hist)
+        self.assertNotIn("[[2,7],[1,8]]", q)
 
     def test_check_question(self):
         cq = "B = [[3,1],[2,5]] の逆行列を求めてください（行列で答えてください。例: 1 2 / 3 4）。"
