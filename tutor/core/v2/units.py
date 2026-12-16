@@ -226,43 +226,128 @@ def passage(uid: str) -> dict:
 # 検索
 # ---------------------------------------------------------------------------
 
-class UnitSearcher:
-    """全塊を ruri-v3-reranker-310m で並べ替え、例題と解答を組にして上位を返す（ベンチ v2 の rr_all_pair）。"""
+PREFILTER_DEFAULT = 100
 
-    def __init__(self, rerank=None):
+
+def prefilter_n() -> int:
+    """並べ替えの前に bge-m3 で残す塊の数（TUTOR_RERANK_PREFILTER。未指定なら 100、0 なら絞らず全塊を並べ替える）。"""
+    raw = os.environ.get("TUTOR_RERANK_PREFILTER")
+    if raw is None or not raw.strip():
+        return PREFILTER_DEFAULT
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 0
+
+
+class UnitSearcher:
+    """塊を ruri-v3-reranker-310m で並べ替え、例題と解答を組にして上位を返す（ベンチ v2 の rr_all_pair）。
+
+    先に bge-m3 の埋め込みで検索語ごとに N 塊（TUTOR_RERANK_PREFILTER、既定 100。0 で全塊）へ絞ってから並べ替える（2 段構え）。
+    なぜ: 全塊の並べ替えは塊の数に比例して重く（338 塊で 1 回 中央値 0.86 秒、生成と同じ GPU を取り合うと 5 秒台）、
+    教科書を増やすとそのまま伸びる。絞れば並べ替えは N 塊で止まる。
+    ベンチ v2（質問そのままの 1 回の検索、答えられる@5）では、全塊 dev 0.917 / test 0.891 に対し、
+    bge-m3 上位 100 → ruri で dev 0.911 / test 0.889（対応のある比較で差なし、p=0.25 / 1）、上位 50 では dev で有意に落ちた
+    （rag/decisionrag/results/bench_v2_prefilter.md）。BM25 を足しても上がらなかったので 1 段目は bge-m3 だけ。
+    チューターの最初の検索（検索語 2 つ・定義を添える）でも、N=100 で dev 576 問の答えられる@5 は 0.924 → 0.922（負け 1 問）、
+    修正に使っていない 120 問の出典の当たりは 113 → 113、1 回の時間は 0.81 → 0.35 秒（同時 3 人で 1.71 → 0.60 秒）。
+    塊の埋め込みは見出し付きの文（_doc_text）で作る。本文だけだと dev で負けが 7 問に増えた（reports/tutor_eval/prefilter）。
+    150 問の確かめ（Opus の監査）でも、誤りなし／軽微のみ／不足／重大あり が 89／43／15／3（全塊の前回 88／44／14／4）で、
+    検索の結果が変わった 46 問の悪化・改善は 10／9（変わらない 104 問は 17／16）と、揺れの範囲だった
+    （reports/tutor_eval/recheck_pf100）。それで既定にした。
+    埋め込みに失敗したら全塊の並べ替えに戻す（答えを止めない）。"""
+
+    def __init__(self, rerank=None, embed=None):
         self._rerank = rerank or _vllm_rerank
+        self._embed = embed or _vllm_embed
         data()
+
+    def warm(self) -> None:
+        """起動時に塊の埋め込みを用意する（保存が無い・読めないときは作る。/app/data は読むだけなので起動ごとに作る）。
+        失敗しても何もしない（最初の検索でもう一度試し、だめなら全塊に戻る）。"""
+        if not prefilter_n():
+            return
+        try:
+            unit_vectors(data(), self._embed)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [units] 塊の埋め込みを用意できませんでした（検索は全塊の並べ替えに戻ります）: {type(exc).__name__}: {exc}"[:300], flush=True)
+
+    def _candidates(self, d: dict, queries: list[str], n: int) -> tuple[list[list[int]], list[list[float]]]:
+        """検索語ごとに、bge-m3 の近さで上位 n 塊の位置（d["order"] の添字）と、全塊との近さを返す。"""
+        import numpy as np
+
+        uv = unit_vectors(d, self._embed)
+        qv = np.asarray(self._embed(queries), dtype=np.float32)
+        qv /= np.maximum(np.linalg.norm(qv, axis=1, keepdims=True), 1e-9)
+        sims = qv @ uv.T
+        cands = [sorted(int(i) for i in np.argsort(-s, kind="stable")[:n]) for s in sims]
+        return cands, [[float(x) for x in s] for s in sims]
 
     def search(self, query: str, top_k: int = 5, generate_answer: bool = False,
                allow_fail_decompose: bool = False, extra_queries: list[str] | None = None, **_kw) -> dict:
         """extra_queries があれば、それぞれで並べ替えて塊ごとに高いほうの点を使う（質問そのままと、モデルが作った検索語は
         別の質問で外れるので、両方を使うと当たりが増えた：修正に使っていない 60 問で 46 → 54）。"""
         d = data()
-        docs = [_doc_text(d, u) for u in d["order"]]
+        order = d["order"]
+        docs = [_doc_text(d, u) for u in order]
         queries = [q for q in dict.fromkeys([strip_numbers(query), *(strip_numbers(q) for q in (extra_queries or []))]) if q]
-        if len(queries) <= 1:
-            score_lists = [self._rerank(queries[0] if queries else query, docs)]
+        queries = queries or [query]
+        n = prefilter_n()
+        info: dict = {"n": n} if n else {}
+        cands: list[list[int]] | None = None
+        sims: list[list[float]] | None = None
+        if n and n < len(order):
+            try:
+                cands, sims = self._candidates(d, queries, n)
+            except Exception as exc:  # noqa: BLE001  埋め込みが使えなくても答えは止めない（全塊に戻す）
+                info["fallback"] = f"{type(exc).__name__}: {exc}"[:200]
+                cands = sims = None
+
+        def rerank_one(j: int) -> list[float]:
+            if cands is None:
+                return self._rerank(queries[j], docs)
+            got = self._rerank(queries[j], [docs[i] for i in cands[j]])
+            full = [0.0] * len(order)
+            for i, s in zip(cands[j], got):
+                full[i] = s
+            return full
+
+        if len(queries) == 1:
+            score_lists = [rerank_one(0)]
         else:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(len(queries)) as ex:
-                score_lists = list(ex.map(lambda q: self._rerank(q, docs), queries))
-        sc = {u: max(sl[i] for sl in score_lists) for i, u in enumerate(d["order"])}
-        if len(score_lists) == 1:
-            ranking = pairup(sorted(d["order"], key=lambda u: -sc[u]))
+                score_lists = list(ex.map(rerank_one, range(len(queries))))
+        # 並べる鍵：並べ替えた塊はその点、絞りで落ちた塊は並べ替えた塊すべての下に bge-m3 の近さの順で置く
+        if cands is None:
+            keys = score_lists
+        else:
+            keys = []
+            for j, sl in enumerate(score_lists):
+                inside = set(cands[j])
+                keys.append([sl[i] if i in inside else sims[j][i] - 2.0 for i in range(len(order))])
+            info["reranked"] = [len(c) for c in cands]
+        sc = {u: max(sl[i] for sl in score_lists) for i, u in enumerate(order)}
+        key = {u: max(k[i] for k in keys) for i, u in enumerate(order)}
+        if len(keys) == 1:
+            ranking = pairup(sorted(order, key=lambda u: -key[u]))
         else:
             # それぞれの検索の順位を交互に取る（点の最大で 1 つに並べると、片方の検索のいちばん良い塊が上位から押し出された）
-            pos = {u: i for i, u in enumerate(d["order"])}
-            per = [sorted(d["order"], key=lambda u, sl=sl: -sl[pos[u]]) for sl in score_lists]
+            pos = {u: i for i, u in enumerate(order)}
+            per = [sorted(order, key=lambda u, k=k: -k[pos[u]]) for k in keys]
             merged, seen = [], set()
-            for i in range(len(d["order"])):
+            for i in range(len(order)):
                 for r in per:
                     if r[i] not in seen:
                         seen.add(r[i])
                         merged.append(r[i])
             ranking = pairup(merged)
-        picked = _with_definitions(ranking[:top_k], sc)
+        picked = _with_definitions(ranking[:top_k], key)
         results = [result(u, sc[u]) for u in picked]
-        return {"results": results, "context": "", "knowledge_mode": "units_v2", "ranking": ranking, "queries": queries}
+        out = {"results": results, "context": "", "knowledge_mode": "units_v2", "ranking": ranking, "queries": queries}
+        if info:
+            out["prefilter"] = info
+        return out
 
 
 _MAT_RE = re.compile(r"\[\s*\[.*?\]\s*\]|\\begin\{[pbv]?matrix\}.*?\\end\{[pbv]?matrix\}", re.S)
@@ -309,6 +394,64 @@ def _doc_text(d: dict, uid: str) -> str:
     loc = d["loc"][uid]
     head = "／".join(x for x in [loc.get("sec_title"), loc.get("sub"), loc.get("label") or d["by"][uid].get("kind", "")] if x)
     return f"{head}\n{text}" if head else text
+
+
+EMBED_MODEL = os.environ.get("TUTOR_PREFILTER_EMBED_MODEL", "BAAI/bge-m3")
+_VEC_LOCK = threading.Lock()
+_VEC: dict = {}
+
+
+def _vectors_path() -> Path:
+    slug = re.sub(r"[^A-Za-z0-9]+", "_", EMBED_MODEL).strip("_").lower()
+    return units_path().with_name(f"unit_vectors_{slug}.npz")
+
+
+def unit_vectors(d: dict, embed=None):
+    """全塊の埋め込み（正規化済み、d["order"] の順）。並べ替えに渡す文（_doc_text）を埋め込む。
+    塊の文が変わったら作り直す（文の SHA-256 で見分ける）。units_v2.json の隣に保存し、次からは読むだけにする。"""
+    import hashlib
+
+    import numpy as np
+
+    docs = [_doc_text(d, u) for u in d["order"]]
+    sha = hashlib.sha256(("\x1e".join([EMBED_MODEL, *docs])).encode("utf-8")).hexdigest()
+    with _VEC_LOCK:
+        if _VEC.get("sha") == sha:
+            return _VEC["v"]
+        p = _vectors_path()
+        v = None
+        try:
+            z = np.load(p)
+            if str(z["sha"]) == sha:
+                v = z["v"]
+        except (OSError, KeyError, ValueError):
+            v = None
+        if v is None:
+            v = np.asarray((embed or _vllm_embed)(docs), dtype=np.float32)
+            v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+            try:
+                tmp = p.with_name(p.stem + ".tmp.npz")
+                np.savez(tmp, sha=np.array(sha), v=v)
+                os.replace(tmp, p)
+            except OSError:
+                pass  # 保存できなくても、この起動中はメモリのものを使う
+        _VEC.update(sha=sha, v=v)
+        return v
+
+
+def _vllm_embed(texts: list[str]) -> list[list[float]]:
+    """本番の DeepRAGSearcher・関連問題と同じ経路（LiteLLM の /v1/embeddings）で埋め込む。"""
+    import deeprag_search as DS
+
+    out: list[list[float]] = []
+    for i in range(0, len(texts), 32):
+        res = DS._http_json_post(f"{DS.LLM_BASE_URL.rstrip('/')}/v1/embeddings",
+                                 {"model": EMBED_MODEL, "input": texts[i:i + 32], "encoding_format": "float"},
+                                 headers={"Authorization": f"Bearer {DS.LLM_API_KEY}"}, timeout=DS.EMBED_TIMEOUT_SEC)
+        out += [x["embedding"] for x in sorted(res["data"], key=lambda x: x.get("index", 0))]
+    if len(out) != len(texts):
+        raise RuntimeError(f"embeddings: {len(out)} != {len(texts)}")
+    return out
 
 
 def _vllm_rerank(query: str, docs: list[str]) -> list[float]:
