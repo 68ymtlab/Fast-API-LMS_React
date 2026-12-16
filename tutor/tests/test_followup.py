@@ -133,12 +133,37 @@ class RewriteTests(unittest.TestCase):
     def test_check_question(self):
         cq = "B = [[3,1],[2,5]] の逆行列を求めてください（行列で答えてください。例: 1 2 / 3 4）。"
         q, info, llm = self._rw({"use": [0]}, text="[[5,-1],[-2,3]]/13 で合ってる？", check_q=cq)
-        self.assertEqual(q, _j("[[5,-1],[-2,3]]/13 で合ってる？", "B = [[3,1],[2,5]] の逆行列を求めてください。"))  # 例は外す
+        self.assertEqual(q, "[[5,-1],[-2,3]]/13 で合ってる？" + FU.SEP_CQ + "B = [[3,1],[2,5]] の逆行列を求めてください。")  # 例は外す
         self.assertIn("[0] チューター（確かめの問題", llm.json.call_args[0][2])
         # 学生の発言と一緒に選んだら、学生の発言だけ（確かめの問題は同じ名前で値を変えた行列を使う）
         q, info, _ = self._rw({"use": [0, 1]}, text="BAのほうは？", check_q=cq)
         self.assertEqual(q, _j("BAのほうは？", "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？"))
         self.assertEqual(info["use"], [1])
+
+    def test_check_question_needs_an_answer_like_message(self):
+        # 確かめの問題の答えに見えない発言（「じゃあ固有値は？」）に 0 が返っても、確かめの問題にはつながない（r22）
+        cq = "B = [[3,1],[2,5]] の行列式を求めてください。"
+        q, info, _ = self._rw({"use": [0]}, text="じゃあ固有値は？", check_q=cq)
+        self.assertIsNone(q)
+        self.assertEqual(info["use"], [])
+
+    def test_check_question_body(self):
+        self.assertEqual(FU._cq_body("同じ手順で解いてみましょう。\n\nB = [[1,2],[0,1]] の外積を求めてください（例: (1, 2, 3)）。"),
+                         "B = [[1,2],[0,1]] の外積を求めてください。")
+
+    def test_redefined_names_are_masked(self):
+        # 選んだ発言の A が、あとの発言・今の発言で別の行列に決め直されていたら、その A の中身を伏せる（r22）
+        hist = _h(("A = [[1,2],[3,4]] の行列式は？", "-2"), ("じゃあ A = [[2,1],[1,1]] だったら？", "1"))
+        q, info, _ = self._rw({"use": [1, 2]}, text="その逆行列は？", hist=hist)
+        self.assertEqual(q, _j("その逆行列は？", "A = （決め直す前の行列） の行列式は？", "じゃあ A = [[2,1],[1,1]] だったら？"))
+        self.assertEqual(info["redefined"], 1)
+        q, _, _ = self._rw({"use": [1]}, text="じゃあ A = [[5,1],[1,1]] のときは？", hist=hist)
+        self.assertEqual(q, _j("じゃあ A = [[5,1],[1,1]] のときは？", "A = （決め直す前の行列） の行列式は？"))
+        hist2 = _h((r"$A=\begin{pmatrix}1&2\\3&4\end{pmatrix}$ の逆行列", "…"))
+        q, _, _ = self._rw({"use": [1]}, text="A = [[5,1],[1,1]] なら？", hist=hist2)
+        self.assertNotIn("pmatrix", q)
+        q, _, _ = self._rw({"use": [1]}, text="A = [[1, 2], [3, 4]] の逆行列は？", hist=hist)  # 同じ行列ならそのまま
+        self.assertIn("[[1,2],[3,4]]", q)
 
     def test_too_long(self):
         hist = _h(("A = " + "[[1,2],[3,4]] " * 15 + "の逆行列", "…"), ("B = " + "[[5,6],[7,8]] " * 15 + "の逆行列", "…"),
@@ -174,6 +199,7 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(lead, "（前の「A = [[4,7],[2,9]] の逆行列は？」の続きとして答えます）")
         self.assertEqual(FU.strip_lead(lead + "\n\n答えは 22 です。"), "答えは 22 です。")
         self.assertEqual(FU.strip_lead("（「固有値とは？」として答えます）\n\n本文"), "本文")
+        self.assertEqual(FU.strip_lead("（確かめの問題への答えとして答えます）\n\n本文"), "本文")
         self.assertEqual(FU.strip_lead("答えは 3 です。"), "答えは 3 です。")
 
 
@@ -234,9 +260,32 @@ class RewriteInTurnTests(unittest.TestCase):
         cq = {"id": "c1", "text_md": "B = [[3,1],[2,5]] の行列式を求めよ。", "answer_format": "number", "gold": {"type": "number"}}
         llm = FakeLLM(followup=_use(0))
         seen, resp, st = self._run({"history": self.H, "check_q": cq}, "行列式は 13 で合ってる？", llm)
-        self.assertEqual(seen[0][0], _j("行列式は 13 で合ってる？", "B = [[3,1],[2,5]] の行列式を求めよ。"))
+        self.assertEqual(seen[0][0], "行列式は 13 で合ってる？" + FU.SEP_CQ + "B = [[3,1],[2,5]] の行列式を求めよ。")
         self.assertTrue(st["check_q"]["revealed"])  # 値がふつうの答えで出るので、採点で「正解」にしない
         self.assertTrue(resp["text_md"].startswith("（確かめの問題への答えとして答えます）"))
+
+    def test_lead_line_is_not_touched_by_value_fixes(self):
+        # 先頭の 1 行に写した前の発言の古い A を、本文の |A| の直しが名前の定義として拾わない（r22）
+        # 前の発言の学生の主張（|A| = 5）が、先頭の 1 行の中で書きかえられて、学生の言葉として正しい値が出ることもない
+        hist = _h((r"$A=\begin{pmatrix}1&2\\3&4\end{pmatrix}$ の行列式、$|A| = 5$ になったけど合ってる？", "…"))
+        llm = FakeLLM(followup=_use(1))
+
+        def fake_route(ctx, t):
+            return ctx.response("answer", "説明です。")
+
+        with mock.patch.dict(os.environ, {"TUTOR_FOLLOWUP": "1"}), \
+                mock.patch.object(TT, "_route_text", side_effect=fake_route):
+            resp, _ = TT.handle_turn({"history": hist}, {"text": "なんで違うの？"}, deps(llm))
+        self.assertTrue(resp["text_md"].startswith("（前の「"))
+        self.assertIn("|A| = 5", resp["text_md"].split("\n\n")[0])
+
+    def test_check_question_without_data_is_not_offered(self):
+        cq = {"id": "e1", "text_md": "解けたら、下の欄に答えを入れてください。", "answer_format": "number", "gold": {"type": "number"}}
+        llm = FakeLLM(followup=_use(0))
+        seen, _, st = self._run({"history": self.H, "check_q": cq}, "これで合ってる？", llm)
+        self.assertNotIn("[0]", llm.calls[0]["kwargs"]["messages"][1]["content"])
+        self.assertEqual(seen, [("これで合ってる？", None)])
+        self.assertFalse(st["check_q"].get("revealed"))
 
     def test_said_survives_a_clarify_question(self):
         # つないだ質問で聞き返したあと、選択肢を選んで答える往復でも、学生の答えを読むコードは今の発言そのもの（r21）
@@ -250,6 +299,8 @@ class RewriteInTurnTests(unittest.TestCase):
 
     def test_grid_matrix_is_recorded(self):
         self.assertEqual(TT._grid_text([[1, 2], [3, -4]]), "[[1,2],[3,-4]]")
+        self.assertEqual(TT._grid_text({"name": "A", "rows": [[1, 2], [3, -4]], "operation": "inverse"}), "[[1,2],[3,-4]]")  # 画面の送り方
+        self.assertEqual(TT._grid_text({"name": "A"}), "[matrix]")
         self.assertEqual(TT._grid_text([[1, 2], [3]]), "[matrix]")
         self.assertEqual(TT._grid_text(5), "[matrix]")
 

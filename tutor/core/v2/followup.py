@@ -45,6 +45,7 @@ SCHEMA = {"type": "object", "properties": {"use": {"type": "array", "items": {"t
           "additionalProperties": False}
 # つないだ質問の形：今の発言を先に置き（後ろの段の「最初の問い」「先頭の主張」が今の発言になるように：r21）、そのあとに前の発言
 SEP = "\n（この質問は、学生が前に送った次の発言の続き）\n"
+SEP_CQ = "\n（この質問は、チューターが出した次の確かめの問題への答え）\n"
 MAX_USE = 3
 MAX_OUT = 1200  # 前の発言は 1 つ 300 字まで
 
@@ -113,8 +114,14 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         info["dropped"] = [x for x in raw if x not in use][:5]
     if not use:
         return None
-    if use == [0]:  # 確かめの問題への答え：確かめの問題だけにつなぐ（答えの書き方の例は外す：r21）
-        parts = [_EXAMPLE.sub("", check_q).strip()]
+    if 0 in use and not _ANSWERISH.search(text):  # 確かめの問題の答えに見えない発言は、確かめの問題につながない（r22）
+        use = [i for i in use if i != 0]
+        info["use"] = use
+        if not use:
+            return None
+    if use == [0]:  # 確かめの問題への答え：確かめの問題だけにつなぐ（答えの書き方の例・呼びかけの文は外す：r21・r22）
+        q = text.strip() + SEP_CQ + _cq_body(check_q)
+        return q if len(q) <= MAX_OUT else None
     else:  # 学生の発言と確かめの問題を両方選んだら、学生の発言だけ（確かめの問題は値を変えた同じ名前の行列を使う：r21）
         use = [i for i in use if i != 0]
         info["use"] = use
@@ -122,6 +129,13 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         for i in sorted(use)[-MAX_USE:]:  # 古い順
             if items[i - 1] not in parts:
                 parts.append(items[i - 1])
+        # 選んだ発言の名前つきの行列が、あとの発言（今の発言も）で別の行列に決め直されていたら、その行列の中身を伏せる（同じ
+        # 名前の行列が 2 つ入ると、後ろの段がどちらを使うか決まらない：r22。発言ごと外すと「じゃあ A=… だったら？」で何を
+        # 求めるかが消える）
+        masked = [_mask_redefined(p, parts[k + 1:] + [text]) for k, p in enumerate(parts)]
+        if masked != parts:
+            info["redefined"] = sum(a != b for a, b in zip(masked, parts, strict=True))
+        parts = masked
     q = text.strip() + SEP + "\n".join(parts)
     if len(q) > MAX_OUT:
         info["rejected"] = "too_long"
@@ -129,10 +143,34 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
     return q
 
 
-_EXAMPLE = re.compile(r"[（(][^（）()]*例\s*[:：][^（）()]*[）)]|例\s*[:：][^。\n]*")
+_EXAMPLE = re.compile(r"[（(][^（）()\n]*例\s*[:：][^\n]*?[）)](?=。|\n|$)|例\s*[:：][^。\n]*")
+_CALL = re.compile(r"^[^\n。]*ましょう。\s*")  # 「同じ手順で解いてみましょう。」（「解いて」で振り分けが連立方程式になる：r22）
+_ANSWERISH = re.compile(r"合って|あって|正し|ですか|でしょうか|でいい|で大丈夫|でOK|かな|答えは|になった|になりました")
+_NAMED = re.compile(r"(?<![A-Za-z])([A-Z])\s*(?:=|＝)\s*(\[\[.*?\]\]|\\begin\{[pbv]?matrix\}.*?\\end\{[pbv]?matrix\})", re.DOTALL)
 
 
-_LEAD = re.compile(r"^（(?:前の)?「.*?」(?:の続き)?として答えます）\s*", re.DOTALL)
+def _cq_body(check_q: str) -> str:
+    return _CALL.sub("", _EXAMPLE.sub("", check_q).strip()).strip()
+
+
+def _named(text: str) -> dict[str, str]:
+    """発言の中の名前つきの行列（名前 → 空白を除いた中身）。"""
+    return {n: re.sub(r"\s+", "", b) for n, b in _NAMED.findall(text or "")}
+
+
+_OLD = "（決め直す前の行列）"
+
+
+def _mask_redefined(part: str, later: list[str]) -> str:
+    """part の名前つきの行列のうち、later のどれかで別の中身に決め直されたものの中身を伏せる。"""
+    mine = _named(part)
+    gone = {n for t in later for n, b in _named(t).items() if n in mine and mine[n] != b}
+    if not gone:
+        return part
+    return _NAMED.sub(lambda m: f"{m.group(1)} = {_OLD}" if m.group(1) in gone else m.group(0), part)
+
+
+_LEAD = re.compile(r"^（(?:(?:前の)?「.*?」(?:の続き)?|確かめの問題への答え)として答えます）\s*", re.DOTALL)
 
 
 def strip_lead(text: str) -> str:
@@ -142,10 +180,10 @@ def strip_lead(text: str) -> str:
 
 def lead_line(question: str, check: bool = False) -> str:
     """答えの最初に置く 1 行（どの発言の続きとして受け取ったかを学生に見せる）。"""
+    if check or SEP_CQ in question:
+        return "（確かめの問題への答えとして答えます）"
     if SEP not in question:
         return f"（「{question}」として答えます）"
-    if check:
-        return "（確かめの問題への答えとして答えます）"
     prev = " ／ ".join(_one(x) for x in question.split(SEP, 1)[1].split("\n") if x.strip())
     if len(prev) > 120:
         prev = prev[:120] + "…"

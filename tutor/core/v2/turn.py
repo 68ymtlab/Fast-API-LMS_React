@@ -328,6 +328,9 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
             ctx.debug["fixed_products"] = fixed
         # 教科書の原文の引用は、数式の整形・積の直しの後に入れる（整形が原文の値を書きかえないように：codex_safety_proposal の指摘）
         resp["text_md"] = SA.render(resp["text_md"], ctx.quotes)
+        lead = resp.pop("_lead", None)
+        if lead:  # 前の発言につないだときの受け取り方の 1 行（数式の直しの対象にしない）
+            resp["text_md"] = lead + "\n\n" + resp["text_md"]
         try:
             from . import units as UN
             refs = UN.refs_in(resp["text_md"])
@@ -340,6 +343,7 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
         ctx.debug["char_count"] = char_count(resp.get("text_md", ""))
     ctx.debug["llm_calls"] = list(ctx.llm.calls)
     ctx.debug["pending_after"] = (ctx.state.get("pending") or {}).get("type")
+    resp.pop("_lead", None)
     if keep_state is not None:      # 失敗したターンは状態を変えない
         st = new_state()
         st.update(copy.deepcopy(keep_state or {}))
@@ -361,11 +365,13 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
 
 def _grid_text(m) -> str:
     """入力欄から送った行列を、会話の記録に残す形（[[1,2],[3,4]]）。学生が入れた行列なので、あとで続きの質問につないでよい。"""
+    if isinstance(m, dict):  # 画面の入力欄は {"name", "rows", "operation"} で送る（r22）
+        m = m.get("rows")
     try:
         rows = [[str(x).strip() for x in r] for r in m]
         if rows and all(rows) and all(len(r) == len(rows[0]) for r in rows):
             return "[[" + "],[".join(",".join(r) for r in rows) + "]]"
-    except TypeError:
+    except (TypeError, AttributeError):
         pass
     return "[matrix]"
 
@@ -436,7 +442,9 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         ctx.said = text
     resp = _route_text(ctx, asked or text)
     if asked and resp.get("text_md") and resp.get("kind") in ("answer", "short"):
-        resp["text_md"] = FU.lead_line(asked, check=to_check) + "\n\n" + resp["text_md"]
+        # 先頭の 1 行は _finish の数式の直し（fix_named・fix_products）のあとで付ける。前に付けると、この行に写した前の発言の
+        # 行列（同じ名前の古い A）を名前の定義として拾い、本文の正しい値を書きかえる（r22）
+        resp["_lead"] = FU.lead_line(asked, check=to_check)
         resp["followup_question"] = asked
     return resp
 
@@ -467,6 +475,8 @@ def _followup_question(ctx: Ctx, text: str) -> str | None:
         return None
     info: dict = {}
     cq_text = str((ctx.state.get("check_q") or {}).get("text_md") or "") if _check_active(ctx.state) else ""
+    if not re.search(r"\d", cq_text):  # 数の無い確かめの問題（演習の「解けたら下の欄に」など）はつながない（r22）
+        cq_text = ""
     try:
         with ctx.timer("followup"):
             q = FU.rewrite(ctx.llm, text, hist, info, check_q=cq_text)
@@ -782,7 +792,7 @@ def _clarify_response(ctx: Ctx, text: str, tj: dict, amb: dict) -> dict:
         used.append(topic)
     st["clarify_used"] = used
     st["pending"] = {"type": "clarify", "question": text, "topic": topic, "options": opts, "said": ctx.said}
-    st["last_clarify"] = {"question": text, "topic": topic, "options": opts}
+    st["last_clarify"] = {"question": text, "topic": topic, "options": opts, "said": ctx.said}
     ctx.debug["route"] = "clarify"
     ctx.debug["char_count"] = char_count(body)
     options = [{"id": o["id"], "label": o["label"]} for o in opts] + [dict(CL.OMAKASE)]
