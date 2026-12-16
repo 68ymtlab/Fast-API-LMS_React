@@ -164,8 +164,8 @@ def grid_into_text(matrix: dict, text: str, pending: dict | None = None) -> str 
     name = (matrix.get("name") or "A").strip() or "A"
     if not re.fullmatch(r"[A-Z]", name):
         return None   # チューターが文の中で名前として読むのは大文字 1 文字だけ
-    if any(m.name in (None, name) for m in scan(text).matrices):
-        return None   # 文に同じ名前の行列、または名前を読めない行列（「Bを[[…]]として」）がある。別の名前と分かれば両方を渡す
+    if any(m.name == name or (m.name is None and len(m.matrix[0]) > 1) for m in scan(text).matrices):
+        return None   # 文に同じ名前の行列、または名前を読めない行列（「Bを[[…]]として」）がある。別の名前・点（1 列）なら両方を渡す
     body = ",".join("[" + ",".join(x or "0" for x in r) + "]" for r in rows)  # 空のマスは 0（画面と同じ）
     return f"{name} = [{body}] とする。{text}"
 

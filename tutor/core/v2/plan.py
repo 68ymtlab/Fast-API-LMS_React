@@ -434,8 +434,8 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
     for k, a in enumerate(comp):
         if ans[k] == 0:
             js = [j for j, d in enumerate(done) if d.get("point_as_preimage") and asks_preimage_of(a["text"], d)
-                  # 問いが言う変換の数が、計算が行った変換の数より多ければ別の量（回転のあとの点を、行列だけで計算した：Opus のレビュー）
-                  and not _more_moves(a["text"], d)]
+                  # 行列 1 つだけの計算を、行列 1 つで移すとはっきり言う問いにだけ当てる（合成・回転などの問いに行列だけの計算を当てない）
+                  and _single_matrix_calc(d) and _plainly_one_move(a["text"])]
             c = checks[k] if k < len(checks) else {}
             if len(js) == 1 and not (c.get("calc") == js[0] + 1 and c.get("skipped") is True) and js[0] + 1 not in ans:
                 ans[k] = js[0] + 1
@@ -452,43 +452,40 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
     return {"answers": ans, "checks": checks, "skipped": skipped, "other": other}
 
 
-# 問いが言う変換の数と、計算が行った変換の数を比べる（言い回しの決め打ちだけで「2 回目の変換」を見分けると、
-# 「移した後の点」まで拾って決まりが効かず、また「f で移し g で移す」を取りこぼした：Opus の再レビュー 2 回）。
-# 変換の種類の言葉（種類ごとに 1 つと数える）
-_MOVE_KINDS = [re.compile(x) for x in (r"回転|回す", r"対称|反転|折り返|鏡映", r"拡大(?!係数)|縮小|\d+倍", r"射影",
-                                         r"せん断", r"ずら|平行移動")]
-# 2 回以上の変換を言う言葉
-_SEVERAL = re.compile(r"合成|続け|さらに|それから|してから")
-# 行列の名前で移す（「B で」「A により」「A をかけ」）。名前の後ろの _1・' も名前のうち。数えないもの：E・O（単位・零行列）、
-# 点の名前（「点 X」）、1 次変換・写像の名前（「1 次変換 T で」）、指数の字（A^T、R^2 の R）
-_MOVE_BY_NAME = re.compile(r"(?<![A-Za-z^{\\])(?<!点)(?<!変換)(?<!写像)([A-DF-NP-Z](?:_\{?\d+\}?|')?)(?![A-Za-z^])\s*(?:で|により|による|を(?:かけ|掛け|作用))")
-# 関数の名前で移す（「f で移し、続けて g で」）
-_MOVE_BY_FUNC = re.compile(r"(?<![A-Za-z\\])([fgh])(?![A-Za-z])\s*(?:で|により|による)")
+# この決まりは、判定がした「別の量」の判断を上書きする。だから使うのは、行列 1 つで移すとはっきり分かる問いだけにする。
+# 言い回しの決め打ちで「2 回目の変換」を見分けると、直すたびに取りこぼしが出た（Opus のレビュー 3 回）。
+# 拾いすぎ（変換 1 回の問いで使わない）は、この決まりを入れる前の動き（判定まかせ）に戻るだけで、誤った答えを確かめたものとして出さない。
+# 取りこぼし（合成の問いに行列 1 つの計算を当てる）は、誤った答えを確かめたものとして出す。なので拾いすぎの側に倒す。
+_OTHER_MOVE = re.compile(
+    r"回転|回す|回し|対称|反転|折り返|鏡映|拡大(?!係数)|縮小|縮め|伸ば|\d+倍|倍に|射影|せん断|ずら|平行移動|合成|施|∘|○"
+    r"|続け|続い|さらに|それから|してから|もう一度|もう1度|\d+回|二回|何回"
+    r"|(?:あと|後)(?:で|に|、|,)?[^点。]{0,12}?(?:移|かけ|掛け|作用)")
+# 文の頭のつなぎの言葉（小問の「さらに、」「次に、」）は変換のことではない
+_LEAD = re.compile(r"^(?:さらに|次に|それから|また|では|じゃあ)[、,]?")
+# 名前（大文字 1 文字、後ろの _1・' も名前のうち）。数えないもの：E・O（単位・零行列）、点の名前（「点 X」）、
+# 1 次変換・写像の名前（「1 次変換 T」）、指数や集合の字（A^T、R^2、\mathbb{R}）
+_NAME = re.compile(r"(?<![A-Za-z^{\\])(?<!点)(?<!変換)(?<!写像)([A-DF-NR-Z](?:_\{?\d+\}?|')?)(?![A-Za-z^\d])")
 
 
-def _moves_in_question(text: str) -> int:
-    from calc.parse_text import normalize_text, scan
-
-    t = normalize_text(text or "")
-    found = scan(t).matrices
-    # 名前の付いた行列（「A = [[…]]」）と移すのに使った名前（「B で」）を合わせ、名前の無い行列はそれぞれ 1 つと数える
-    flat = re.sub(r"\s+", "", t)   # 「1 次変換 T で」「点 X で」の空白で、除く条件を外さない
-    names = {m.name for m in found if m.name} | set(_MOVE_BY_NAME.findall(flat))
-    mats = max(len(names) + sum(1 for m in found if not m.name), len(set(_MOVE_BY_FUNC.findall(flat))))
-    n = mats + sum(1 for k in _MOVE_KINDS if k.search(t))
-    return max(n, 2) if _SEVERAL.search(t) else n
-
-
-def _moves_in_calc(d: dict) -> int:
+def _single_matrix_calc(d: dict) -> bool:
+    """計算が、行列 1 つだけの変換（変換の列が空、行列を並べていない）か。"""
     args = d.get("args") or {}
     m = args.get("matrix")
     many = isinstance(m, list) and m and isinstance(m[0], list) and m[0] and isinstance(m[0][0], list)
-    return len(args.get("sequence") or []) + (len(m) if many else (1 if m else 0))
+    return bool(m) and not many and not args.get("sequence")
 
 
-def _more_moves(text: str, d: dict) -> bool:
-    """問いが、計算が行った変換（行列・変換の列）より多くの変換を言っているか。"""
-    return _moves_in_question(text) > _moves_in_calc(d)
+def _plainly_one_move(text: str) -> bool:
+    """問いが、行列 1 つで移すことだけを言っているとはっきり分かるか（迷えば False）。"""
+    from calc.parse_text import normalize_text, scan
+
+    t = normalize_text(text or "")
+    flat = _LEAD.sub("", re.sub(r"\s+", "", t))
+    if len(scan(t).matrices) > 1 or _OTHER_MOVE.search(flat):
+        return False
+    if re.search(r"(?<![A-Za-z\\])[fgh](?![A-Za-z])", flat) or re.search(r"(?<![A-Za-z\\])[A-Z]{2}(?![A-Za-z])", flat):
+        return False   # 関数の名前で移す（f・g）、行列の積（BA）
+    return len(set(_NAME.findall(flat))) <= 1
 
 
 def asks_preimage_of(ask: str, d: dict) -> bool:
