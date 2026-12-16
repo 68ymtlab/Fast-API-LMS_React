@@ -131,7 +131,8 @@ class PartialSolutionInTheAnswerTests(unittest.TestCase):
         hist = [{"role": "user", "text": "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いて"},
                 {"role": "assistant", "kind": "answer", "text": "解は無数にあります。"}]
         said = "x=5, y=-2, z=0 になった。これで答えになってる？"
-        rewritten = "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いて\nこの続きの質問：x=5, y=-2, z=0 になった。これで答えになってる？"
+        rewritten = ("x=5, y=-2, z=0 になった。これで答えになってる？" + "\n（この質問は、学生が前に送った次の発言の続き）\n"
+                     + "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いて")
         plan = {"asks": [{"text": "x=5, y=-2, z=0 がこの連立方程式の答えか", "kind": "yesno"}],
                 "calcs": [{"tool": "linear_system", "args": {"equations": EQS, "operation": "solve", "method": "row_reduction"}}]}
         seen = {}

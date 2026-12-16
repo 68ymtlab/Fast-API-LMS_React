@@ -43,9 +43,10 @@ SYSTEM = (
 )
 SCHEMA = {"type": "object", "properties": {"use": {"type": "array", "items": {"type": "integer"}}}, "required": ["use"],
           "additionalProperties": False}
-SEP = "\nこの続きの質問："  # つないだ質問の、前の発言と今の発言の境
+# つないだ質問の形：今の発言を先に置き（後ろの段の「最初の問い」「先頭の主張」が今の発言になるように：r21）、そのあとに前の発言
+SEP = "\n（この質問は、学生が前に送った次の発言の続き）\n"
 MAX_USE = 3
-MAX_OUT = 1200  # 前の発言は 1 つ 300 字まで（前につないだ質問は 1200 字まで）
+MAX_OUT = 1200  # 前の発言は 1 つ 300 字まで
 
 
 def enabled() -> bool:
@@ -75,16 +76,16 @@ def _one(t) -> str:
 
 
 def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tuple[str, list[str]]:
-    """モデルに見せる前のやりとり（学生の発言に [番号]）と、番号ごとにつなぐ文（前の発言を前につないでいれば、つないだ質問）。"""
+    """モデルに見せる前のやりとり（学生の発言に [番号]）と、番号ごとにつなぐ文。つなぐのは学生が打った文そのもので、前につないだ
+    質問（"asked"）は使わない：入れ子になると、決め直す前の古い行列と新しい行列が両方入り、見せた文とつなぐ文も食い違う（r21）。"""
     rows = [h for h in history if h.get("role") in ("user", "assistant")][-2 * turns:]
     lines, items = [], []
     for h in rows:
         if h["role"] == "user":
             said = _one(h.get("text"))
-            use = str(h.get("asked") or h.get("text") or "").strip()
-            if not said or not use or said == "[matrix]":
+            if not said or said == "[matrix]":
                 continue
-            items.append(use)
+            items.append(str(h.get("text")).strip())
             lines.append(f"[{len(items)}] 学生: {said}")
         else:
             body = _one(h.get("text"))[:300]
@@ -112,18 +113,23 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         info["dropped"] = [x for x in raw if x not in use][:5]
     if not use:
         return None
-    if 0 in use:  # 確かめの問題への答え：確かめの問題だけにつなぐ（前の問題の行列と混ぜない）
-        parts = [check_q.strip()]
-    else:
+    if use == [0]:  # 確かめの問題への答え：確かめの問題だけにつなぐ（答えの書き方の例は外す：r21）
+        parts = [_EXAMPLE.sub("", check_q).strip()]
+    else:  # 学生の発言と確かめの問題を両方選んだら、学生の発言だけ（確かめの問題は値を変えた同じ名前の行列を使う：r21）
+        use = [i for i in use if i != 0]
+        info["use"] = use
         parts = []
         for i in sorted(use)[-MAX_USE:]:  # 古い順
             if items[i - 1] not in parts:
                 parts.append(items[i - 1])
-    q = "\n".join(parts) + SEP + text.strip()
+    q = text.strip() + SEP + "\n".join(parts)
     if len(q) > MAX_OUT:
         info["rejected"] = "too_long"
         return None
     return q
+
+
+_EXAMPLE = re.compile(r"[（(][^（）()]*例\s*[:：][^（）()]*[）)]|例\s*[:：][^。\n]*")
 
 
 _LEAD = re.compile(r"^（(?:前の)?「.*?」(?:の続き)?として答えます）\s*", re.DOTALL)
@@ -134,12 +140,13 @@ def strip_lead(text: str) -> str:
     return _LEAD.sub("", text or "", count=1)
 
 
-def lead_line(question: str) -> str:
+def lead_line(question: str, check: bool = False) -> str:
     """答えの最初に置く 1 行（どの発言の続きとして受け取ったかを学生に見せる）。"""
     if SEP not in question:
         return f"（「{question}」として答えます）"
-    prev = question.rsplit(SEP, 1)[0]
-    prev = " ／ ".join(_one(x) for x in prev.split(SEP)[0].split("\n") if x.strip())
+    if check:
+        return "（確かめの問題への答えとして答えます）"
+    prev = " ／ ".join(_one(x) for x in question.split(SEP, 1)[1].split("\n") if x.strip())
     if len(prev) > 120:
         prev = prev[:120] + "…"
     return f"（前の「{prev}」の続きとして答えます）"

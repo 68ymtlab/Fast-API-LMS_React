@@ -69,6 +69,11 @@ def _h(*pairs):
     return out
 
 
+def _j(text, *parts):
+    """つないだ質問（今の発言が先、そのあと前の発言）。"""
+    return text + FU.SEP + "\n".join(parts)
+
+
 def _use(*nums):
     return json.dumps({"use": list(nums)})
 
@@ -87,7 +92,7 @@ class RewriteTests(unittest.TestCase):
 
     def test_joins_the_chosen_message_verbatim(self):
         q, info, _ = self._rw({"use": [1]})
-        self.assertEqual(q, "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？\nこの続きの質問：(1,2)だけもう一回")
+        self.assertEqual(q, _j("(1,2)だけもう一回", "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？"))
         self.assertEqual(info["use"], [1])
 
     def test_nothing_chosen(self):
@@ -100,8 +105,8 @@ class RewriteTests(unittest.TestCase):
         self.assertIsNone(q)  # 確かめの問題が無いので 0 も使えない
         self.assertEqual(info["dropped"], [7, "1", True, 0, -1])
         q, _, _ = self._rw({"use": [2, 1, 1]})
-        self.assertEqual(q.split("\nこの続きの質問：")[0],
-                         "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？\nそもそも行列式って何？")  # 古い順、重ねない
+        self.assertEqual(q, _j("(1,2)だけもう一回", "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？",
+                               "そもそも行列式って何？"))  # 古い順、重ねない
 
     def test_not_a_dict(self):
         self.assertIsNone(self._rw(["1"])[0])
@@ -115,20 +120,25 @@ class RewriteTests(unittest.TestCase):
         self.assertIn("チューター: AB = [[-17,22],[-25,44]]", listing)  # 読むためには見せる
         self.assertIn("[1] 学生: A = [[4,7],[2,9]]", listing)
 
-    def test_earlier_joined_question_is_carried(self):
-        # 前に続きとしてつないだ発言を選ぶと、つないだ質問（前の問題を含む）をつなぐ
-        hist = self.H + [{"role": "user", "text": "(1,2)だけもう一回",
-                          "asked": "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？\nこの続きの質問：(1,2)だけもう一回"},
-                         {"role": "assistant", "text": "22 です。"}]
-        q, _, _ = self._rw({"use": [3]}, text="BAのほうは？", hist=hist)
-        self.assertTrue(q.startswith("A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？"))
-        self.assertTrue(q.endswith("この続きの質問：BAのほうは？"))
+    def test_earlier_joined_question_is_not_nested(self):
+        # 前につないだ質問（"asked"）はつながない。学生が打った文だけ（入れ子にすると、決め直す前の古い行列も入る：r21）
+        hist = _h(("A = [[1,2],[3,4]] の行列式は？", "-2"))
+        hist += [{"role": "user", "text": "じゃあ A = [[2,1],[1,1]] だったら？",
+                  "asked": _j("じゃあ A = [[2,1],[1,1]] だったら？", "A = [[1,2],[3,4]] の行列式は？")},
+                 {"role": "assistant", "text": "1 です。"}]
+        q, _, _ = self._rw({"use": [2]}, text="その逆行列は？", hist=hist)
+        self.assertEqual(q, _j("その逆行列は？", "じゃあ A = [[2,1],[1,1]] だったら？"))
+        self.assertNotIn("[[1,2],[3,4]]", q)
 
     def test_check_question(self):
-        cq = "B = [[3,1],[2,5]] の行列式を求めよ。"
-        q, _, llm = self._rw({"use": [0, 1]}, text="13 で合ってる？", check_q=cq)
-        self.assertEqual(q, cq + "\nこの続きの質問：13 で合ってる？")  # 確かめの問題だけにつなぐ
+        cq = "B = [[3,1],[2,5]] の逆行列を求めてください（行列で答えてください。例: 1 2 / 3 4）。"
+        q, info, llm = self._rw({"use": [0]}, text="[[5,-1],[-2,3]]/13 で合ってる？", check_q=cq)
+        self.assertEqual(q, _j("[[5,-1],[-2,3]]/13 で合ってる？", "B = [[3,1],[2,5]] の逆行列を求めてください。"))  # 例は外す
         self.assertIn("[0] チューター（確かめの問題", llm.json.call_args[0][2])
+        # 学生の発言と一緒に選んだら、学生の発言だけ（確かめの問題は同じ名前で値を変えた行列を使う）
+        q, info, _ = self._rw({"use": [0, 1]}, text="BAのほうは？", check_q=cq)
+        self.assertEqual(q, _j("BAのほうは？", "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？"))
+        self.assertEqual(info["use"], [1])
 
     def test_too_long(self):
         hist = _h(("A = " + "[[1,2],[3,4]] " * 15 + "の逆行列", "…"), ("B = " + "[[5,6],[7,8]] " * 15 + "の逆行列", "…"),
@@ -137,7 +147,7 @@ class RewriteTests(unittest.TestCase):
         q, info, _ = self._rw({"use": [1, 2, 3, 4, 5]}, text="全部の積は？", hist=hist)
         self.assertIsNotNone(q)  # 新しいほうの 3 つまで
         self.assertNotIn("A = ", q)
-        long_hist = [{"role": "user", "text": "続き", "asked": "x" * 1190}, {"role": "assistant", "text": "…"}]
+        long_hist = [{"role": "user", "text": "x" * 1190}, {"role": "assistant", "text": "…"}]
         q, info, _ = self._rw({"use": [1]}, text="全部の積は？", hist=long_hist)
         self.assertIsNone(q)
         self.assertEqual(info["rejected"], "too_long")
@@ -158,8 +168,9 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(items, [])
 
     def test_lead_and_strip(self):
-        q = "A = [[4,7],[2,9]] の逆行列は？\nこの続きの質問：その行列式は？"
+        q = _j("その行列式は？", "A = [[4,7],[2,9]] の逆行列は？")
         lead = FU.lead_line(q)
+        self.assertEqual(FU.lead_line(q, check=True), "（確かめの問題への答えとして答えます）")
         self.assertEqual(lead, "（前の「A = [[4,7],[2,9]] の逆行列は？」の続きとして答えます）")
         self.assertEqual(FU.strip_lead(lead + "\n\n答えは 22 です。"), "答えは 22 です。")
         self.assertEqual(FU.strip_lead("（「固有値とは？」として答えます）\n\n本文"), "本文")
@@ -185,7 +196,7 @@ class RewriteInTurnTests(unittest.TestCase):
     def test_joined_question_is_answered_and_shown(self):
         llm = FakeLLM(followup=_use(1))
         seen, resp, st = self._run({"history": self.H}, "(1,2)だけもう一回", llm)
-        q = "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？\nこの続きの質問：(1,2)だけもう一回"
+        q = _j("(1,2)だけもう一回", "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？")
         self.assertEqual(seen, [(q, "(1,2)だけもう一回")])  # 学生の答え・途中を読むコードは今の発言だけ
         self.assertTrue(resp["text_md"].startswith("（前の「A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？」の続きとして答えます）"))
         self.assertEqual(resp["debug"]["followup"]["use"], [1])
@@ -222,8 +233,25 @@ class RewriteInTurnTests(unittest.TestCase):
     def test_check_question_is_offered(self):
         cq = {"id": "c1", "text_md": "B = [[3,1],[2,5]] の行列式を求めよ。", "answer_format": "number", "gold": {"type": "number"}}
         llm = FakeLLM(followup=_use(0))
-        seen, _, _ = self._run({"history": self.H, "check_q": cq}, "行列式は 13 で合ってる？", llm)
-        self.assertEqual(seen[0][0], "B = [[3,1],[2,5]] の行列式を求めよ。\nこの続きの質問：行列式は 13 で合ってる？")
+        seen, resp, st = self._run({"history": self.H, "check_q": cq}, "行列式は 13 で合ってる？", llm)
+        self.assertEqual(seen[0][0], _j("行列式は 13 で合ってる？", "B = [[3,1],[2,5]] の行列式を求めよ。"))
+        self.assertTrue(st["check_q"]["revealed"])  # 値がふつうの答えで出るので、採点で「正解」にしない
+        self.assertTrue(resp["text_md"].startswith("（確かめの問題への答えとして答えます）"))
+
+    def test_said_survives_a_clarify_question(self):
+        # つないだ質問で聞き返したあと、選択肢を選んで答える往復でも、学生の答えを読むコードは今の発言そのもの（r21）
+        ctx = TT.Ctx({"history": self.H}, deps(FakeLLM()))
+        ctx.said = "x=1 で合ってる？"
+        with mock.patch.object(TT, "_answer", side_effect=lambda c, *a, **k: c.response("answer", c.said or "")):
+            ctx.state["pending"] = {"type": "clarify", "question": "q", "topic": "t", "options": [{"id": "o1", "label": "意味", "goal": "concept"}], "said": ctx.said}
+            ctx2 = TT.Ctx(ctx.state, deps(FakeLLM()))
+            resp = TT._handle_choice(ctx2, "o1", "")
+        self.assertEqual(resp["text_md"], "x=1 で合ってる？")
+
+    def test_grid_matrix_is_recorded(self):
+        self.assertEqual(TT._grid_text([[1, 2], [3, -4]]), "[[1,2],[3,-4]]")
+        self.assertEqual(TT._grid_text([[1, 2], [3]]), "[matrix]")
+        self.assertEqual(TT._grid_text(5), "[matrix]")
 
 
 class RemarkClaimsTests(unittest.TestCase):

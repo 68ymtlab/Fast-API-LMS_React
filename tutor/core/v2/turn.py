@@ -348,7 +348,7 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
     st["turn"] = int(st.get("turn", 0)) + 1
     st["last_kind"] = resp["kind"]
     user_txt = (getattr(ctx, "chip_text", None) or req.get("text") or req.get("answer") or req.get("choice_id")
-                or ("[matrix]" if req.get("matrix") else ""))
+                or (_grid_text(req.get("matrix")) if req.get("matrix") else ""))
     hist = list(st.get("history") or [])
     user_row = {"role": "user", "text": str(user_txt)[:300]}
     if resp.get("followup_question"):  # 書き直した質問も残す（次の書き直しが、前の問題の数をここから拾える）
@@ -357,6 +357,17 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
     hist.append({"role": "assistant", "kind": resp["kind"], "text": FU.strip_lead(resp.get("text_md", ""))[:300]})
     st["history"] = hist[-HISTORY_KEEP:]
     return resp, st
+
+
+def _grid_text(m) -> str:
+    """入力欄から送った行列を、会話の記録に残す形（[[1,2],[3,4]]）。学生が入れた行列なので、あとで続きの質問につないでよい。"""
+    try:
+        rows = [[str(x).strip() for x in r] for r in m]
+        if rows and all(rows) and all(len(r) == len(rows[0]) for r in rows):
+            return "[[" + "],[".join(",".join(r) for r in rows) + "]]"
+    except TypeError:
+        pass
+    return "[matrix]"
 
 
 def _check_active(st: dict) -> bool:
@@ -414,13 +425,18 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         ctx.debug["dropped_pending"] = ptype
     st["pending"] = None
     asked = _followup_question(ctx, text)
+    to_check = bool(asked) and (ctx.debug.get("followup") or {}).get("use") == [0]
+    if to_check:
+        # 確かめの問題につないだ：ふつうの答えとして値が出るので、その確かめの問題は「答えを見せた」にする（採点で「正解」に
+        # しない：r21）
+        st["check_q"]["revealed"] = True
     if asked:
         # 学生の答え・途中を読むコードは、今の発言そのものだけを読む。前の発言をつなぐと、前の発言の値・状態で今の判定が
         # 黙ったり、学生がもう済ませた手順を次の一手と言ったりする（r19・r20）。値が前の発言にしかなければ何も言わない
         ctx.said = text
     resp = _route_text(ctx, asked or text)
     if asked and resp.get("text_md") and resp.get("kind") in ("answer", "short"):
-        resp["text_md"] = FU.lead_line(asked) + "\n\n" + resp["text_md"]
+        resp["text_md"] = FU.lead_line(asked, check=to_check) + "\n\n" + resp["text_md"]
         resp["followup_question"] = asked
     return resp
 
@@ -476,6 +492,7 @@ def _consent_choice(ctx: Ctx, yes: bool) -> dict:
     st = ctx.state
     st["outside_consent"] = "yes" if yes else "no"
     q = (st.get("pending") or {}).get("question")
+    ctx.said = (st.get("pending") or {}).get("said")  # 待っていた質問が前の発言につないだものなら、学生の発言そのもの
     st["pending"] = None
     if not q:
         return ctx.short("わかりました。質問を送ってください。", "consent_set")
@@ -764,7 +781,7 @@ def _clarify_response(ctx: Ctx, text: str, tj: dict, amb: dict) -> dict:
     if topic not in used:
         used.append(topic)
     st["clarify_used"] = used
-    st["pending"] = {"type": "clarify", "question": text, "topic": topic, "options": opts}
+    st["pending"] = {"type": "clarify", "question": text, "topic": topic, "options": opts, "said": ctx.said}
     st["last_clarify"] = {"question": text, "topic": topic, "options": opts}
     ctx.debug["route"] = "clarify"
     ctx.debug["char_count"] = char_count(body)
@@ -776,6 +793,7 @@ def _clarify_choice(ctx: Ctx, pend: dict, opt: dict, *, omakase: bool) -> dict:
     st = ctx.state
     st["pending"] = None
     question = pend.get("question", "")
+    ctx.said = pend.get("said")  # 待っていた質問が前の発言につないだものなら、学生の発言そのもの
     route = GOAL_TO_ROUTE.get(opt.get("goal", "image"), "concept")
     if route == "check_work":
         route = "procedure"
@@ -1572,7 +1590,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         elif consent != "no":
             options = list(QA.CONSENT_OPTIONS)
             notice = notice + " " + QA.MSG_CONSENT_PART
-            ctx.state["pending"] = {"type": "outside_consent", "question": question}
+            ctx.state["pending"] = {"type": "outside_consent", "question": question, "said": ctx.said}
     blocks += ref_blocks
     if aux_pub:  # 本文（text）には入れない。画面は figures の kind="aux" を、回答の下の閉じた 1 行として出す
         blocks.append({"kind": "aux_figure", "md": "", "fig": aux_pub["id"], "verified": False, "source": "pregen"})
@@ -1655,7 +1673,7 @@ def _qa_outside(ctx: Ctx, route: str, question: str, results0: list[dict], plan:
     else:
         text = "\n\n".join(x for x in [head, QA.MSG_CONSENT, near_md, verified] if x)
         options = list(QA.CONSENT_OPTIONS)
-        ctx.state["pending"] = {"type": "outside_consent", "question": question}
+        ctx.state["pending"] = {"type": "outside_consent", "question": question, "said": ctx.said}
         tier = "outside"
     if calc_md:
         blocks.append({"kind": "calc", "md": calc_md, "verified": True})
