@@ -4,6 +4,12 @@
 LMS の画面の確認（reports/tutor_eval/debug2_qs.json の h1〜h3）：qa の流れは毎回送られた文だけで答えていたので、
 「固有値ってなに？」のあとの「もっと簡単に言って」を「この概念を最も簡潔に定義すると何か」と分けて教科書に無いとし、
 中身の無い文を返した。書き直すのは、会話の途中で、短く、前を指す言葉がある発言だけ（ほかの質問は今までどおり）。
+
+2026-12-17：会話の評価（reports/tutor_eval/multiturn、35 会話・152 ターン）で、2 ターン目以降 117 ターン中 52 ターンで
+流れが切れた。「(2,2)だけもう一回」「逆行列をどちらから掛けるかだけ教えてください」のように、短くないか前を指す言葉が無い
+発言は書き直されず、答えの段は前の問題を知らないまま答えた（質問の数だけで別の行列を作った、など）。
+そこで、会話の途中の発言は毎回書き直しにかける（TUTOR_FOLLOWUP=short で前の決め方に戻せる）。新しい問題・一般的な質問は
+モデルがそのまま返す。書き直しが学生の数を落とすか、会話に無い数を足したら、書き直しは使わない（check）。
 """
 from __future__ import annotations
 
@@ -18,14 +24,22 @@ _MARK = re.compile(
     r"|もっと|具体例|例を|例で|簡単に|わかりやすく|分かりやすく|詳しく|言い換え")
 
 SYSTEM = (
-    "あなたは線形代数のチューターの前処理係です。学生の最新の発言は、直前のやりとりの続きです。"
-    "前のやりとりを読まなくても意味が通る 1 つの質問に書き直してください。\n"
-    "- 学生が聞きたいこと・頼んでいること（もっと簡単に、例を出して、理由を知りたい など）はそのまま残す。答えは書かない。\n"
-    "- 指示語（それ・この行列・さっきの など）や省かれた話題は、前のやりとりの具体的な用語・行列・ベクトル・数に置きかえる。"
-    "行列・ベクトルは前のやりとりに書かれた成分をそのまま書く。\n"
-    "- 前のやりとりに無い内容・数は足さない。チューターの答えの内容（値・結論）は質問に入れない。\n"
-    "- 学生の口調（です・ます／くだけた言い方）のまま、1 文か 2 文で。\n"
-    "- 前のやりとりと関係のない新しい質問なら、発言をそのまま返す。\n"
+    "あなたは線形代数のチューターの前処理係です。学生の最新の発言は、前のやりとりの続きかもしれません。"
+    "前のやりとりを読まなくても同じ意味になる 1 つの質問に書き直してください。\n"
+    "- 発言がそれだけで意味の通る質問なら（問題の数がすべて書いてある、前と関係のない新しい問題、"
+    "「そもそも〇〇って何？」のような一般的な質問）、発言をそのまま返す。\n"
+    "- 前の問題の続きなら、その問題の行列・ベクトル・連立方程式・点・変換の条件を、前のやりとりに書かれた成分のまま書き込む。"
+    "何を求めるのか（どの成分か、どちらの積か、何を使うのか）もはっきり書く。"
+    "指示語（それ・この行列・さっきの など）や省かれた話題も、具体的な用語・行列・数に置きかえる。\n"
+    "- 会話の中で同じ名前（A など）が決め直されていたら、いちばん新しいものを使う。"
+    "学生が「最初の A」のようにはっきり指していれば、それを使う。\n"
+    "- チューターが前に出した結果を使う質問（「その逆行列で」「さっきの BA の行列式」）では、それが何の結果か"
+    "（例：A = [[5,2],[2,1]] の逆行列）を書く。チューターの答えに書かれた値を写すときは、何の結果かも一緒に書く。\n"
+    "- 学生が自分について言ったこと（わかったところ、勘違い、自分の答えや計算）は落とさずに残す。"
+    "学生の発言にある数・式は、すべて残す。\n"
+    "- 学生が聞きたいこと・頼んでいること（もっと簡単に、例を出して、理由を知りたい、そこだけ など）はそのまま残す。答えは書かない。\n"
+    "- 前のやりとりに無い内容・数は足さない。\n"
+    "- 学生の口調（です・ます／くだけた言い方）のまま、1 文から 3 文で。\n"
     'JSON だけを返す：{"standalone": "書き直した質問"}'
 )
 SCHEMA = {"type": "object", "properties": {"standalone": {"type": "string"}}, "required": ["standalone"],
@@ -36,33 +50,87 @@ def enabled() -> bool:
     return os.environ.get("TUTOR_FOLLOWUP", "1") != "0"
 
 
+def _short_only() -> bool:
+    return os.environ.get("TUTOR_FOLLOWUP", "1") == "short"
+
+
 def needs(text: str, history: list[dict] | None) -> bool:
-    """前のやりとりがあり、短く、前を指す言葉がある発言か。"""
+    """書き直しにかけるか。前のやりとりがある発言はすべて（TUTOR_FOLLOWUP=short なら、短く前を指す言葉がある発言だけ）。"""
     if not history or not any(h.get("role") == "user" for h in history):
         return False
     t = (text or "").strip()
-    return 0 < len(t) <= MAX_LEN and bool(_MARK.search(t))
+    if _short_only():
+        return 0 < len(t) <= MAX_LEN and bool(_MARK.search(t))
+    return len(t) > 0
 
 
-def _history_text(history: list[dict], turns: int = 2) -> str:
+TURNS = 6  # 書き直しに見せる往復の数（turn.HISTORY_KEEP = 12 件 = 6 往復）
+
+
+def _history_text(history: list[dict], turns: int = TURNS) -> str:
     rows = [h for h in history if h.get("role") in ("user", "assistant")][-2 * turns:]
     out = []
     for h in rows:
         who = "学生" if h["role"] == "user" else "チューター"
         body = re.sub(r"\s+", " ", str(h.get("text") or "")).strip()
+        asked = re.sub(r"\s+", " ", str(h.get("asked") or "")).strip()
+        if asked and asked != body:
+            body = f"{body}（＝{asked}）"  # 前に書き直した質問。前の問題の数がここに書いてある
         if body:
             out.append(f"{who}: {body}")
     return "\n".join(out)
 
 
-def rewrite(llm, text: str, history: list[dict]) -> str | None:
-    """1 つで読める質問（書き直せなければ None）。"""
-    user = f"前のやりとり:\n{_history_text(history)}\n\n学生の最新の発言: {text.strip()}"
-    data = llm.json("followup", SYSTEM, user, schema_name="v2_followup", schema=SCHEMA, max_tokens=400)
+_FW = str.maketrans("０１２３４５６７８９．", "0123456789.")
+_NUM = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _numbers(text: str) -> list[str]:
+    return _NUM.findall((text or "").translate(_FW))
+
+
+def check(text: str, q: str, history_text: str) -> str:
+    """書き直しを使ってよいか。だめなら理由（空なら使ってよい）。
+    学生の発言の数はすべて書き直しに残り、書き直しの数はすべて発言か前のやりとりにあること（計算に使う数は質問の数から
+    確かめているので、書き直しが数を作ると、その確かめをすり抜ける）。"""
+    got = _numbers(q)
+    lost = [n for n in dict.fromkeys(_numbers(text)) if n not in got]
+    if lost:
+        return f"lost_numbers:{lost[:5]}"
+    seen = set(_numbers(text)) | set(_numbers(history_text))
+    new = [n for n in dict.fromkeys(got) if n not in seen]
+    if new:
+        return f"new_numbers:{new[:5]}"
+    return ""
+
+
+def rewrite(llm, text: str, history: list[dict], info: dict | None = None) -> str | None:
+    """1 つで読める質問（書き直せない・使えなければ None。info に理由を書く）。"""
+    hist = _history_text(history)
+    user = f"前のやりとり:\n{hist}\n\n学生の最新の発言: {text.strip()}"
+    data = llm.json("followup", SYSTEM, user, schema_name="v2_followup", schema=SCHEMA, max_tokens=600)
     q = str((data or {}).get("standalone") or "").strip()
-    if not q or len(q) > 300:
+    if not q or len(q) > MAX_OUT:
+        if info is not None:
+            info["rejected"] = "empty" if not q else "too_long"
+        return None
+    why = check(text, q, hist)
+    if why:
+        if info is not None:
+            info["rejected"], info["proposed"] = why, q[:MAX_OUT]
         return None
     return q
+
+
+MAX_OUT = 500  # 3×3 の行列や連立方程式を書き込むと 300 字を超えることがある
+
+
+_LEAD = re.compile(r"^（「.*?」として答えます）\s*", re.DOTALL)
+
+
+def strip_lead(text: str) -> str:
+    """答えの最初の受け取り方の 1 行を外す（会話の記録に残す答えの本文が、この行で埋まらないように）。"""
+    return _LEAD.sub("", text or "", count=1)
 
 
 def lead_line(question: str) -> str:

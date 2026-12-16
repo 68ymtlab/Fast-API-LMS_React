@@ -346,8 +346,11 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
     user_txt = (getattr(ctx, "chip_text", None) or req.get("text") or req.get("answer") or req.get("choice_id")
                 or ("[matrix]" if req.get("matrix") else ""))
     hist = list(st.get("history") or [])
-    hist.append({"role": "user", "text": str(user_txt)[:300]})
-    hist.append({"role": "assistant", "kind": resp["kind"], "text": resp.get("text_md", "")[:300]})
+    user_row = {"role": "user", "text": str(user_txt)[:300]}
+    if resp.get("followup_question"):  # 書き直した質問も残す（次の書き直しが、前の問題の数をここから拾える）
+        user_row["asked"] = str(resp["followup_question"])[:FU.MAX_OUT]
+    hist.append(user_row)
+    hist.append({"role": "assistant", "kind": resp["kind"], "text": FU.strip_lead(resp.get("text_md", ""))[:300]})
     st["history"] = hist[-HISTORY_KEEP:]
     return resp, st
 
@@ -415,13 +418,14 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
 
 
 def _followup_question(ctx: Ctx, text: str) -> str | None:
-    """会話の続きの短い発言なら、前のやりとりから 1 つで読める質問に書き直す（followup.py）。書き直さなければ None。"""
+    """会話の途中の発言を、前のやりとりから 1 つで読める質問に書き直す（followup.py）。書き直さなければ None。"""
     hist = ctx.state.get("history") or []
     if not FU.enabled() or not FU.needs(text, hist):
         return None
+    info: dict = {}
     try:
         with ctx.timer("followup"):
-            q = FU.rewrite(ctx.llm, text, hist)
+            q = FU.rewrite(ctx.llm, text, hist, info)
     except LLMDownAbort:
         raise
     except Exception as exc:  # noqa: BLE001 - 書き直せなくても、発言のままで答える
@@ -429,6 +433,8 @@ def _followup_question(ctx: Ctx, text: str) -> str | None:
             raise
         ctx.debug.setdefault("warnings", []).append(f"followup failed: {type(exc).__name__}"[:120])
         return None
+    if info:
+        ctx.debug["followup"] = {"from": text, **info}
     if not q or normalize(q) == normalize(text):
         return None
     ctx.debug["followup"] = {"from": text, "to": q}
