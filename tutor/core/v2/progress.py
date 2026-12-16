@@ -14,7 +14,8 @@ push 前の Opus のレビューで、緩い照らし合わせが元の行・0 �
 - 学生が書いたほかの行はすべて、その位置での行列（段の前の行列の、済んだ行だけ段のあとの値にしたもの）の行と同じでなければならない。
   学生が書いた操作も、その位置までに済んだ操作と同じでなければならない。
 - 行が無ければ、学生が書いた操作（「2 行目から 1 行目の 3 倍を引いた」「R2-3R1」）が、ある段の操作（対象の行・使う行・倍数）と同じなら済んでいる。
-- 学生のいる段の残りの操作が次の一手。その段の操作が全部済んでいれば、次の段の操作。
+- 学生のいる段の残りの操作が次の一手。その段の操作が全部済んでいれば、次の段の操作。学生の行列全体が見えていないとき（行を
+  一部だけ・操作だけ書いた）は、書かれていない操作をもうしているかもしれないので、「まだしていなければ」と条件をつけて渡す。
 - 再レビューで足した：読めた操作の外に、行への言及・操作の言葉が残る（省略した並べ方・漢数字・入れかえ）、根拠の行が 2 つの段に当たる、
   その位置より前の行の何倍か・入れかえの段の行を学生が書いていない、ときも何も言わない。「〜たら」は、したことに数えない。
   行列全体（行の数がそろう）を書いたときは、同じ位置の行どうしで比べる。
@@ -32,7 +33,7 @@ _ASKS_NEXT = re.compile(r"次(?:は|の(?:操作|手順|一手|ステップ))|�
 _DID = re.compile(r"(?:(?:に|と)なった|引いた|足した|加えた|かけた|掛けた|をした|やった)(?!ら)"
                   r"|(?:に|と)なりました|引きました|足しました|加えました|かけました|掛けました|をしました|やりました")
 # 行への言及（「3 行目」「2 行から」）と、行の結果を書いた言及（「2 行目が (0 -5 4 | -1)」）
-_MENTION = re.compile(r"\d\s*行目|\d\s*行(?=\s*(?:から|に|を|も|と|が|は|の))")
+_MENTION = re.compile(r"\d\s*行目|\d\s*行(?=\s*(?:から|に|を|も|と|が|は|の))|[RrＲ]\s*_?\s*\d")
 _REPORT = re.compile(r"\d\s*(?:行目|行)\s*(?:が|は|を|も)?\s*(?:=\s*)?[(（\[［]")
 _GROUP = re.compile(r"[(（\[［]([^()（）\[\]［］]{3,120})[)）\]］](?!\s*(?:の\s*)?(?:成分|要素|所|ところ|位置))")
 _NUM = re.compile(r"^[-−]?\d+(?:\.\d+)?(?:/\d+)?$")
@@ -97,7 +98,9 @@ def unread_row_mentions(text: str) -> int:
     3 行目から 1 行目を引いた」「3 行目も消した」「三行目からも」「1 列目は全部消しました」「2 行目と 3 行目を入れかえて」）で、
     した操作の一部しか読めないと、済んだ操作を次の一手と言う（Opus の再レビュー・再々レビュー）。"""
     t = (text or "").translate(_FULL)
-    spans = sorted(m.span() for rx in (_STU_SUB, _STU_ADD, _STU_R, _REPORT, _GROUP) for m in rx.finditer(t))
+    # 取り除く括弧は、行として読める数の並びだけ（括弧の中に書いた操作「（3 行目からも引きました）」は残す：Opus の 4 回目のレビュー）
+    spans = sorted([m.span() for rx in (_STU_SUB, _STU_ADD, _STU_R, _REPORT) for m in rx.finditer(t)]
+                   + [m.span() for m in _GROUP.finditer(t) if student_rows(m.group(0))])
     rest, at = [], 0
     for a, b in spans:
         if a > at:
@@ -176,10 +179,11 @@ def _now(mats, k, hit):
 
 
 def _position(rows, sops, steps):
-    """(学生のいる段の番号, 済んだ行) か None。"""
+    """(学生のいる段の番号, 済んだ行, 行列全体で確かめられたか) か None。"""
     mats = [(_mat(st.before), _mat(st.after)) for st in steps]
     if any(b is None or a is None for b, a in mats):
         return None
+    certain = False   # 学生の行列全体が、その位置の行列と行ごとに同じ（したことをすべて見られた）
     start = mats[0][0]
     if rows:
         evidence = [r for r in rows if not any(_same(r, x) for x in start) and not all(v == 0 for v in r)]
@@ -206,6 +210,7 @@ def _position(rows, sops, steps):
         if len(rows) == len(now):   # 行列全体を書いた：同じ位置の行どうしで比べる（再々レビュー：位置を見ずに別の段と取り違えた）
             if not all(_same(r, x) for r, x in zip(rows, now)):
                 return None
+            certain = True
         elif not all(any(_same(r, x) for x in now) for r in rows):   # 学生が書いたほかの行が、その位置の行列と合わない
             return None
     else:
@@ -244,7 +249,11 @@ def _position(rows, sops, steps):
                     ok = True
         if not ok:
             return None
-    return k, hit
+    return k, hit, certain
+
+
+def _q(ops) -> str:
+    return "、".join(f"「{o}」" for o in ops)
 
 
 def next_step_note(question: str, tools: list) -> str:
@@ -263,21 +272,24 @@ def next_step_note(question: str, tools: list) -> str:
         pos = _position(rows, sops, steps)
         if pos is None:
             continue
-        k, done = pos
+        k, done, certain = pos
         st = steps[k]
         did = [o for o in st.ops if _targets(o) & done]
         rest = [o for o in st.ops if not (_targets(o) & done)]
-        head = (f"学生の今の位置（学生が書いた行・操作を、システムの掃き出しの手順と照らし合わせた）：手順の「{st.label}」のうち、"
-                f"{'、'.join(f'「{o}」' for o in did)}は済んでいる。")
+        after = f"「{steps[k + 1].label}」（{'、'.join(steps[k + 1].ops)}）" if k + 1 < len(steps) else ""
+        head = "学生の今の位置（学生が書いた行・操作を、システムの掃き出しの手順と照らし合わせた）："
+        if rest and certain:
+            return (head + f"手順の「{st.label}」のうち、{_q(did)}は済んでいる。学生の次の一手は、同じ段の残りの{_q(rest)}。"
+                    + (f"そのあとは{after}。" if after else ""))
         if rest:
-            nxt = f"学生の次の一手は、同じ段の残りの{'、'.join(f'「{o}」' for o in rest)}。"
-            if k + 1 < len(steps):
-                nxt += f"そのあとは「{steps[k + 1].label}」（{'、'.join(steps[k + 1].ops)}）。"
-        elif k + 1 < len(steps):
-            nxt = f"学生の次の一手は、次の段の「{steps[k + 1].label}」（{'、'.join(steps[k + 1].ops)}）。"
-        elif blocked:
+            # 学生の行列全体は見えていない（書かれていない操作をもうしているかもしれない）：同じ段の残りを、条件をつけて渡す
+            # （Opus の 4 回目のレビュー：言い回しの一覧で読み落としを塞ぐと漏れが続いた）
+            return (head + f"学生が書いた{_q(did)}は、手順の「{st.label}」の段の操作。この段の操作は{_q(st.ops)}で、"
+                    f"この段の操作をすべて済ませてから次の段に進む。学生が{_q(rest)}をまだしていなければ、それが次の一手"
+                    "（学生がもうしたと書いていれば、その次）。" + (f"この段が済んだあとは{after}。" if after else ""))
+        if after:
+            return head + f"手順の「{st.label}」は済んでいる（{_q(did)}）。学生の次の一手は、次の段の{after}。"
+        if blocked:
             return ""
-        else:
-            nxt = "掃き出しの行の操作はこれで終わり。"
-        return head + nxt
+        return head + f"手順の「{st.label}」は済んでいる（{_q(did)}）。掃き出しの行の操作はこれで終わり。"
     return ""

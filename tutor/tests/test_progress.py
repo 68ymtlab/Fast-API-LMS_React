@@ -27,7 +27,8 @@ from v2 import turn as T  # noqa: E402
 EQS = ["x+2y-z=3", "3x+y+z=8", "x-y+2z=2"]
 SYS = "x+2y-z=3, 3x+y+z=8, x-y+2z=2 を掃き出し法で解いていて、"
 TOOL = CTL.run({"tool": "linear_system", "args": {"equations": EQS, "operation": "solve", "method": "row_reduction"}})
-SAME_STEP = "同じ段の残りの「3行 − 1行」"
+SAME_STEP = "同じ段の残りの「3行 − 1行」"                      # 行列全体が見えたとき（言い切る）
+COND = "学生が「3行 − 1行」をまだしていなければ、それが次の一手"   # 一部だけ見えたとき（条件をつける）
 
 
 class NextStepNoteTests(unittest.TestCase):
@@ -40,14 +41,15 @@ class NextStepNoteTests(unittest.TestCase):
                   SYS + "(0, −5, 4 | −1) になった。次は？"):
             with self.subTest(q):
                 n = self.note(q)
-                self.assertIn("「2行 − 3×1行」は済んでいる", n)
-                self.assertIn(SAME_STEP, n)
+                self.assertIn("学生が書いた「2行 − 3×1行」は", n)
+                self.assertIn(COND, n)
+                self.assertNotIn(SAME_STEP, n)
 
     def test_operation_without_the_row(self):
         for q in (SYS + "2行目から1行目の3倍を引いた。次は何をすればいい？", SYS + "R2-3R1 をした。次は？",
                   SYS + "２行目から１行目の３倍を引きました。この後は？"):
             with self.subTest(q):
-                self.assertIn(SAME_STEP, self.note(q))
+                self.assertIn(COND, self.note(q))
 
     def test_whole_column_done_goes_to_the_next_step(self):
         n = self.note(SYS + "(0 -5 4 | -1) と (0 -3 3 | -1) になった。次は？")
@@ -132,6 +134,19 @@ class ReviewCasesTests(unittest.TestCase):
         self.assertIn(SAME_STEP, n)
         self.silent(SYS + "(0 -5 4 | -1), (1 2 -1 | 3), (1 -1 2 | 2) になった。次は？", TOOL)   # 行の順が違う
 
+    def test_ops_inside_brackets_and_other_wordings(self):
+        # 括弧の中に書いた操作は確かめに残す（4 回目のレビュー：数の並びの括弧と一緒に取り除いていた）
+        for q in ("2行目から1行目の3倍を引きました（3行目からも1行目を引きました）。次は？", "2行目から1行目の3倍を引きました（三行目も同様）。次は？",
+                  "R2-3R1 をしました。R3 も同様です。次は？"):
+            with self.subTest(q):
+                self.silent(SYS + q, TOOL)
+        # 一覧に無い言い回しで、ほかの操作をもうしていても、言い切らずに条件をつける
+        for q in ("2行目から1行目の3倍を引きました。下の行も同様にしました。次は？", "2行目から1行目の3倍を引きました。1列目はもう全部0です。次は？"):
+            with self.subTest(q):
+                n = PR.next_step_note(SYS + q, [TOOL])
+                self.assertIn(COND, n)
+                self.assertNotIn(SAME_STEP, n)
+
     def test_hypothetical_is_not_done(self):
         self.silent(SYS + "2行目から1行目の3倍を引いたらどうなりますか？次は？", TOOL)
 
@@ -139,7 +154,7 @@ class ReviewCasesTests(unittest.TestCase):
         t = ls(["2x+y+z=1", "x+3y+2z=2", "3x+y+4z=3"])   # 最初に 1 行を 1/2 倍する
         self.silent("2行目が (0 5/2 3/2 | 3/2) になりました。次はどうすれば？", t)
         n = PR.next_step_note("(1 1/2 1/2 | 1/2) と (0 5/2 3/2 | 3/2) になりました。次はどうすれば？", [t])
-        self.assertIn("同じ段の残りの「3行 − 3×1行」", n)
+        self.assertIn("学生が「3行 − 3×1行」をまだしていなければ", n)
 
     def test_coordinates_are_not_rows(self):
         self.silent("(1,2)の所はこの後どうなりますか？1行目を3で割りました", mop("rref", [[3, 6], [1, 4]]))
@@ -178,10 +193,10 @@ class NextStepInTheAnswerTests(unittest.TestCase):
                       concept_terms='{"terms": []}', **{"*": "{}"})
         with mock.patch("v2.thinkcall.json_obj", side_effect=answers), mock.patch("v2.thinkcall.text", side_effect=compose):
             resp, _ = T.handle_turn({}, {"text": q, "prefs": {"inline_figures": False}}, deps(llm, Searcher()))
-        self.assertIn(SAME_STEP, seen["qa_answer"][1])
-        self.assertIn(SAME_STEP, seen["qa_compose"][1])
+        self.assertIn(COND, seen["qa_answer"][1])
+        self.assertIn(COND, seen["qa_compose"][1])
         self.assertIn("学生の今の位置", seen["qa_compose"][0])   # 使い方の決まりも届く
-        self.assertIn(SAME_STEP, resp["debug"]["qa"]["next_step"])
+        self.assertIn(COND, resp["debug"]["qa"]["next_step"])
         self.assertIn("3 行目から 1 行目を引きます", resp["text_md"])
 
 
