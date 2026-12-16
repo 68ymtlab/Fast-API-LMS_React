@@ -140,6 +140,15 @@ class RewriteTests(unittest.TestCase):
         self.assertEqual(q, _j("BAのほうは？", "A = [[4,7],[2,9]], B = [[1,-5],[3,6]] のとき AB は？"))
         self.assertEqual(info["use"], [1])
 
+    def test_check_question_answer_with_a_miscopied_matrix_is_not_joined(self):
+        # 確かめの問題の B を写し間違えた答えは、同じ名前で値の違う B が並ぶので、確かめの問題につながない（r32）
+        cq = "B = [[2,7],[1,8]] の行列式を求めてください。"
+        q, info, _ = self._rw({"use": [0]}, text="B=[[2,7],[1,9]] で計算したら 11 になったけど合ってる？", check_q=cq)
+        self.assertIsNone(q)
+        self.assertEqual(info["rejected"], "check_question_with_data")
+        q, _, _ = self._rw({"use": [0]}, text="B=[[2,7],[1,8]] で 9 になったけど合ってる？", check_q=cq)  # 同じ値ならつなぐ
+        self.assertIn(FU.SEP_CQ, q)
+
     def test_check_question_needs_an_answer_like_message(self):
         # 確かめの問題の答えに見えない発言（「じゃあ固有値は？」）に 0 が返っても、確かめの問題にはつながない（r22）
         cq = "B = [[3,1],[2,5]] の行列式を求めてください。"

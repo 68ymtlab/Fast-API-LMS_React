@@ -135,7 +135,12 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         info["rejected"] = "check_and_others"
         return None
     if use == [0]:  # 確かめの問題への答え：確かめの問題だけにつなぐ（答えの書き方の例・呼びかけの文は外す：r21・r22）
-        q = text.strip() + SEP_CQ + _cq_body(check_q)
+        body = _cq_body(check_q)
+        mine, theirs = _named(text), _named(body)
+        if any(n in theirs and mine[n] != theirs[n] for n in mine):  # 同じ名前で値の違う行列（写し間違い）が並ぶ：r32
+            info["rejected"] = "check_question_with_data"
+            return None
+        q = text.strip() + SEP_CQ + body
         return q if len(q) <= MAX_OUT else None
     else:  # 学生の発言と確かめの問題を両方選んだら、学生の発言だけ（確かめの問題は値を変えた同じ名前の行列を使う：r21）
         use = [i for i in use if i != 0]
