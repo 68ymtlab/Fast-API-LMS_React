@@ -19,11 +19,21 @@ import re
 
 import sympy as sp
 
-# 学生が答えの正誤を聞いている言い回し
-_ASKS_CHECK = re.compile(r"合って|あって|正し|答えになって|答えに(?:なる|なり)|これで(?:いい|よい|OK|ok|大丈夫)|いいですか|よいですか|大丈夫")
-# 値：数（分数・小数）。後ろに式の続き（+ − 文字）があれば値ではない
-_VAL = r"([-−]?\s*\d+(?:\.\d+)?(?:\s*/\s*\d+)?)(?!\s*[0-9.+\-−*/^a-zA-Z(（])"
-_FULL = str.maketrans("０１２３４５６７８９－＝，（）", "0123456789-=,()")
+# 学生が、自分の値を「この問題の答え」として正誤を聞いている言い回し（「解として正しい？」（解かどうか）だけでは使わない。
+# 「であって」「次はどうすればいいですか」にも当たらないように狭くする：Opus のレビュー）
+_ASKS_ANSWER = re.compile(r"答えになって|答えに(?:なる|なり)|これが答え|答えは(?:これ|この)|答えとして|これで(?:いい|よい|OK|ok|大丈夫|合って)")
+_ASKS_RIGHT = re.compile(r"合って(?:る|い)|あって(?:る|います)")
+_SOLVED = re.compile(r"解いた|解くと|解いて|求めた|計算した|やった")
+# 問題が解の 1 つ（特殊解・条件つきの解）を求めている、または斉次の系の別の問い（固有ベクトル・核・基底）
+_ONE_ASKED = re.compile(r"(?:1|一|ひと)\s*(?:つ|組)(?:の解)?(?:を|だけ)?\s*(?:求め|答え|示|あげ|挙げ|書)|特殊解|のときの解|を満たす解を|"
+                        r"固有|核|基底|部分空間|[Kk]er|零空間")
+# 値の後ろの条件（「z = 0 のとき」「z = 0 とおく」）
+_COND_AFTER = re.compile(r"\s*(?:の\s*)?(?:とき|時|場合|として|とおく|とおいて|と置|なら|とする|とすると)")
+# 値：数（分数・小数）。後ろに式の続き（+ − × ÷ 文字）があれば値ではない
+_VAL = r"([-−]?\s*\d+(?:\.\d+)?(?:\s*/\s*\d+)?)(?!\s*[0-9.+\-−*/^×÷a-zA-Z(（])"
+_FULL = str.maketrans("０１２３４５６７８９－＝，（）．／", "0123456789-=,()./")
+# 式の区切り（ここから未知数までの間に項があれば、式の一部）
+_DELIM = re.compile(r"[,，、。:：;；\n(（]|[^\x00-\x7f]")
 
 
 def _num(s: str):
@@ -47,19 +57,34 @@ def student_values(text: str, names: list[str]) -> dict[str, object] | None:
                 if v is None:
                     return None
                 got[n].add(v)
-    # x = 7（前が式の続き（+ − 数字 文字 ) ^）なら式の一部）
+    # x = 7（区切りから未知数までの間に項があれば式の一部：「x + y + 2z = 3」の「z = 3」。空白入りの式も）
     for n in names:
-        for m in re.finditer(r"(?<![A-Za-z0-9_+\-−*/)^.])" + re.escape(n) + r"\s*=\s*" + _VAL, t):
-            v = _num(m.group(1))
+        for m in re.finditer(r"(?<![A-Za-z0-9_])" + re.escape(n) + r"\s*=", t):
+            if _in_equation(t, m.start()):
+                continue
+            rest = t[m.end():]
+            if re.match(r"\s*[^,，、。;；\n]*?[a-zA-Z]", rest.split("、")[0].split(",")[0].split("，")[0].split("。")[0]):
+                return None   # 文字を含む値（一般解を書いた）：x = 5 − 5z、x = 7 + 7t
+            mv = re.match(r"\s*" + _VAL, rest)
+            if not mv:
+                continue
+            if _COND_AFTER.match(rest[mv.end():]):
+                return None   # 条件の値（「z = 0 のとき」）
+            v = _num(mv.group(1))
             if v is None:
                 return None
             got[n].add(v)
-        # 文字を含む値（一般解を書いた）：x = 7 + 7t
-        if re.search(r"(?<![A-Za-z0-9_+\-−*/)^.])" + re.escape(n) + r"\s*=\s*[^,、。\s]*[a-zA-Z]", t):
-            return None
     if any(len(v) != 1 for v in got.values()):
         return None
     return {n: next(iter(v)) for n, v in got.items()}
+
+
+def _in_equation(t: str, i: int) -> bool:
+    """t[i] の未知数が、式（「2x + 3y + z = 4」）の途中にあるか。直前の区切りから i までに、空白以外の文字があれば式の一部。"""
+    j = i - 1
+    while j >= 0 and not _DELIM.match(t[j]):
+        j -= 1
+    return bool(t[j + 1:i].strip())
 
 
 def _infinite_solution(tool):
@@ -76,12 +101,14 @@ def _infinite_solution(tool):
 def partial_solution_note(question: str, tools: list) -> str:
     """学生の答えが解の 1 つだけのときの 1 文（答えのモデルへの材料）。決められなければ ""。"""
     q = question or ""
-    if not _ASKS_CHECK.search(q):
+    if not (_ASKS_ANSWER.search(q) or (_ASKS_RIGHT.search(q) and _SOLVED.search(q))):
         return ""
-    for tool in tools:
-        res, st = _infinite_solution(tool)
-        if res is None:
-            continue
+    if _ONE_ASKED.search(q) or "任意" in q:
+        return ""
+    cands = [(res, st) for res, st in map(_infinite_solution, tools) if res is not None]
+    if len(cands) != 1:   # 解が無数にある計算が 2 つ以上：どちらの答えか決められない
+        return ""
+    for res, st in cands:
         names = [str(v) for v in st["variables"]]
         sol = st["solution"]
         vals = student_values(q, names)

@@ -41,7 +41,7 @@ class PartialSolutionNoteTests(unittest.TestCase):
     def test_one_solution_is_called_incomplete(self):
         for q, at in ((SYS + "x=5, y=-2, z=0 になった。これで答えになってる？", "t = 0"),
                       (SYS + "x = 0, y = 1, z = 1 になりました。合っていますか？", "t = 1"),
-                      (SYS + "(x, y, z) = (10, -5, -1) が出た。正しい？", "t = -1"),
+                      (SYS + "(x, y, z) = (10, -5, -1) が出た。これが答え？", "t = -1"),
                       ("x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いたら ｘ＝５，ｙ＝－２，ｚ＝０ になった。これでいい？".replace("ｘ", "x").replace("ｙ", "y").replace("ｚ", "z"),
                        "t = 0")):
             with self.subTest(q):
@@ -58,12 +58,30 @@ class PartialSolutionNoteTests(unittest.TestCase):
                   SYS + "x=5, y=-2, z=0 になった。次はどうすれば？"):              # 正誤を聞いていない
             with self.subTest(q):
                 self.assertEqual(self.note(q), "")
+        # Opus のレビューの例：特殊解を求める問題・条件の値・空白入りの一般解・数の読み違え・正誤以外の問い・空白入りの式
+        for q in ("x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 の z = 0 のときの解を求めよ。x = 5, y = -2 になった。合ってる？",
+                  "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 の解を 1 つ求めよ。解いたら x = 5, y = -2, z = 0 になった。合ってる？",
+                  SYS + "x = 5 − 5z, y = −2 + 3z になった。たとえば z=0 なら x=5, y=-2。これで答えになってる？",
+                  SYS + "x=5, y=-2, z=0．5 になった。これで答えになってる？",
+                  SYS + "x=5／3, y=-2, z=0 になった。これで答えになってる？",
+                  "解が無数にあって、x=5, y=-2, z=0 を見つけた。一般解はどう書く？",
+                  SYS + "x=5, y=-2, z=0 を見つけた。次はどうすればいいですか？",
+                  "x = 5, y = -2, z = 0 は x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 の解として正しい？",
+                  "固有ベクトルを求めたら (x, y, z) = (5, -2, 0) になった。これで答えになってる？"):
+            with self.subTest(q):
+                self.assertEqual(self.note(q), "")
+        self.assertEqual(self.note(SYS + "x=5, y=-2, z=0 になった。これで答えになってる？", [TOOL, solve(["x+y+z=0", "2x+2y+2z=0"])]), "")
         one = solve(["x+y=3", "x-y=1"])
         self.assertEqual(self.note("x+y=3, x-y=1 を解いたら x=2, y=1 になった。合ってる？", [one]), "")   # 解が 1 つ
 
     def test_parts_of_the_equations_are_not_student_values(self):
         self.assertEqual(SAN.student_values("x+2y-z=3, 2x+y=0 を解いて", ["x", "y", "z"]), None)
         self.assertEqual(SAN.student_values("x+2y-z=3 を解いたら x=1, y=1, z=0", ["x", "y", "z"]), {"x": 1, "y": 1, "z": 0})
+        self.assertEqual(SAN.student_values("x + 2y - z = 3, 2x + y + z = 4 を解いたら x = 1, y = 1, z = 0", ["x", "y", "z"]),
+                         {"x": 1, "y": 1, "z": 0})   # 空白入りの式の「+ z = 4」は読まない
+        n = SAN.partial_solution_note("x + y + 2z = 3, 2x + 3y + z = 4, 3x + 4y + 3z = 7 を解いたら x = 5, y = -2, z = 0 になった。"
+                                      "これで答えになってる？", [TOOL])
+        self.assertIn("t = 0 のとき", n)
 
 
 @mock.patch.dict(os.environ, {"TUTOR_FLOW": "qa", "TUTOR_PLAN": "1", "TUTOR_VERIFY": "0", "TUTOR_VERDICT": "0",
