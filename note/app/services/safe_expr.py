@@ -14,7 +14,10 @@
 from __future__ import annotations
 
 import ast
+from contextlib import contextmanager
 import logging
+import os
+import resource
 import math
 import multiprocessing
 import re
@@ -89,6 +92,8 @@ def _global_dict() -> dict:
 
 # ---------- 3. 数の大きさの見積もり ----------
 _GROWTH_FUNCS = {"exp"}
+# 定数は、実際の大きさで見積もる(1 とみなすと、E**E**E**E のような式を見逃す)
+_CONST_MAG = {"E": math.e, "pi": math.pi, "I": 1.0, "oo": 1.0, "zoo": 1.0, "nan": 1.0}
 
 
 def _mag(n: ast.AST) -> float:
@@ -100,7 +105,7 @@ def _mag(n: ast.AST) -> float:
                 return 1.0
             return float(abs(n.value))
         if isinstance(n, ast.Name):
-            return 1.0
+            return _CONST_MAG.get(n.id, 1.0)
         if isinstance(n, ast.UnaryOp):
             return _mag(n.operand)
         if isinstance(n, ast.BinOp):
@@ -114,6 +119,7 @@ def _mag(n: ast.AST) -> float:
             elif isinstance(n.op, ast.Pow):
                 if b > MAX_EXPONENT:
                     return inf
+                # 底が1より小さくても、指数が負なら大きくなる(0.5**-200 など)。底の大きさは、逆数も考える
                 v = max(1.0, a) ** b
             else:
                 return inf
@@ -122,7 +128,7 @@ def _mag(n: ast.AST) -> float:
             # 式を作る部品: Integer(9) / Float('0.5') / Rational(1, 2) / Symbol('x')
             if isinstance(n.func, ast.Name) and n.func.id in ("Integer", "Float", "Rational", "Symbol"):
                 if n.func.id == "Symbol":
-                    return 1.0
+                    return _CONST_MAG.get(n.args[0].value, 1.0) if n.args and isinstance(n.args[0], ast.Constant) else 1.0
                 vals = []
                 for a in n.args:
                     if isinstance(a, ast.Constant) and isinstance(a.value, (int, float, str)):
@@ -205,6 +211,19 @@ def parse_safe(text: str, local_dict: dict | None = None, transformations=None):
     except Exception as exc:
         raise UnsafeExpression("式を読めない") from exc
     _check_size(code)
+    if any(isinstance(v, sp.MatrixBase) for v in ld.values()):
+        # 行列を含む式(A**3・A*B など)は、読むときに計算まで行われる。文字の行列の累乗などは
+        # 数 GB を使うことがあるので、別プロセスで、時間とメモリを区切って読む
+        def compute():
+            try:
+                return ("ok", parse_expr(text, local_dict=ld, global_dict=_global_dict(),
+                                         transformations=trans, evaluate=True))
+            except Exception as exc:
+                return ("err", repr(exc))
+        out = run_limited(compute, MATRIX_SECONDS, default=None)
+        if out is None or out[0] != "ok":
+            raise UnsafeExpression("式を計算できない(時間切れ・メモリ不足・読めない)")
+        return out[1]
     return parse_expr(text, local_dict=ld, global_dict=_global_dict(), transformations=trans, evaluate=True)
 
 
@@ -221,6 +240,9 @@ _MATRIX_CONSTS = {"oo": sp.oo, "pi": sp.pi}
 _MATRIX_METHODS = {"inv", "det", "transpose", "trace"}
 _MATRIX_ATTRS = {"T"}
 _MAX_NODES = 200
+MAX_MATRIX_POWER = 20            # 行列の累乗の指数の上限
+MAX_SYMBOLIC_MATRIX_POWER = 4    # 文字の入った行列の累乗の指数の上限
+MATRIX_SECONDS = 5.0             # 行列の式の計算に使ってよい時間(秒)
 
 
 def safe_eval_matrix_expr(expr: str, names: dict):
@@ -281,6 +303,12 @@ def safe_eval_matrix_expr(expr: str, names: dict):
             if isinstance(n.op, ast.Pow):
                 if isinstance(b, (sp.MatrixBase, list)):
                     raise UnsafeExpression("使えない累乗")
+                if isinstance(a, sp.MatrixBase):
+                    # 行列の累乗は、整数で小さい指数だけ(文字の入った行列は、さらに小さく)
+                    if not (getattr(b, "is_Integer", False) and abs(int(b)) <= MAX_MATRIX_POWER):
+                        raise UnsafeExpression("行列の累乗の指数が大きすぎる")
+                    if a.free_symbols and abs(int(b)) > MAX_SYMBOLIC_MATRIX_POWER:
+                        raise UnsafeExpression("文字の行列の累乗の指数が大きすぎる")
                 mb = magnitude(b)
                 if mb > MAX_EXPONENT:
                     raise UnsafeExpression("指数が大きすぎる")
@@ -320,7 +348,18 @@ def safe_eval_matrix_expr(expr: str, names: dict):
             raise UnsafeExpression("使えない呼び出し")
         raise UnsafeExpression("使えない書き方")
 
-    result = ev(tree.body)
+    # 計算は別プロセスで、時間とメモリを区切って行う(文字の行列の累乗・逆行列は、数 GB 使うことがある)
+    def compute():
+        try:
+            return ("ok", ev(tree.body))
+        except UnsafeExpression as exc:
+            return ("unsafe", str(exc))
+    out = run_limited(compute, MATRIX_SECONDS, default=None)
+    if out is None:
+        raise UnsafeExpression("計算に時間がかかりすぎる、またはメモリが足りない")
+    kind, result = out
+    if kind != "ok":
+        raise UnsafeExpression(result)
     if not isinstance(result, (sp.Basic, sp.MatrixBase)):
         raise UnsafeExpression("式の結果が数や行列ではない")
     return result
@@ -329,24 +368,84 @@ def safe_eval_matrix_expr(expr: str, names: dict):
 # ---------- 時間の上限(重い計算を、本当に止める) ----------
 logger = logging.getLogger(__name__)
 
-# 1回の採点(evaluate_blocks)で、重い計算に使ってよい時間の合計。
-# 細工した式を何行も並べても、全体で上限を超えて計算しないようにする(スレッドごとに管理する)
+# 1回の採点(evaluate_blocks)で、計算に使ってよい時間の合計(秒)。
+# 細工した式を何行も並べても、全体で上限を超えて計算しないようにする。
+# 数えるのは計算(別プロセスの計算と、その場で行う小さい計算)にかかった時間で、LLM を待つ時間は含めない
+# (含めると、AI の応答が遅い日に、後半の問題が SymPy で採点されなくなる)。
+# 採点のスレッドに置き、ヒントを作るスレッドなどにも inherit_budget で同じものを渡す(合計で数える)
 _budget = threading.local()
 
 
+class _Budget:
+    def __init__(self, seconds: float) -> None:
+        self.left = seconds
+        self._lock = threading.Lock()
+
+    def spend(self, seconds: float) -> None:
+        with self._lock:
+            self.left -= max(0.0, seconds)
+
+
 def start_budget(seconds: float) -> None:
-    _budget.deadline = time.monotonic() + seconds
+    _budget.obj = _Budget(seconds)
 
 
 def clear_budget() -> None:
-    _budget.deadline = None
+    _budget.obj = None
+
+
+def current_budget():
+    """このスレッドの予算。別のスレッドに渡すときに使う(threading.local は新しいスレッドに引き継がれない)"""
+    return getattr(_budget, "obj", None)
+
+
+def budget_exhausted() -> bool:
+    b = current_budget()
+    return b is not None and b.left <= 0
+
+
+def _spend(seconds: float) -> None:
+    b = current_budget()
+    if b is not None:
+        b.spend(seconds)
+
+
+@contextmanager
+def inherit_budget(budget):
+    """別のスレッドで、呼び出し元と同じ予算を使う(使った時間は、呼び出し元の予算から引かれる)"""
+    prev = current_budget()
+    _budget.obj = budget
+    try:
+        yield
+    finally:
+        _budget.obj = prev
 
 
 def _clip_to_budget(seconds: float) -> float:
-    deadline = getattr(_budget, "deadline", None)
-    if deadline is None:
+    b = current_budget()
+    if b is None:
         return seconds
-    return min(seconds, deadline - time.monotonic())
+    return min(seconds, b.left)
+
+
+_IN_CHILD = False   # run_limited の別プロセスの中なら True
+
+# 別プロセスの計算に使ってよいメモリ(MB)。親から引き継いだ分に、これだけ足したところで打ち切る
+CHILD_MEMORY_MB = int(os.environ.get("NOTEVLM_CALC_MEMORY_MB", "768"))
+
+
+def _limit_child_memory() -> None:
+    """別プロセスで、使えるメモリ(アドレス空間)に上限を付ける。超えると MemoryError になり、計算は失敗する。
+    (3×3 の文字の行列の累乗などで、数 GB を使い切って、コンテナごと落ちるのを防ぐ)
+    fork した子は、親のアドレス空間を引き継いでいるので、今の大きさ + CHILD_MEMORY_MB を上限にする"""
+    try:
+        with open("/proc/self/statm") as f:
+            pages = int(f.read().split()[0])
+        current = pages * os.sysconf("SC_PAGE_SIZE")
+        limit = current + CHILD_MEMORY_MB * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    except Exception:
+        pass
 
 
 def run_limited(fn, seconds: float, default=None):
@@ -359,14 +458,24 @@ def run_limited(fn, seconds: float, default=None):
       - 戻り値は、pickle できるもの(数・文字列・SymPy の式・辞書・リストなど)
       - fn の中で、DB やファイルに書き込まない(中断されても困らない、計算だけの処理にする)
     """
+    if _IN_CHILD:
+        # すでに別プロセスの中(その外側で、時間とメモリを区切ってある)。daemon のプロセスは子を作れないので、そのまま計算する
+        try:
+            return fn()
+        except Exception:
+            return default
     seconds = _clip_to_budget(seconds)
     if seconds <= 0:
         logger.warning("計算に使える時間(1回の採点あたり)を使い切ったため、計算をしません")
         return default
+    started = time.monotonic()
     ctx = multiprocessing.get_context("fork")
     recv, send = ctx.Pipe(duplex=False)
 
     def target():
+        global _IN_CHILD
+        _IN_CHILD = True
+        _limit_child_memory()
         try:
             recv.close()
             try:
@@ -398,6 +507,7 @@ def run_limited(fn, seconds: float, default=None):
         if proc.is_alive():
             proc.kill()
         proc.join(2)
+        _spend(time.monotonic() - started)
         try:
             recv.close()
         except Exception:
@@ -406,8 +516,10 @@ def run_limited(fn, seconds: float, default=None):
 
 SIMPLIFY_SECONDS = 5.0   # simplify に使ってよい最長の時間(秒)
 SOLVE_SECONDS = 5.0      # solveset に使ってよい最長の時間(秒)
-_SMALL_OPS = 40          # これ以下で、かつ展開しても小さい式だけ、その場で計算する
-_SMALL_TERMS = 300       # 展開したときの項の数の見積もりが、これ以下なら小さい式
+_SMALL_OPS = 20          # これ以下で、かつ展開しても小さい式だけ、その場で計算する
+_SMALL_TERMS = 50        # 展開したときの項の数の見積もりが、これ以下なら小さい式
+_SMALL_POWER = 6         # 指数の大きさが、これ以下なら小さい式(x**200 は、約分などで重くなる)
+# その場で計算する(スレッドの中で、止められない)のは、ここまで小さい式だけ。ほかは別プロセスで、時間を区切る
 
 
 def _terms(e, cap: float = 1e12) -> float:
@@ -427,10 +539,11 @@ def _terms(e, cap: float = 1e12) -> float:
             return p
         if e.is_Pow:
             base, ex = e.args
-            if ex.is_Integer and ex > 0:
-                n, m = int(ex), _terms(base, cap)
+            # 負の指数(1/(…)^n)や分数の指数も、展開・約分のときは、同じくらい大きくなる
+            if ex.is_Rational and ex != 0:
+                n, m = int(math.ceil(abs(float(ex)))), _terms(base, cap)
                 if m <= 1:
-                    return 1
+                    return 1 if n <= _SMALL_POWER else n      # x**200 は1項でも、約分などで重い
                 if n > 1000 or m > 1e4:
                     return cap
                 return min(cap, math.comb(n + int(m) - 1, n))
@@ -440,12 +553,28 @@ def _terms(e, cap: float = 1e12) -> float:
         return cap
 
 
+def _max_power(expr) -> float:
+    """式の中の累乗の指数の大きさの最大(数の指数だけ。文字の指数は大きいとみなす)"""
+    m = 0.0
+    for p in expr.atoms(sp.Pow):
+        ex = p.exp
+        if ex.is_number:
+            try:
+                m = max(m, abs(float(ex)))
+            except (TypeError, OverflowError, ValueError):
+                return math.inf
+        else:
+            return math.inf
+    return m
+
+
 def is_heavy(expr) -> bool:
     """展開・簡約で時間がかかりそうか。そうなら、別プロセスで、時間を区切って計算する"""
     try:
         if isinstance(expr, sp.MatrixBase):
             return expr.rows * expr.cols > 4 or any(is_heavy(x) for x in expr)
-        return sp.count_ops(expr) > _SMALL_OPS or _terms(expr) > _SMALL_TERMS
+        return (sp.count_ops(expr) > _SMALL_OPS or _terms(expr) > _SMALL_TERMS
+                or _max_power(expr) > _SMALL_POWER)
     except Exception:
         return True
 
@@ -453,11 +582,16 @@ def is_heavy(expr) -> bool:
 def simplify_limited(expr, seconds: float = SIMPLIFY_SECONDS):
     """sp.simplify を、時間の上限つきで行う。時間切れ・失敗のときは None。
     小さい式はそのまま計算し、重そうな式は別プロセスで計算して、時間切れなら強制終了する。"""
+    if budget_exhausted():
+        return None                     # 1回の採点で使える時間を使い切った(小さい式でも、もう計算しない)
     if not is_heavy(expr):
+        started = time.monotonic()
         try:
             return sp.simplify(expr)
         except Exception:
             return None
+        finally:
+            _spend(time.monotonic() - started)
     return run_limited(lambda: sp.simplify(expr), seconds, default=None)
 
 

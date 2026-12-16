@@ -16,18 +16,21 @@ from .math_check import (latex_to_expr, same_value, check_matrix, check_parity,
                          vector_definitions, eval_vector_expr, eval_step_value, last_vector,
                          split_top, eval_matrix_step, matrix_expected)
 
-_DEF = re.compile(r"\$\s*[A-Za-z]\w*(?:\(([A-Za-z])\))?\s*=\s*(.+?)\s*\$")
-_DET = re.compile(r"^\s*[（(]?\d*[）)]?\s*\$\s*\|\s*([A-Z0-9+\-*() ]+?)\s*\|\s*\$\s*(?:を求め.*)?$")
+# 正規表現は、量指定子(\s* と .+? など)が同じ文字を取り合わない形にする。取り合う形だと、空白の多い行で
+# 入力の長さの2乗・3乗の時間がかかり、照合中は GIL を離さないので、ほかの処理(health など)も止まる。
+# 「(.+?)\s*\$」は「([^$\s](?:[^$]*[^$\s])?)\s*\$」(空白で始まらず、空白で終わらない、$ を含まない)と同じ意味
+_DEF = re.compile(r"\$\s*[A-Za-z]\w*(?:\(([A-Za-z])\))?\s*=\s*([^$\s](?:[^$]*[^$\s])?)\s*\$")
+_DET = re.compile(r"^\s*(?:(?:[（(]\d*[）)]?|\d+[）)]?|[）)])\s*)?\$\s*\|\s*([A-Z0-9+\-*()](?:[A-Z0-9+\-*() ]*[A-Z0-9+\-*()])?)\s*\|\s*\$\s*(?:を求め.*)?$")
 # 行の途中にある「$|B|$ を求めよ」(「Bのとき $|B|$ を求めよ。」など)。「|X|」が1つだけの行に限る
-_DET_INLINE = re.compile(r"\$\s*\|\s*([A-Z0-9+\-*() ]+?)\s*\|\s*\$\s*(?:の値)?を(?:求め|計算)")
+_DET_INLINE = re.compile(r"\$\s*\|\s*([A-Z0-9+\-*()](?:[A-Z0-9+\-*() ]*[A-Z0-9+\-*()])?)\s*\|\s*\$\s*(?:の値)?を(?:求め|計算)")
 _INV = re.compile(r"([A-Z])\s*\^\s*\{\s*-1\s*\}")
-_INV2 = re.compile(r"\$?\s*([A-Z])\s*\$?\s*の逆行列")
+_INV2 = re.compile(r"\$?\s*([A-Z])\s*(?:\$\s*)?の逆行列")
 # 逆行列の問題(厳しめの形だけ。「A^{-1}B」「ABの逆行列」「A^2の逆行列」は拾わない)
-_INV_POW = re.compile(r"^\s*\$?\s*([A-Z])\s*\^\s*\{\s*-1\s*\}\s*\$?\s*(?:の値)?を(?:求め|計算)")
-_INV_OF = re.compile(r"(?<![A-Za-z)\}\^\]])\$?\s*([A-Z])\s*\$?\s*の逆行列")
-_INV_DEF = re.compile(r"\$?\s*([A-Z])\s*=\s*\\begin\{pmatrix\}.*?\\end\{pmatrix\}\s*\$?\s*の逆行列", re.S)
+_INV_POW = re.compile(r"^\s*(?:\$\s*)?([A-Z])\s*\^\s*\{\s*-1\s*\}\s*(?:\$\s*)?(?:の値)?を(?:求め|計算)")
+_INV_OF = re.compile(r"(?<![A-Za-z)\}\^\]])\$?\s*([A-Z])\s*(?:\$\s*)?の逆行列")
+_INV_DEF = re.compile(r"\$?\s*([A-Z])\s*=\s*\\begin\{pmatrix\}.*?\\end\{pmatrix\}\s*(?:\$\s*)?の逆行列", re.S)
 _LABEL = re.compile(r"^\s*(?:[\(（]\s*\d+\s*[\)）]|問\s*\d+|\d+\s*[\.．])\s*")
-_FUNC = re.compile(r"\$\s*[A-Za-z]\w*\(([A-Za-z])\)\s*=\s*(.+?)\s*\$")
+_FUNC = re.compile(r"\$\s*[A-Za-z]\w*\(([A-Za-z])\)\s*=\s*([^$\s](?:[^$]*[^$\s])?)\s*\$")
 
 # 計時ログ(grep TIMING)。ハンドラは qwen_client 側で設定済み(未設定なら何も出さない)
 _tlog = logging.getLogger("notevlm.timing")

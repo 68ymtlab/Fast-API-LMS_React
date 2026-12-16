@@ -83,11 +83,14 @@ class AIClient:
                     headers=self._headers(),
                 )
             except httpx.HTTPError as exc:
+                # 接続できない・時間切れ(status_code=None)。処理待ちの列は、あとでやり直す
                 raise AIServerError(f"AIサーバーへの接続に失敗しました: {exc}") from exc
 
         if response.status_code != 200:
+            # 409(そのノートは処理中)・429(別のノートを処理中)などを、呼び出し側が見分けられるように渡す
             raise AIServerError(
-                f"デジタル化に失敗しました (status {response.status_code})"
+                f"デジタル化に失敗しました (status {response.status_code})",
+                status_code=response.status_code,
             )
         return response.json()
 

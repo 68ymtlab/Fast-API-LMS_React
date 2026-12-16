@@ -28,6 +28,8 @@ notes_router = APIRouter(tags=["ノート"])
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024   # 1回のアップロードの上限(20MB)
 MAX_BLOCKS = 500                      # 保存・再評価で受け取るブロック数の上限
+MAX_BLOCK_CHARS = 2000                # 1ブロックの文字数の上限(note の services/documents.py と同じ値)
+MAX_TOTAL_CHARS = 30000               # 全ブロックの文字数の合計の上限(同上)
 
 
 def _lock_user_reeval(user_id: int) -> int | None:
@@ -84,6 +86,22 @@ def _extract_blocks(body: dict) -> list:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="ブロックの形式が正しくありません。",
+        )
+    # 文字数も確かめる(細工した長い行で、採点の計算を止められないように)
+    total = 0
+    for b in blocks:
+        text = b.get("text") if isinstance(b, dict) else None
+        n = len(text) if isinstance(text, str) else 0
+        if n > MAX_BLOCK_CHARS:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"1つの行が長すぎます({MAX_BLOCK_CHARS}文字まで)。行を分けてください。",
+            )
+        total += n
+    if total > MAX_TOTAL_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"ノートが長すぎます(合計 {MAX_TOTAL_CHARS} 文字まで)。",
         )
     return blocks
 

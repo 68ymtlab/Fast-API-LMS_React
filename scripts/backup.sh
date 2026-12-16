@@ -106,7 +106,7 @@ if [ -n "$PROJECT" ] && docker volume inspect "$NOTE_VOLUME" >/dev/null 2>&1; th
     # （復元するときは app.db.backup を app.db に名前を変える。docs/ops/backup-restore.md）
     NOTE_EXCLUDE=""
     if docker exec lms-note python3 -c "import sqlite3; s=sqlite3.connect('/app/storage/app.db'); d=sqlite3.connect('/app/storage/app.db.backup'); s.backup(d); d.close(); s.close()" >/dev/null 2>&1; then
-        NOTE_EXCLUDE="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal"
+        NOTE_EXCLUDE="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm"
     else
         log "[WARN] note が動いていないため、SQLite はそのままコピーします。"
     fi

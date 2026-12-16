@@ -21,6 +21,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    stop_grace_period: 40s
     env_file:
       - ./backend/.env
     environment:
@@ -86,6 +87,7 @@ services:
         http_proxy: ${http_proxy:-http://wwwproxy.kanazawa-it.ac.jp:8080}
         https_proxy: ${https_proxy:-http://wwwproxy.kanazawa-it.ac.jp:8080}
     container_name: lms-note
+    mem_limit: 3g 
     env_file:
       - ./note/.env
     networks:

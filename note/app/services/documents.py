@@ -126,6 +126,35 @@ _DIGITALIZE_SLOTS = threading.BoundedSemaphore(1)
 # 1回の採点で、重い計算(simplify・solveset など)に使ってよい時間の合計(秒)。
 # 使い切ったあとの重い計算は、すぐ「判定不能」になるので、細工した入力でも、枠は、この時間のうちに空く
 EVAL_COMPUTE_BUDGET_SECONDS = 30.0
+# ヒント(×の行・問題へのAIの指摘)を作り始めてよいのは、採点を始めてからこの秒数まで。
+# 過ぎたら、ヒントは作らず、固定の文のままにする(LLM の待ち時間で、採点が長引き続けないように)
+EVAL_HINT_WALL_SECONDS = 180.0
+
+# ノートの文字数の上限(1ブロック・合計)。採点の計算や正規表現の時間は、文字数とともに増えるので、
+# 細工した長い行で止められないよう、受け付ける前に断る。backend(notes_router.py)も同じ値で確かめる
+MAX_BLOCK_CHARS = 2000
+MAX_TOTAL_CHARS = 30000
+
+_eval_local = threading.local()     # 採点を始めた時刻(ヒントのスレッドに渡す)
+
+
+def check_blocks_size(blocks) -> None:
+    """ブロックの文字数を確かめる。長すぎれば 413"""
+    total = 0
+    for b in blocks or []:
+        text = b.get("text") if isinstance(b, dict) else None
+        n = len(text) if isinstance(text, str) else 0
+        if n > MAX_BLOCK_CHARS:
+            raise HTTPException(status_code=413,
+                                detail=f"1つの行が長すぎます({MAX_BLOCK_CHARS}文字まで)。行を分けてください。")
+        total += n
+    if total > MAX_TOTAL_CHARS:
+        raise HTTPException(status_code=413, detail=f"ノートが長すぎます(合計 {MAX_TOTAL_CHARS} 文字まで)。")
+
+
+def _hint_allowed() -> bool:
+    started = getattr(_eval_local, "started", None)
+    return started is None or time.monotonic() - started < EVAL_HINT_WALL_SECONDS
 
 GRADABLE_QUESTION_TAGS = ("main_question", "sub_question", "qa_pair", "question")
 
@@ -195,9 +224,18 @@ def _add_wrong_answer_hints(problem_evaluations: list[dict], problem_groups: lis
             jobs.append((pe, pg["question_text"], steps[-1], ref, facts))
     if not jobs:
         return
+    if not _hint_allowed():
+        logger.info("採点に時間がかかったため、問題へのヒントは作りません(固定の文のまま)")
+        return
     t0 = time.monotonic()
+    from .safe_expr import current_budget, inherit_budget
+    budget = current_budget()       # ヒントのスレッドでも、同じ計算の予算を使う(_leaks_reference の計算など)
 
     def run(job):
+        with inherit_budget(budget):
+            return _run_answer_hint(job)
+
+    def _run_answer_hint(job):
         pe, q, final, ref, facts = job
         # 関係(facts)が分かるときは、正しい答えを渡さない(書き写されにくくする)。
         # 正しい答えを書かないことはプロンプトで指示する。書いてしまった場合も、そのまま使う(記録だけ残す)
@@ -234,9 +272,18 @@ def _add_wrong_step_hints(solution_evaluations: list[dict], ollama) -> None:
             jobs.append((se, ctx))
     if not jobs:
         return
+    if not _hint_allowed():
+        logger.info("採点に時間がかかったため、行への指摘は作りません(固定の文のまま)")
+        return
     t0 = time.monotonic()
+    from .safe_expr import current_budget, inherit_budget
+    budget = current_budget()
 
     def run(job):
+        with inherit_budget(budget):
+            return _run_step_hint(job)
+
+    def _run_step_hint(job):
         _, ctx = job
         try:
             return ollama.make_wrong_step_hint(ctx["question"], ctx["prev"], ctx["line"], ctx["facts"])
@@ -259,6 +306,7 @@ def evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] |
     返す前に、内部用の欄(「_」で始まるキー: _spec / _ref / _hint_ctx など)を、必ず取り除く。
     (取り除かずに返すと、note の保存・LMS の DB・学生への応答に、そのまま入ってしまう)"""
     from .safe_expr import clear_budget, start_budget
+    check_blocks_size(blocks)
     slots = _DIGITALIZE_SLOTS if reserved else _EVAL_SLOTS
     if not slots.acquire(blocking=False):
         raise HTTPException(
@@ -266,10 +314,12 @@ def evaluate_blocks(blocks: list[dict], ollama, available_unit_tags: list[str] |
             detail="採点が混み合っています。しばらくしてから、もう一度お試しください。",
         )
     start_budget(EVAL_COMPUTE_BUDGET_SECONDS)
+    _eval_local.started = time.monotonic()
     try:
         result = _evaluate_blocks(blocks, ollama, available_unit_tags)
     finally:
         clear_budget()
+        _eval_local.started = None
         slots.release()
     for key in ("solution_evaluations", "problem_evaluations"):
         for ev in result.get(key) or []:

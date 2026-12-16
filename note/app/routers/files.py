@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import mimetypes
 import os
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -150,7 +151,9 @@ def list_files(db: Session = Depends(get_db)) -> list[schemas.UploadDetail]:
 
 
 @router.post("", response_model=schemas.UploadDetail, status_code=status.HTTP_201_CREATED)
-async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db)) -> schemas.UploadDetail:
+# async にしない。同期の DB(SQLite)を使うので、async だとイベントループの上で commit どうしが待ち合い、
+# 同時のアップロードで「database is locked」になって、/health まで止まる。def ならスレッドで動く
+def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db)) -> schemas.UploadDetail:
     if not file.filename:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing filename")
     if settings.allowed_mime_types and file.content_type not in settings.allowed_mime_types:
@@ -235,8 +238,43 @@ def delete_file(upload_id: str, db: Session = Depends(get_db)) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# 変換は1件ずつ(採点の専用枠も1つ)。upload ごとに「処理中か」を覚えておき、同じ依頼が重なっても二重に処理しない。
+# (note は1プロセスで動くので、メモリ上の記録でよい)
+_DIGITALIZE_GUARD = threading.Lock()
+_DIGITALIZING: set[str] = set()
+
+
 @router.post("/{upload_id}/digitalize", response_model=list[schemas.DocumentDetail])
 def digitalize_file(upload_id: str, payload: schemas.DigitalizeRequest, db: Session = Depends(get_db)) -> list[schemas.DocumentDetail]:
+    """変換の入口。同じノート(upload)について、何度呼ばれても同じ結果になるようにする(冪等)。
+    - すでに変換済み → 作ってある文書を、そのまま返す(LMS が待つのをやめたあとに、やり直したときなど)
+    - いま変換中 → 409(LMS は、あとでやり直す)
+    - 別のノートを変換中 → 429(LMS は、あとでやり直す)"""
+    if not db.get(models.Upload, upload_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+    with _DIGITALIZE_GUARD:
+        if upload_id in _DIGITALIZING:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="このノートは変換中です")
+        done = (
+            db.query(models.Document)
+            .filter(models.Document.upload_id == upload_id)
+            .order_by(models.Document.created_at)
+            .all()
+        )
+        if done:
+            logger.info("digitalize: 変換済みのため、同じ結果を返します upload=%s", upload_id[:8])
+            return [document_service.document_to_detail(d) for d in done]
+        if _DIGITALIZING:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="別のノートを変換中です")
+        _DIGITALIZING.add(upload_id)
+    try:
+        return _digitalize(upload_id, payload, db)
+    finally:
+        with _DIGITALIZE_GUARD:
+            _DIGITALIZING.discard(upload_id)
+
+
+def _digitalize(upload_id: str, payload: schemas.DigitalizeRequest, db: Session) -> list[schemas.DocumentDetail]:
     t_req = time.monotonic()
     _log_timing("req_start", upload=upload_id[:8])
     upload = db.get(models.Upload, upload_id)

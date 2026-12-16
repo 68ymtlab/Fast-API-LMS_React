@@ -33,12 +33,13 @@ logger = logging.getLogger(__name__)
 # 共通ユーティリティ
 # ============================================================
 
+# 行列の成分として、そのまま有理数にしてよい数の形(桁数も制限する)。
+# float() で判定すると、"1e999999" のような文字列も数として通り、sp.Rational が巨大な整数を作り続けて止まる
+_PLAIN_NUMBER = re.compile(r"[+-]?\d{1,30}(?:\.\d{1,30})?")
+
+
 def _is_number(text: str) -> bool:
-    try:
-        float(text)
-        return True
-    except ValueError:
-        return False
+    return bool(_PLAIN_NUMBER.fullmatch(text.strip()))
 
 
 # ============================================================

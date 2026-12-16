@@ -276,6 +276,7 @@ def get_layout_page_image(document_id: str, page_index: int, db: Session = Depen
 def update_document_blocks(document_id: str, payload: dict, db: Session = Depends(get_db)) -> None:
     document = document_service.ensure_document(db, document_id)
     blocks = payload.get("blocks", [])
+    document_service.check_blocks_size(blocks)      # 長すぎる行は、保存もしない(採点で止められないように)
     # 読む → 直す → 書く を、文書ごとのロックの中で行う(別タブの保存・再評価の書き戻しと重ならないように)
     with storage_manager.document_lock(document.id):
         stored_layout = _load_layout(document)

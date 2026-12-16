@@ -8,7 +8,8 @@
 #     SQLite は、書き込み中にそのまま tar に入れると壊れたコピーになるので、一貫したコピーを
 #     別のファイル（periodic-note-db-<日時>.sqlite）に取る。tar（periodic-note-<日時>.tar.gz）には app.db を入れない。
 #     コピーの取り方: sqlite3 があれば .backup。無ければ（このイメージは apk で足さない方針）、
-#     「書き込み中の印（-journal / -wal）が無いときにコピーし、コピーの前後で元と同じか確かめる」を数回試す。
+#     「app.db と app.db-wal を一緒にコピーし、コピーのあとで元と同じか確かめる」を数回試す
+#     （note は WAL モードなので、最新の内容の一部は app.db-wal にある。-wal があれば periodic-note-db-<日時>.sqlite-wal に保存する）。
 #     どちらもできないときだけ、app.db をそのまま tar に入れる（警告を出す）。
 #   - 起動直後（= デプロイのたび）にも1回取る。
 #
@@ -194,23 +195,28 @@ note_due() {
 
 rotate_note() {
     ls -1t "$BACKUP_DIR"/periodic-note-*.tar.gz 2>/dev/null | tail -n +"$((KEEP_UPLOADS + 1))" | while read -r old; do rm -f "$old"; done
-    ls -1t "$BACKUP_DIR"/periodic-note-db-*.sqlite 2>/dev/null | tail -n +"$((KEEP_UPLOADS + 1))" | while read -r old; do rm -f "$old"; done
+    ls -1t "$BACKUP_DIR"/periodic-note-db-*.sqlite 2>/dev/null | tail -n +"$((KEEP_UPLOADS + 1))" | while read -r old; do rm -f "$old" "$old-wal"; done
 }
 
-# sqlite3 が無いときの、一貫したコピー。書き込み中の印が無く、コピーが元と同じなら成功
+# sqlite3 が無いときの、一貫したコピー。app.db と app.db-wal を一緒にコピーし、
+# コピーのあとで、どちらも元と同じ（その間に書き込みが無かった）なら成功。-wal があれば "$dst-wal" に置く
 copy_sqlite_stable() {
     src="$1"; dst="$2"; n=0
     while [ "$n" -lt 5 ]; do
         n=$((n + 1))
-        if [ -e "$src-journal" ] || [ -e "$src-wal" ]; then sleep 1; continue; fi
+        rm -f "$dst" "$dst-wal"
+        if [ -e "$src-journal" ]; then sleep 1; continue; fi        # 古い方式(journal)の書き込みの途中
         cp "$src" "$dst" 2>/dev/null || return 1
-        if [ ! -e "$src-journal" ] && [ ! -e "$src-wal" ] && cmp -s "$src" "$dst" \
+        if [ -e "$src-wal" ]; then cp "$src-wal" "$dst-wal" 2>/dev/null || { sleep 1; continue; }; fi
+        if [ ! -e "$src-journal" ] && cmp -s "$src" "$dst" \
+            && { { [ -e "$src-wal" ] && [ -e "$dst-wal" ] && cmp -s "$src-wal" "$dst-wal"; } \
+                 || { [ ! -e "$src-wal" ] && [ ! -e "$dst-wal" ]; }; } \
             && [ "$(head -c 15 "$dst")" = "SQLite format 3" ]; then
             return 0
         fi
         sleep 1
     done
-    rm -f "$dst"
+    rm -f "$dst" "$dst-wal"
     return 1
 }
 
@@ -225,15 +231,15 @@ backup_note() {
     dbfinal="$BACKUP_DIR/periodic-note-db-$ts.sqlite"
     exclude=""
     if [ -f "$NOTE_DIR/app.db" ]; then
-        if command -v sqlite3 >/dev/null 2>&1; then
-            if sqlite3 -readonly "$NOTE_DIR/app.db" ".backup '$dbtmp'" 2>/dev/null \
-                && [ "$(sqlite3 "$dbtmp" 'PRAGMA integrity_check;' 2>/dev/null)" = "ok" ]; then
-                exclude="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal"
-            else
-                rm -f "$dbtmp"
+        if command -v sqlite3 >/dev/null 2>&1 \
+            && sqlite3 -readonly "$NOTE_DIR/app.db" ".backup '$dbtmp'" 2>/dev/null \
+            && [ "$(sqlite3 "$dbtmp" 'PRAGMA integrity_check;' 2>/dev/null)" = "ok" ]; then
+            exclude="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm"
+        else
+            rm -f "$dbtmp"
+            if copy_sqlite_stable "$NOTE_DIR/app.db" "$dbtmp"; then
+                exclude="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm"
             fi
-        elif copy_sqlite_stable "$NOTE_DIR/app.db" "$dbtmp"; then
-            exclude="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal"
         fi
         if [ -z "$exclude" ]; then
             log "[WARN] SQLite の一貫したコピーを取れなかったため、app.db をそのまま tar に入れます（書き込み中だと壊れたコピーになりえます）"
@@ -241,10 +247,11 @@ backup_note() {
     fi
     # shellcheck disable=SC2086
     if ! tar czf "$tmp" $exclude -C "$NOTE_DIR" . 2>/dev/null || ! tar tzf "$tmp" >/dev/null 2>&1; then
-        LAST_NOTE_RESULT="error: tar 失敗"; log "[ERROR] ノート機能のバックアップに失敗しました"; rm -f "$tmp" "$dbtmp"; return 1
+        LAST_NOTE_RESULT="error: tar 失敗"; log "[ERROR] ノート機能のバックアップに失敗しました"; rm -f "$tmp" "$dbtmp" "$dbtmp-wal"; return 1
     fi
     mv "$tmp" "$final" && fix_owner "$final"
     if [ -f "$dbtmp" ]; then mv "$dbtmp" "$dbfinal" && fix_owner "$dbfinal"; fi
+    if [ -f "$dbtmp-wal" ]; then mv "$dbtmp-wal" "$dbfinal-wal" && fix_owner "$dbfinal-wal"; fi
     LAST_NOTE_RESULT="ok: $(basename "$final")"
     log "[OK] ノート機能: $final ($(du -h "$final" | cut -f1))$( [ -f "$dbfinal" ] && echo " + $(basename "$dbfinal")")"
     rotate_note

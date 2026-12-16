@@ -36,5 +36,8 @@ COPY . .
 #   （ログイン試行制限のカウンタはワーカーごとなので、1 にすると上限が正確になる）
 # - 開発（docker-compose.yml）は command で --reload 付きに置き換える（その場合ワーカー数は無視される）
 # - シード処理は本番では自動実行しない（docs/ops/runbook-deploy.md の「初回セットアップ」）
+# - --timeout-graceful-shutdown: 停止のとき、処理中の通信(再評価は最大300秒)を待つのは20秒まで。
+#   待ち切る前に docker が強制終了(SIGKILL)すると、処理待ちの列の「処理中」を待機中に戻す処理(shutdown)が動かない。
+#   compose の stop_grace_period(backend は 40s)より短くしておくこと
 ENV WEB_CONCURRENCY=4
-CMD ["poetry", "run", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["poetry", "run", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]

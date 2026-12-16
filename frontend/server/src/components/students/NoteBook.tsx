@@ -1291,12 +1291,14 @@ export function NoteBook({
   const currentMarkdown = editableBlocks.length > 0 ? blocksToMarkdown(editableBlocks) : markdown;
 
   const renderNormalView = () => {
-    const hasEval = currentSolutionEvals.length > 0 || currentProblemEvals.length > 0;
-    if (!hasEval || editableBlocks.length === 0) {
+    // 採点結果がなくても、ブロックがあれば、採点ありと同じく1ブロックずつ描画する(Markdown を通さない)。
+    // Markdown を通すと、学生の文を HTML として扱わない設定(untrusted)のため、文章の解答行や表が消え、
+    // 行列の改行(\\)や \{ \} も崩れる。○×の印は、採点結果があるブロックにだけ出る
+    if (editableBlocks.length === 0) {
       return (
         <MathJaxSetup>
           <div key={renderKey}>
-            <MathJax text={currentMarkdown} untrusted />
+            <MathJax text={currentMarkdown} untrusted protectMath />
             {renderMemos(memoPlacement.all)}
           </div>
         </MathJaxSetup>

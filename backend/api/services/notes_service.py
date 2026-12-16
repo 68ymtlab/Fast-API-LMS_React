@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
@@ -21,6 +23,13 @@ WORKER_DIGITALIZE_TIMEOUT = 900.0
 WORKER_IDLE_SECONDS = 2.0
 # AIが止まっているとき、次に確かめるまでの間隔(秒)。その間、列のノートは待機中のまま待つ
 WORKER_AI_DOWN_RETRY_SECONDS = 15.0
+
+# note から返ってきたとき、失敗にせず待機中に戻して、あとでやり直す状態
+#   409: そのノートは note でまだ処理中(LMS が待つのをやめたあとも、note は処理を続けているため)
+#   429: note が別のノートを処理中(1件ずつしか処理しない)
+#   503: note が一時的に使えない
+#   None: 接続できない・時間切れ
+RETRYABLE_STATUSES = {409, 429, 503, None}
 
 AI_DOWN_MESSAGE = "AIが一時的に停止しています。しばらくしてから、もう一度お試しください。"
 AI_FAILED_MESSAGE = "AIでの処理に失敗しました。もう一度お試しください。"
@@ -118,21 +127,22 @@ async def available_unit_tags(db) -> list[str]:
     return [t.name for t in result.scalars().all()]
 
 
-async def _back_to_queue(job_id: int) -> None:
+async def _back_to_queue(job_id: int, attempt: datetime) -> None:
     async with _db_session() as db:
-        await NoteJobRepository(db).release(job_id)
+        await NoteJobRepository(db).release(job_id, attempt)
 
 
-async def _process_job(job_id: int, user_id: int, upload_id: str, filename: str | None) -> bool:
-    """1件を処理する。AIが止まっていて処理できなかったときは、待機中に戻して False を返す。
-    (短い停止で、列のノートが全部失敗になり、学生がそれぞれ送り直すことにならないように)"""
+async def _process_job(job_id: int, attempt: datetime, user_id: int, upload_id: str, filename: str | None) -> bool:
+    """1件を処理する。今は処理できない(AIの停止・note が混んでいる・note がまだ前の処理中)ときは、
+    待機中に戻して False を返す(短い停止で、列のノートが失敗になり、学生がそれぞれ送り直すことにならないように)。
+    attempt: この回の印(取り出したときの started_at)。完了・失敗・戻すときに、この回のものか確かめる"""
     ai_client = AIClient()
     service = NotesService(ai_client)
 
     health = await ai_client.ai_health()
     if not health.get("ok"):
         logger.warning("処理待ちの列: AI停止中のため、待機中に戻します job=%s health=%s", job_id, health)
-        await _back_to_queue(job_id)
+        await _back_to_queue(job_id, attempt)
         return False
 
     async with _db_session() as db:
@@ -141,19 +151,20 @@ async def _process_job(job_id: int, user_id: int, upload_id: str, filename: str 
     try:
         result = await service.digitalize_uploaded(upload_id, tags, timeout=WORKER_DIGITALIZE_TIMEOUT)
     except AIServerError as exc:
-        # 途中でAIが止まったのなら、失敗にせず、待機中に戻す(AIが戻ったら、もう一度処理する)
-        if not (await ai_client.ai_health()).get("ok"):
-            logger.warning("処理待ちの列: 変換中にAIが止まったため、待機中に戻します job=%s: %s", job_id, exc)
-            await _back_to_queue(job_id)
+        status_code = getattr(exc, "status_code", None)
+        # note が混んでいる・まだ前の処理中・接続できない → 失敗にせず、あとでやり直す
+        # (note は upload ごとに、処理中なら 409、処理済みなら同じ結果を返すので、やり直しても二重にならない)
+        if status_code in RETRYABLE_STATUSES or not (await ai_client.ai_health()).get("ok"):
+            logger.warning("処理待ちの列: 今は処理できないため、待機中に戻します job=%s status=%s", job_id, status_code)
+            await _back_to_queue(job_id, attempt)
             return False
         logger.warning("処理待ちの列: 変換に失敗 job=%s: %s", job_id, exc)
         async with _db_session() as db:
-            await NoteJobRepository(db).finish(job_id, "failed", error=AI_FAILED_MESSAGE)
+            await NoteJobRepository(db).finish(job_id, attempt, "failed", error=AI_FAILED_MESSAGE)
         return True
 
-    # 結果の保存は、途中で止められないようにする。止めると、記録だけできて、処理が「完了」にならず、
-    # 再起動後にもう一度処理されて、同じノートの記録が2つできてしまう
-    saving = asyncio.ensure_future(_save_result(job_id, user_id, filename, result))
+    # 結果の保存は、途中で止められないようにする(記録の作成と「完了」を、1つの取引で確定させる)
+    saving = asyncio.ensure_future(_save_result(job_id, attempt, user_id, filename, result))
     try:
         await asyncio.shield(saving)
     except asyncio.CancelledError:
@@ -162,67 +173,124 @@ async def _process_job(job_id: int, user_id: int, upload_id: str, filename: str 
     return True
 
 
-async def _save_result(job_id: int, user_id: int, filename: str | None,
+async def _save_result(job_id: int, attempt: datetime, user_id: int, filename: str | None,
                        result: notes_schema.NoteUploadResponse) -> None:
+    """記録の作成と「完了」を、1つの取引(commit 1回)で行う。
+    - 途中で落ちても、「記録はあるのに失敗」「やり直して記録が2件」にならない
+    - この回の処理でなくなっていた(別の回が取り出し直していた)ら、記録も作らずに取り消す
+    - 同じノート(upload_id)の記録がすでにあれば、それを使う(二重に作らない)"""
     async with _db_session() as db:
-        record = await NoteRecordRepository(db).create(
-            user_id=user_id,
-            data=note_record_schema.NoteRecordCreate(
-                document_id=result.document_id,
-                upload_id=result.upload_id,
-                title=filename,
-                unit=None,
-                markdown=result.markdown,
-                feedback=result.feedback,
-                blocks=result.blocks,
-                solution_evaluations=result.solution_evaluations,
-                problem_evaluations=result.problem_evaluations,
-                unit_tags=result.unit_tags,
-                error_tags=result.error_tags,
-                image_url=result.image.get("url") if result.image else None,
-            ),
-        )
-        await NoteJobRepository(db).finish(job_id, "done", note_record_id=record.id)
-    logger.info("処理待ちの列: 完了 job=%s record=%s", job_id, record.id)
+        records = NoteRecordRepository(db)
+        jobs = NoteJobRepository(db)
+        existing = await records.get_by_upload_id(user_id, result.upload_id) if result.upload_id else None
+        if existing is not None:
+            record = existing
+        else:
+            record = await records.create(
+                user_id=user_id,
+                data=note_record_schema.NoteRecordCreate(
+                    document_id=result.document_id,
+                    upload_id=result.upload_id,
+                    title=filename,
+                    unit=None,
+                    markdown=result.markdown,
+                    feedback=result.feedback,
+                    blocks=result.blocks,
+                    solution_evaluations=result.solution_evaluations,
+                    problem_evaluations=result.problem_evaluations,
+                    unit_tags=result.unit_tags,
+                    error_tags=result.error_tags,
+                    image_url=result.image.get("url") if result.image else None,
+                ),
+                commit=False,
+            )
+        record_id = record.id
+        if not await jobs.finish(job_id, attempt, "done", note_record_id=record_id, commit=False):
+            await db.rollback()
+            logger.warning("処理待ちの列: job=%s は別の回で処理し直されているため、結果を保存しません", job_id)
+            return
+        await db.commit()
+    logger.info("処理待ちの列: 完了 job=%s record=%s", job_id, record_id)
 
 
-async def _release_job(job_id: int) -> None:
-    """停止で中断した1件を、待機中に戻す(戻さないと「処理中」のまま残り、20分たつまで、全員の処理が止まる)"""
+async def _release_job(job_id: int, attempt: datetime) -> None:
+    """停止で中断した1件を、待機中に戻す(戻さないと「処理中」のまま残り、20分たつまで、全員の処理が止まる)。
+    この回のものだけを戻す(別のワーカーが処理中のものは戻さない)"""
     async def _do() -> None:
         async with _db_session() as db:
-            await NoteJobRepository(db).release(job_id)
+            await NoteJobRepository(db).release(job_id, attempt)
     try:
         await asyncio.wait_for(asyncio.shield(asyncio.ensure_future(_do())), timeout=5.0)
         logger.info("処理待ちの列: 停止のため、処理中の job=%s を待機中に戻しました", job_id)
     except BaseException:
-        # 戻せなかったときは、STALE_AFTER を過ぎたら失敗になる(従来どおり)
+        # 戻せなかったときは、次の起動時(_release_orphans)に戻る
         logger.exception("処理待ちの列: 処理中の job=%s を戻せませんでした", job_id)
+
+
+def _container_started_at() -> datetime | None:
+    """このコンテナ(PID 1)が起動した時刻(UTC)。読めなければ None。
+    これより前に取り出されて「処理中」のままのものは、前のコンテナで処理が途切れたもの"""
+    try:
+        with open("/proc/stat") as f:
+            btime = next(int(line.split()[1]) for line in f if line.startswith("btime "))
+        with open("/proc/1/stat") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+        start_ticks = int(fields[19])            # 22番目の項目(starttime)。")" の後ろでは 20番目
+        return datetime.utcfromtimestamp(btime + start_ticks / os.sysconf("SC_CLK_TCK"))
+    except Exception:
+        return None
+
+
+async def _release_orphans() -> None:
+    """強制終了(SIGKILL・OOM など)で「処理中」のまま残ったものを、起動時にすぐ待機中に戻す
+    (20分待たずに、列が動き出すように)。backend のワーカーはどれも同じコンテナなので、条件は同じ"""
+    started = _container_started_at()
+    if started is None:
+        return
+    try:
+        async with _db_session() as db:
+            n = await NoteJobRepository(db).release_orphans(started - timedelta(seconds=1))
+        if n:
+            logger.warning("処理待ちの列: 前の起動で途切れた %d 件を、待機中に戻しました", n)
+    except Exception:
+        logger.exception("処理待ちの列: 途切れたものを戻せませんでした")
 
 
 async def run_note_worker() -> None:
     """待機中のノートを、古い順に1件ずつ処理し続ける"""
     logger.info("処理待ちの列: 開始")
+    await _release_orphans()
     while True:
         try:
             async with _db_session() as db:
                 job = await NoteJobRepository(db).claim_next()
-                info = (job.id, job.user_id, job.upload_id, job.filename) if job else None
-            if info is None:
-                await asyncio.sleep(WORKER_IDLE_SECONDS)
-                continue
-            try:
-                if not await _process_job(*info):
-                    await asyncio.sleep(WORKER_AI_DOWN_RETRY_SECONDS)   # AIが戻るのを待つ
-            except asyncio.CancelledError:
-                await _release_job(info[0])
-                raise
-            except Exception:
-                logger.exception("処理待ちの列: 想定外のエラー job=%s", info[0])
-                async with _db_session() as db:
-                    await NoteJobRepository(db).finish(info[0], "failed", error=AI_FAILED_MESSAGE)
+                info = (job.id, job.started_at, job.user_id, job.upload_id, job.filename) if job else None
         except asyncio.CancelledError:
             logger.info("処理待ちの列: 停止")
             raise
         except Exception:
             logger.exception("処理待ちの列: 取り出しに失敗しました")
             await asyncio.sleep(5.0)
+            continue
+        if info is None:
+            await asyncio.sleep(WORKER_IDLE_SECONDS)
+            continue
+
+        retry_later = False
+        # ここから先(処理中)だけが「停止したら、この回を待機中に戻す」範囲。待つ処理(sleep)は、この外に置く
+        try:
+            retry_later = not await _process_job(*info)
+        except asyncio.CancelledError:
+            await _release_job(info[0], info[1])
+            logger.info("処理待ちの列: 停止")
+            raise
+        except Exception:
+            logger.exception("処理待ちの列: 想定外のエラー job=%s", info[0])
+            try:
+                async with _db_session() as db:
+                    await NoteJobRepository(db).finish(info[0], info[1], "failed", error=AI_FAILED_MESSAGE)
+            except Exception:
+                logger.exception("処理待ちの列: 失敗の記録もできませんでした job=%s", info[0])
+
+        if retry_later:
+            await asyncio.sleep(WORKER_AI_DOWN_RETRY_SECONDS)   # AIが戻る・note が空くのを待つ(この回はもう戻してある)

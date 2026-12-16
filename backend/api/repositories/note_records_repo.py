@@ -10,7 +10,8 @@ class NoteRecordRepository:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def create(self, user_id: int, data: schema.NoteRecordCreate) -> NoteRecord:
+    async def create(self, user_id: int, data: schema.NoteRecordCreate, commit: bool = True) -> NoteRecord:
+        """記録を作る。commit=False なら、確定は呼び出し側(ほかの更新と1つの取引にまとめるとき)"""
         record = NoteRecord(
             user_id=user_id,
             document_id=data.document_id,
@@ -27,9 +28,19 @@ class NoteRecordRepository:
             image_url=data.image_url,
         )
         self.db.add(record)
+        if not commit:
+            await self.db.flush()      # id だけ決める(確定はまだ)
+            return record
         await self.db.commit()
         await self.db.refresh(record)
         return record
+
+    async def get_by_upload_id(self, user_id: int, upload_id: str) -> NoteRecord | None:
+        result = await self.db.execute(
+            select(NoteRecord).where(NoteRecord.user_id == user_id, NoteRecord.upload_id == upload_id)
+            .order_by(NoteRecord.id).limit(1)
+        )
+        return result.scalar_one_or_none()
 
     async def list_by_user(self, user_id: int) -> list[NoteRecord]:
         result = await self.db.execute(
@@ -271,25 +282,47 @@ class NoteJobRepository:
         await self.db.refresh(job)
         return job
 
-    async def finish(self, job_id: int, status: str, error: str | None = None,
-                     note_record_id: int | None = None) -> None:
-        await self.db.execute(
-            update(NoteJob).where(NoteJob.id == job_id)
+    # ---- 「取り出し1回ごと」の印(attempt) ----
+    # 取り出したときの started_at を、その回の印として使う(取り出しは1か所ずつで、時刻はマイクロ秒まで違う)。
+    # 完了・失敗・戻すときは、印が同じときだけ更新する。印が違えば、それは別のワーカーが取り出し直した後なので、
+    # 古い回の処理が、新しい回の状態を書き換えない(停止のときに、別のワーカーの処理中を戻してしまう、などを防ぐ)
+
+    def _same_attempt(self, job_id: int, attempt: datetime):
+        return (NoteJob.id == job_id, NoteJob.status == "processing", NoteJob.started_at == attempt)
+
+    async def finish(self, job_id: int, attempt: datetime, status: str, error: str | None = None,
+                     note_record_id: int | None = None, commit: bool = True) -> bool:
+        """この回の処理を、完了・失敗にする。印が違う(別の回になっている)ときは何もせず False"""
+        result = await self.db.execute(
+            update(NoteJob).where(*self._same_attempt(job_id, attempt))
             .values(status=status, error=error, note_record_id=note_record_id,
                     finished_at=datetime.utcnow())
         )
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
+        return result.rowcount == 1
 
-    async def release(self, job_id: int) -> None:
-        """処理中の1件を、待機中に戻す(LMS の停止・再起動で中断したとき)。
-        並ぶ順番(queued_at)はそのままなので、再起動後、最初に取り出される。
-        すでに完了・失敗になっているものには、何もしない"""
-        await self.db.execute(
-            update(NoteJob)
-            .where(NoteJob.id == job_id, NoteJob.status == "processing")
+    async def release(self, job_id: int, attempt: datetime) -> bool:
+        """この回の処理を、待機中に戻す(停止・AIの停止・note が混んでいるとき)。
+        並ぶ順番(queued_at)はそのままなので、次に最初に取り出される。印が違うときは何もしない"""
+        result = await self.db.execute(
+            update(NoteJob).where(*self._same_attempt(job_id, attempt))
             .values(status="queued", started_at=None, error=None)
         )
         await self.db.commit()
+        return result.rowcount == 1
+
+    async def release_orphans(self, started_before: datetime) -> int:
+        """started_before より前に取り出されて「処理中」のままのものを、待機中に戻す。
+        LMS(backend のコンテナ)が起動する前に取り出されたものは、強制終了などで取り残されたものなので、
+        20分(STALE_AFTER)待たずに、すぐ戻す"""
+        result = await self.db.execute(
+            update(NoteJob)
+            .where(NoteJob.status == "processing", NoteJob.started_at < started_before)
+            .values(status="queued", started_at=None, error=None)
+        )
+        await self.db.commit()
+        return result.rowcount or 0
 
     async def requeue(self, job: NoteJob) -> None:
         """失敗したものを、列の最後に並び直させる"""

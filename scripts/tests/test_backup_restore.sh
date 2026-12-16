@@ -25,16 +25,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
-INIT_MOUNTS="-v $REPO/db/init/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro \
--v $REPO/db/init/02-progress-migration.sql:/docker-entrypoint-initdb.d/02-progress-migration.sql:ro \
--v $REPO/db/init/03-students-columns-migration.sql:/docker-entrypoint-initdb.d/03-students-columns-migration.sql:ro \
--v $REPO/db/init/02-assignments.sql:/docker-entrypoint-initdb.d/04-assignments.sql:ro \
--v $REPO/db/init/05-soft-delete-email-migration.sql:/docker-entrypoint-initdb.d/05-soft-delete-email-migration.sql:ro"
+# 本番役の DB は、docker-compose.yml の db と同じ db/init の一覧で作る（schema_diff.sh と同じ読み方）。
+# 一覧を compose から読むので、SQL を足したときに、テストだけ古い一覧のまま、ということが起きない
+INIT_LIST="$(sed -n 's#^[[:space:]]*-[[:space:]]*\./db/init/\([^:[:space:]]*\.sql\):\(/docker-entrypoint-initdb\.d/[^:[:space:]]*\.sql\):ro.*#\1:\2#p' docker-compose.yml)"
+[ -n "$INIT_LIST" ] || { fail "docker-compose.yml から db/init の一覧を読めない"; finish; exit 1; }
+set --
+for m in $INIT_LIST; do
+    set -- "$@" -v "$REPO/db/init/${m%%:*}:${m#*:}:ro"
+done
 
 echo "- 準備: db/init から作った『本番役』DB（users 入り）と uploads ボリューム"
-# shellcheck disable=SC2086
 docker run -d --name "$LIVE" --label "com.docker.compose.project=$PROJECT" \
-    -e POSTGRES_PASSWORD=x -e POSTGRES_DB=lms $INIT_MOUNTS postgres:16-alpine >/dev/null
+    -e POSTGRES_PASSWORD=x -e POSTGRES_DB=lms "$@" postgres:16-alpine >/dev/null
 docker volume create "$UPVOL" >/dev/null
 docker run --rm -v "$UPVOL":/d alpine sh -c 'echo hello > /d/a.txt'
 wait_pg_ready "$LIVE" || { fail "本番役DBが起動しない"; finish; exit 1; }

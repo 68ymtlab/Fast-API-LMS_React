@@ -41,7 +41,8 @@ def _replace_cmd1(s, cmd, fmt):
 
 _FN_RE = re.compile(r"\\(arcsin|arccos|arctan|sin|cos|tan|log|ln|exp)")
 _POW_RE = re.compile(r"\^\s*(?:\{\s*(-?\d+)\s*\}|(\d))")
-_TOK_RE = re.compile(r"\d*\.?\d*\s*(?:\\pi|[a-zA-Z](?![a-zA-Z]))")
+# 「\d*\.?\d*」は数字を2つの \d* が取り合うので、同じ意味で取り合わない「(?:\d+(?:\.\d*)?|\.\d*)?」にする
+_TOK_RE = re.compile(r"(?:\d+(?:\.\d*)?|\.\d*)?\s*(?:\\pi|[a-zA-Z](?![a-zA-Z]))")
 
 def _wrap_funcs(s: str) -> str:
     """\\sin x / \\sin 2x / \\sin^2 x / \\ln x を sin(x) 等に直す。曖昧なものは ValueError(=判定不能)。"""
@@ -165,7 +166,7 @@ def matrix_expected(question_text: str, defs: dict):
     """「$A+B$ を求めよ」→ 行列の正解。読めなければ None"""
     if not defs: return None
     last = question_text.strip().split("\n")[-1]
-    m = re.search(r"\$([^$]+)\$", last) or re.search(r"^\s*[（(]?\d+[）)]\s*(.+?)\s*を求め", last)
+    m = re.search(r"\$([^$]+)\$", last) or re.search(r"^\s*[（(]?\d+[）)]\s*(\S(?:.*?\S)??)\s*を求め", last)   # (.+?)\s* は空白を取り合って遅いので、空白で始まり・終わらない形
     if not m: return None
     s = m.group(1).replace("\\times", "*").replace("\\cdot", "*")
     if re.search(r"[^A-Z0-9+\-*() ]", s): return None

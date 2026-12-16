@@ -45,7 +45,10 @@ docker run --rm -v fast-api-lms_react_uploads-data:/data -v "$PWD/db/backups":/b
 # ⑤' ノート機能（ノートの画像と note の SQLite）を復元。SQLite は別のファイル（periodic-note-db-*.sqlite）
 #     にあるので、app.db として置く。note は uid 10001 で動くので、持ち主も直す（§5「ノート機能のデータの復元」）
 docker run --rm -v fast-api-lms_react_note-storage:/data -v "$PWD/db/backups":/backup:ro alpine \
-  sh -c "cd /data && tar xzf /backup/<periodic-note-....tar.gz> && cp /backup/<periodic-note-db-....sqlite> /data/app.db && chown -R 10001:10001 /data"
+  sh -c 'cd /data && tar xzf /backup/<periodic-note-....tar.gz> && rm -f app.db-shm app.db-wal \
+    && cp /backup/<periodic-note-db-....sqlite> app.db \
+    && if [ -f /backup/<periodic-note-db-....sqlite>-wal ]; then cp /backup/<periodic-note-db-....sqlite>-wal app.db-wal; fi \
+    && chown -R 10001:10001 /data'
 
 # ⑥ 全体を起動し直す
 docker compose up -d
@@ -215,7 +218,7 @@ DB を戻したときは、なるべく同じころのものを戻す。SQLite �
 
 | バックアップ | SQLite の場所 | 戻し方 |
 |---|---|---|
-| 定期（`periodic-note-*.tar.gz`） | 別のファイル `periodic-note-db-<同じ日時>.sqlite` | tar を戻したあと、`.sqlite` を `app.db` として置く |
+| 定期（`periodic-note-*.tar.gz`） | 別のファイル `periodic-note-db-<同じ日時>.sqlite`（と、あれば `….sqlite-wal`） | tar を戻したあと、`.sqlite` を `app.db`、`.sqlite-wal` を `app.db-wal` として置く。**`-wal` は必ず一緒に置く**（note は WAL モードで、最新の内容の一部が `-wal` にある。置かないと、その分が失われる） |
 | デプロイ前（`note-*.tar.gz`）・`backup.sh`（`auto-note-*.tar.gz`） | tar の中の `app.db.backup` | tar を戻したあと、`app.db.backup` を `app.db` に名前を変える |
 
 どちらにも当てはまらない（tar の中に `app.db` そのものがある）のは、一貫したコピーを取れなかったときだけ（ログに WARN が出ている）。そのまま使える。
@@ -226,16 +229,20 @@ $COMPOSE stop note                             # 書き込みを止める
 
 # 定期バックアップから
 docker run --rm -v <note-storage名>:/data -v "$PWD/db/backups":/backup:ro alpine \
-  sh -c "cd /data && tar xzf /backup/<periodic-note-日時>.tar.gz && cp /backup/<periodic-note-db-日時>.sqlite /data/app.db && chown -R 10001:10001 /data"
+  sh -c 'cd /data && tar xzf /backup/<periodic-note-日時>.tar.gz && rm -f app.db-shm app.db-wal \
+    && cp /backup/<periodic-note-db-日時>.sqlite app.db \
+    && if [ -f /backup/<periodic-note-db-日時>.sqlite-wal ]; then cp /backup/<periodic-note-db-日時>.sqlite-wal app.db-wal; fi \
+    && chown -R 10001:10001 /data'
 
 # デプロイ前・backup.sh のバックアップから
 docker run --rm -v <note-storage名>:/data -v "$PWD/db/backups":/backup:ro alpine \
-  sh -c "cd /data && tar xzf /backup/<note-日時 または auto-note-日時>.tar.gz && if [ -f app.db.backup ]; then mv app.db.backup app.db; fi && chown -R 10001:10001 /data"
+  sh -c "cd /data && tar xzf /backup/<note-日時 または auto-note-日時>.tar.gz && if [ -f app.db.backup ]; then rm -f app.db-shm app.db-wal && mv app.db.backup app.db; fi && chown -R 10001:10001 /data"
 
 $COMPOSE up -d note
 ```
 
 - `chown -R 10001:10001` は、note が uid 10001（`app` ユーザー）で動くため。忘れると、アップロードが `PermissionError` になる。
+- 古い `app.db-shm` / `app.db-wal` は、戻す前に消す（別の時点のものが残っていると、戻した `app.db` と食い違う）。
 
 ## 6. 復元テストの見方
 

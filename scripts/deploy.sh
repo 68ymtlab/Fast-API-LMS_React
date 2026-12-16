@@ -351,7 +351,7 @@ else
             # note が動いていれば、SQLite の backup 機能で一貫したコピー（app.db.backup）を作ってから入れる
             NOTE_EXCLUDE=""
             if docker exec lms-note python3 -c "import sqlite3; s=sqlite3.connect('/app/storage/app.db'); d=sqlite3.connect('/app/storage/app.db.backup'); s.backup(d); d.close(); s.close()" >/dev/null 2>&1; then
-                NOTE_EXCLUDE="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal"
+                NOTE_EXCLUDE="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm"
             fi
             if docker run --rm -v "$EXPECTED_NOTE_VOLUME":/data:ro -v "$(pwd)/$BACKUP_DIR":/backup alpine \
                 sh -c "tar czf /backup/note-$TS.tar.gz $NOTE_EXCLUDE -C /data . 2>/dev/null"; then
