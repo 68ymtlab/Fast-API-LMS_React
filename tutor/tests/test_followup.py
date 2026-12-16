@@ -200,11 +200,11 @@ class RewriteTests(unittest.TestCase):
                      "A=[[2,7],[1,8]] は正則じゃないと思うけど合ってる？", "A=[[2,7],[1,8]] に掛けてみたら単位行列"):
             q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=_h((said, "…")))
             self.assertIsNone(q, said)
-        # 確かめの問題への答えにつないだ発言は、確かめの問題の文だけがつながる（学生の古い答えは入らない）
+        # 確かめの問題への答えにつないだ発言は、新しい行列と一緒にはつながない（r30）
         joined = "9 で合ってる？" + FU.SEP_CQ + "A = [[2,7],[1,8]] の行列式を求めてください。"
         hist = [{"role": "user", "text": "9 で合ってる？", "asked": joined}, {"role": "assistant", "text": "…"}]
         q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
-        self.assertEqual(q, _j("A=[[6,1],[5,3]] だったら？", FU.CQ_PART + "A = （決め直す前の行列） の行列式を求めてください。"))
+        self.assertIsNone(q)
 
     def test_masked_parts_with_named_answers_are_dropped(self):
         # 名前を付けた答え（「は v=(…)？」「は B=[[…]] かな」）も、伏せた発言に残れば外す。条件として並べた行列は残す（r26）
@@ -217,85 +217,34 @@ class RewriteTests(unittest.TestCase):
             q, _, _ = self._rw({"use": [1]}, text=new, hist=_h((said, "…")))
             self.assertIsNotNone(q, said)
 
-    def test_check_question_part_is_masked_when_new_data_is_given(self):
-        # 確かめの問題は A を B と呼びかえるので、名前では決め直しが見つからない。今の発言に名前つきの行列があれば、確かめの
-        # 問題の行列の中身はすべて伏せる（r26）
-        joined = "9 で合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
-        hist = [{"role": "user", "text": "9 で合ってる？", "asked": joined}, {"role": "assistant", "text": "…"}]
-        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
-        self.assertNotIn("pmatrix", q)
-        self.assertIn(FU.CQ_PART + "$$B = （決め直す前の行列）$$", q)
-        q, _, _ = self._rw({"use": [1]}, text="これの逆行列は？", hist=hist)  # 新しい行列が無ければ、そのまま
-        self.assertIn("pmatrix", q)
-
-    def test_check_question_part_masks_every_matrix_and_vector(self):
-        # 確かめの問題の行は、あとに行列・ベクトルが 1 つでもあれば、名前の有無を問わずすべて伏せる。(A|b)・太字のベクトルは
-        # 名前つきに読めない（r27）
-        def cq(body):
-            j = "合ってる？" + FU.SEP_CQ + body
-            return [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
-        ab = "$$(A\\,|\\,\\boldsymbol{b}) = \\begin{pmatrix}2 & 7 & 4\\\\ 1 & 8 & 9\\end{pmatrix}$$ の連立方程式を解いてください。"
-        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=cq(ab))
-        self.assertNotIn("pmatrix", q)
-        inner = ("$$\\boldsymbol{a} = \\begin{pmatrix}4\\\\ 9\\end{pmatrix},\\quad \\boldsymbol{b} = \\begin{pmatrix}7\\\\ 6"
-                 "\\end{pmatrix}$$ の内積を求めてください。")
-        q, _, _ = self._rw({"use": [1]}, text="b=(8,6) だったら？", hist=cq(inner))
-        self.assertNotIn("pmatrix", q)
-        q, _, _ = self._rw({"use": [1]}, text="[[6,1],[5,3]] ならどう？", hist=cq(ab))  # 名前の無い新しい行列でも
-        self.assertNotIn("pmatrix", q)
-        # 新しい行列が、あとに選んだ学生の発言にあっても伏せる。伏せた所の外に数が残る行（$B^{-1}$）は外す
-        inv = "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $B^{-1}$ を求めてください。"
-        hist = cq(inv) + [{"role": "user", "text": "A=[[6,1],[5,3]] だったら？"}, {"role": "assistant", "text": "…"}]
-        q, _, _ = self._rw({"use": [1, 2]}, text="じゃあその行列式は？", hist=hist)
-        self.assertEqual(q, _j("じゃあその行列式は？", "A=[[6,1],[5,3]] だったら？"))
-
-    def test_check_question_part_is_kept_for_positions_and_answers(self):
-        # 「(2,2)成分」の番号や、学生の答えのベクトル（「(7,-1) であってる？」「は v=(7,-1)？」）は新しいデータではない。
-        # 確かめの問題の行列は伏せない（r28）
-        j = "合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
-        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
-        for text in ("(2,2)成分だけもう一回", "(1,1)成分と(2,2)成分の出し方をもう一回", "じゃあ固有ベクトルは (7,-1) であってる？",
-                     "固有ベクトルは v=(7,-1)？"):
-            q, _, _ = self._rw({"use": [1]}, text=text, hist=hist)
+    def test_check_question_part_is_joined_only_without_other_data(self):
+        # 確かめの問題の行は、ほかに選んだ発言にも今の発言にも行列・ベクトル・連立方程式が無いときだけつなぐ（r30）
+        def cq(body, said="合ってる？"):
+            j = said + FU.SEP_CQ + body
+            return [{"role": "user", "text": said, "asked": j}, {"role": "assistant", "text": "…"}]
+        det = cq("$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。")
+        for text in ("これの逆行列は？", "(2,2)成分だけもう一回", "(1,1)成分と(2,2)成分の出し方をもう一回"):
+            q, _, _ = self._rw({"use": [1]}, text=text, hist=det)
             self.assertIn("pmatrix", q, text)
-
-    def test_new_problems_mask_the_check_question_and_unclear_ones_drop_it(self):
-        # 新しい問題を出す言い方（「今度は A=…」「行列が A=… のとき」）は確かめの問題の行列を伏せる。新しい問題か学生の答えか
-        # 決められない 2 行以上の行列（「[[…]] の行列式は何ですか」「[[…]] だと 13 で合ってる？」）なら、つながない（r29）
-        j = "合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
-        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
-        for text in ("今度は A=[[6,1],[5,3]] で同じのをやって", "行列が A=[[6,1],[5,3]] のときは？",
-                     "今度は A=[[6,1],[5,3]] で、行列式は 13 で合ってる？", "じゃあ [[6,1],[5,3]] 行列の場合は？"):
-            q, _, _ = self._rw({"use": [1]}, text=text, hist=hist)
-            self.assertNotIn("pmatrix", q, text)
-            self.assertIn("$$B = （決め直す前の行列）$$", q, text)
-        for text in ("じゃあ [[6,1],[5,3]] の行列式は何ですか", "じゃあ [[6,1],[5,3]] だと行列式は 13 で合ってる？"):
-            q, _, _ = self._rw({"use": [1]}, text=text, hist=hist)
+        ab = cq("$$(A\\,|\\,\\boldsymbol{b}) = \\begin{pmatrix}2 & 7 & 4\\\\ 1 & 8 & 9\\end{pmatrix}$$ を解いてください。")
+        for hist, text in ((det, "A=[[6,1],[5,3]] だったら？"), (det, "今度は A=[[6,1],[5,3]] で同じのをやって"),
+                           (det, "[[6,1],[5,3]] ならどう？"), (det, "じゃあ固有ベクトルは (7,-1) であってる？"),
+                           (det, "じゃあ [[6,1],[5,3]] の行列式は何ですか"), (ab, "右辺のベクトルが b=(8,6) のとき解は？"),
+                           (ab, "じゃあ 2x+y=5, x-y=3 だったらどう解く？")):
+            q, info, _ = self._rw({"use": [1]}, text=text, hist=hist)
             self.assertIsNone(q, text)
-
-    def test_newer_rule_ignores_positions_and_answers(self):
-        # 行列のあるものを新しいほう 1 つだけ残す規則でも、「(2,2)成分」の番号や学生の答えのベクトルは数えない（r29）
-        j = "合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
-        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"},
-                {"role": "user", "text": "(2,2)成分だけもう一回"}, {"role": "assistant", "text": "…"}]
-        q, _, _ = self._rw({"use": [1, 2]}, text="なんでそうなるの？", hist=hist)
-        self.assertIn("pmatrix", q)
-        self.assertIn("(2,2)成分だけもう一回", q)
-
-    def test_new_equations_mask_the_check_question(self):
-        # 新しい連立方程式も新しいデータ（r28）
-        j = "合ってる？" + FU.SEP_CQ + "$$(A\\,|\\,\\boldsymbol{b}) = \\begin{pmatrix}2 & 7 & 4\\\\ 1 & 8 & 9\\end{pmatrix}$$ を解いてください。"
-        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
-        q, _, _ = self._rw({"use": [1]}, text="じゃあ 2x+y=5, x-y=3 だったらどう解く？", hist=hist)
-        self.assertNotIn("pmatrix", q)
-
-    def test_check_question_and_earlier_problem_keep_only_the_newer(self):
-        # 前の学生の問題（A）とあとの確かめの問題（B）を一緒に選んだら、行列のあるものは新しいほうだけ（r28）
-        j = "固有値は 1, 3 で合ってますか" + FU.SEP_CQ + "$$B = \\begin{pmatrix}6 & 1\\\\ 5 & 3\\end{pmatrix}$$ の固有値を求めてください。"
-        hist = _h(("A=[[2,7],[1,8]] の固有値は？", "…")) + [{"role": "user", "text": "固有値は 1, 3 で合ってますか", "asked": j},
-                                                       {"role": "assistant", "text": "…"}]
-        q, _, _ = self._rw({"use": [1, 2]}, text="じゃあ固有ベクトルは？", hist=hist)
-        self.assertNotIn("[[2,7],[1,8]]", q)
+            self.assertEqual(info["rejected"], "check_question_with_data")
+        # ほかに選んだ発言に行列があっても（前の問題・あとで出した新しい行列）、つながない
+        prob = _h(("A=[[2,7],[1,8]] の固有値は？", "…")) + det
+        q, _, _ = self._rw({"use": [1, 2]}, text="じゃあ固有ベクトルは？", hist=prob)
+        self.assertIsNone(q)
+        later = det + _h(("A=[[6,1],[5,3]] だったら？", "…"))
+        q, _, _ = self._rw({"use": [1, 2]}, text="じゃあその行列式は？", hist=later)
+        self.assertIsNone(q)
+        # 行列の無い発言とは一緒につなぐ
+        plain = _h(("そもそも行列式って何？", "…")) + det
+        q, _, _ = self._rw({"use": [1, 2]}, text="なんでそうなるの？", hist=plain)
+        self.assertIn("そもそも行列式って何？", q)
         self.assertIn("pmatrix", q)
 
     def test_named_answers_after_separators_are_dropped(self):
