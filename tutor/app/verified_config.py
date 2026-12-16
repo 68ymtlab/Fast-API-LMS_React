@@ -21,6 +21,11 @@ VERIFIED_ENV = {
 VERIFIED_MODEL = "RedHatAI/Qwen3.8-Flash-Next-NVFP4"
 # 何も書かないときの値（コードの既定）。食い違いの説明に使う
 _DEFAULT = {"TUTOR_FLOW": "（qa でない流れ）", "TUTOR_THINK_ANSWER": "nonfull", "TUTOR_REASONING_EFFORT": "（指定なし）"}
+# 書かなければ監査した動きになるが、書くと別の動きになる切り替え（キー → (実装の読み方で読んだ値, 監査した値)）
+_SWITCHES = {
+    "TUTOR_ENGINE": (lambda v: (v or "v2").strip().lower() != "legacy", "v2"),          # app/v2_adapter.py
+    "TUTOR_V2_RETRIEVER": (lambda v: (v or "units") == "units", "units"),               # core/v2/retrieval.py
+}
 
 
 def missing_data(env: Mapping[str, str]) -> list[str]:
@@ -38,8 +43,11 @@ def differences(model: str, env: Mapping[str, str] | None = None) -> list[str]:
     out = []
     for key, want in VERIFIED_ENV.items():
         got = (env.get(key) or "").strip()
-        if got.lower() != want:
+        if got != want:  # 実装は小文字の値だけを読む（ALL は all と見なされない）
             out.append(f"{key}={got or _DEFAULT[key]}（監査したときは {want}）")
+    for key, (ok, want) in _SWITCHES.items():
+        if not ok(env.get(key)):
+            out.append(f"{key}={env.get(key)}（監査したときは {want}）")
     if (model or "").strip() != VERIFIED_MODEL:
         out.append(f"モデル={model or '（なし）'}（監査したときは {VERIFIED_MODEL}）")
     return out + missing_data(env)

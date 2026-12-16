@@ -157,6 +157,12 @@ class V2Session:
     def handle_turn(self, text: str, choice_id: str | None = None, *, matrix: dict | None = None,
                     answer: str | None = None, prefs: dict | None = None, on_progress=None) -> dict:
         v2turn = _v2()
+        if not choice_id and matrix is None and answer is None:
+            text, reply = page_reference(text or "", self.page_context, first_turn=not (self.v2_state or {}).get("turn"))
+            if reply:
+                # 「この式の意味は？」：どの式か決まらない。推測で別の式を説明しないよう、選んでもらう（状態は変えない）
+                return to_turn({"kind": "short", "text_md": reply, "debug": {"route": "page_reference"}},
+                               self.debug_state())
         req = {"text": "" if choice_id else (text or ""), "choice_id": choice_id, "matrix": matrix,
                "answer": answer, "prefs": dict(prefs or {})}
         resp, new_state = v2turn.handle_turn(self.v2_state, req, on_progress=on_progress)
@@ -181,8 +187,14 @@ class V2Session:
                 "phase": "idle" if not pend else str(pend.get("type")), "last_kind": st.get("last_kind"),
                 "focus_concept": None, "learner_state": {}}
 
-    def summarize_weak_points(self) -> str:
-        """会話の終わりに出す短い振り返り（LLM は使わない）。教科書で見つからなかった質問を挙げる。"""
+    def summarize_weak_points(self, turns: list[dict] | None = None, scope: str = "current") -> str:
+        """短い振り返り（LLM は使わない）。教科書で見つからなかった質問を挙げる。
+
+        turns（保存した会話の記録）を渡せば、それから数える（前回・全会話を選んでも、いまの会話の状態だけで
+        数えていた：Codex のレビュー）。渡さなければ、いまの会話の状態から。
+        """
+        if turns is not None:
+            return _summary_from_turns(turns, scope)
         st = self.v2_state or {}
         gaps = [g.get("question") for g in (st.get("gaps") or []) if g.get("question")]
         n = int(st.get("turn", 0) or 0)
@@ -192,6 +204,62 @@ class V2Session:
             lines += [f"- {q}" for q in gaps[-5:]]
             lines.append("先生や他の資料でも確かめてみてください。")
         return "\n".join(lines)
+
+
+# 開いているページの中の 1 つを指す言い方（どれのことかは質問からは決まらない）
+_PAGE_ITEM = re.compile(r"(?:この|その|上の|下の)\s*(式|数式|定理|例題|例|図|問題|証明|定義|記号|部分|行|変形)|ここ(?:の|で|に|は|って)")
+# ページ全体を指す言い方
+_PAGE_WHOLE = re.compile(r"この\s*(?:ページ|節|章|単元|セクション)")
+_QUOTED = re.compile(r"^「[\s\S]+?」について")       # 本文から選んで引用した質問（画面が付ける形）
+_HAS_DATA = re.compile(r"\[\[|[0-9０-９]|\\begin\{|[(（][^)）]*,")
+
+
+def page_reference(text: str, page: dict | None, *, first_turn: bool) -> tuple[str, str | None]:
+    """教科書を開いたまま聞いた質問が、ページの中を指しているとき。(質問, 返す文 or None)。
+
+    v2 はページの本文を読まないので、「このページ」はページの題に置き換えて検索できるようにし、「この式」のように
+    ページの中の 1 つを指すときは、どれか分からないので選んでもらう（Codex のレビュー：ページを特定できなかった）。
+    会話の 2 回目以降の「この行列」などは前の回答を指すことが多いので、最初の質問だけを見る。
+    """
+    title = str((page or {}).get("title") or "").strip()
+    if not title or not first_turn or _QUOTED.match(text) or _HAS_DATA.search(text):
+        return text, None
+    if _PAGE_WHOLE.search(text):
+        return _PAGE_WHOLE.sub(f"教科書の「{title}」", text, count=1), None
+    m = _PAGE_ITEM.search(text)
+    if m:
+        what = m.group(1) or "部分"
+        if what == "図":  # 図は文字として選べない
+            return text, ("どの図のことか、質問の文だけでは分かりませんでした。図の番号（例：図 3.2）を書いて質問するか、"
+                          "図のまわりの説明の文を選んで（なぞって）から質問してください。")
+        return text, (f"どの{what}のことか、質問の文だけでは分かりませんでした。教科書の本文でその{what}を選んで"
+                      f"（なぞって）から、もう一度質問してください。選んだ部分を引用して答えます。")
+    return text, None
+
+
+_SCOPE_JA = {"current": "この会話", "previous": "前回の会話", "all": "これまでの会話"}
+
+
+def _summary_from_turns(turns: list[dict], scope: str) -> str:
+    """保存した記録（学生とチューターが交互）から。教科書に答えが無かった・一部だけの回答の前の質問を挙げる。"""
+    rows = [dict(t) for t in turns or []]
+    asked = [r for r in rows if r.get("role") == "student" and str(r.get("text") or "").strip()]
+    where = _SCOPE_JA.get(scope, "この会話")
+    if not asked:
+        return f"{where}には、まだ質問がありません。"
+    gaps: list[str] = []
+    last_q = None
+    for r in rows:
+        if r.get("role") == "student":
+            last_q = str(r.get("text") or "").strip()
+        elif last_q and r.get("knowledge_mode") in ("general", "partial") and last_q not in gaps:
+            gaps.append(last_q)
+    lines = [f"{where}では {len(asked)} 回質問しました。"]
+    if gaps:
+        lines.append("教科書で答えが見つからなかった（一部だけだった）質問：")
+        lines += [f"- {q[:80]}" for q in gaps[-5:]]
+        lines.append("先生や他の資料でも確かめてみてください。")
+    return "\n".join(lines)
 
 
 def new_session(searcher=None):

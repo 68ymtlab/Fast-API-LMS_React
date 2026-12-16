@@ -791,6 +791,9 @@ def _stream_error(exc: BaseException) -> dict:
     return {"type": "error", "status": 500, "detail": "内部でエラーが起きました。もう一度お試しください。"}
 
 
+STREAM_PING_SEC = float(os.environ.get("TUTOR_STREAM_PING_SEC", "15"))
+
+
 @app.post("/session/message_stream")
 def post_message_stream(body: MessageRequest, student_id: str = Depends(_auth)):
     """/session/message と同じ処理を、進み具合（stage）と書いている途中の下書き（draft）を流しながら行う。
@@ -809,7 +812,12 @@ def post_message_stream(body: MessageRequest, student_id: str = Depends(_auth)):
 
     def lines():
         while True:
-            ev = q.get()
+            try:
+                ev = q.get(timeout=STREAM_PING_SEC)
+            except queue.Empty:
+                # 考えている間（説明を書く呼び出しは 1 回で 1 分を超えることがある）は知らせが途切れる。中継（backend）は
+                # 110 秒途切れると時間切れにし、「メンテナンス中」と出していた（Codex のレビュー）。生きていることだけを知らせる
+                ev = {"type": "ping"}
             yield json.dumps(jsonable_encoder(ev), ensure_ascii=False) + "\n"
             if ev.get("type") in ("done", "error"):
                 return
@@ -855,7 +863,7 @@ def post_reflect(body: ReflectRequest, student_id: str = Depends(_auth)):
         else:
             turns = store.load_recent_turns(sid, days=body.days, limit=120) if sid is not None else []
         if getattr(entry.session, "engine", "") == "v2":
-            out = {"summary": entry.session.summarize_weak_points(), "structured": None, "facts": {},
+            out = {"summary": entry.session.summarize_weak_points(turns=turns, scope=body.scope), "structured": None, "facts": {},
                    "source": "v2_template", "scope": body.scope}
         else:
             out = reflect(entry.session, turns=turns, exercise=body.exercise, profile=profile, scope=body.scope, days=body.days)

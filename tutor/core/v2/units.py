@@ -331,4 +331,4 @@ def _vllm_rerank(query: str, docs: list[str]) -> list[float]:
             return out
         except Exception as exc:  # noqa: BLE001
             last = exc
-    raise RuntimeError(f"rerank failed: {last}")
+    raise RuntimeError(f"rerank failed: {last}") from last  # 原因を残す（混雑・故障の見分けに使う）

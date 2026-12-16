@@ -182,6 +182,7 @@ def execute(plan: dict, text: str, uses_exercise=None) -> dict:
             rejected.append({**c, "why": "derived_input:" + ",".join(derived)[:120]})
             continue
         c = with_det_bars(CTL.with_names(c, text), text)
+        c = point_as_preimage(c, text)
         if uses_exercise and uses_exercise(c):
             rejected.append({**c, "why": "exercise"})
             plan["exercise"] = True
@@ -197,6 +198,36 @@ def execute(plan: dict, text: str, uses_exercise=None) -> dict:
         done.append({**c, "result": tool})
     plan["done"], plan["rejected"] = done, rejected
     return plan
+
+
+# 「(2,3,5) に移る点」「移すと Q になる」「像が (4,1)」「元の点」：質問がその座標を移したあとの点として書いている言い回し
+_AFTER_RE = re.compile(r"(に|へ)(移る|移され|写る|写され|うつる|うつされ)|移すと.{0,30}になる|像が|元の点|もとの点")
+
+
+def point_as_preimage(c: dict, text: str) -> dict:
+    """1 次変換の計算が、移したあとの点を point（移す前の点）に入れたら preimage に直す。
+    行列が正方でなく、点の成分の数が行列の列の数と合わず行の数と合う（積 A·p が定義されない）ときで、
+    質問が「〜に移る点」のように書いているときだけ（2026-12-16：3×2 の行列で「(2,3,5) に移る点は？」に、
+    point に (2,3,5) を入れて形が合わず計算が落ち、「積は定義されない」という確かめていない説明を出した）。"""
+    a = c.get("args") or {}
+    if c.get("tool") != "transform" or a.get("preimage") is not None or a.get("points") or a.get("point") is None:
+        return c
+    if not _AFTER_RE.search(_flat(text)):
+        return c
+    try:
+        import sympy as sp
+
+        mats = [sp.Matrix(CTL.TRANSFORMS[str(x).partition(":")[0].strip()][1](str(x).partition(":")[2] or "0"))
+                for x in a.get("sequence") or []] + CTL._given_mats(a.get("matrix"))
+        total = sp.eye(mats[0].cols)
+        for M in mats:
+            total = M * total
+        n = len(a["point"])
+    except Exception:  # noqa: BLE001 - 行列を作れないときはそのまま（計算側で落ちる）
+        return c
+    if total.cols == n or total.rows != n:
+        return c
+    return {**c, "args": {**a, "point": None, "preimage": a["point"]}, "point_as_preimage": True}
 
 
 def _flat(t: str) -> str:
@@ -395,6 +426,15 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
         if ans[k] == 0 and isinstance(n, int) and 1 <= n <= len(done) and c.get("skipped") is not True and entry_of(a["text"], done[n - 1]):
             ans[k] = n
             checks[k] = {**c, "entry": True}
+    # 移したあとの点として計算し直した計算（point_as_preimage：行列の形と「〜に移る点」の言い回しの両方で決めた）は、問いに
+    # その点の座標と言い回しがあれば答えとして使う（判定が、自分で「像が (2, 3, 5) になる元の点」と書きながら
+    # 「(2,3,5) に移る点」と別の量とした：2026-12-16、「A = [[…]]、A の表す 1 次変換で (2,3,5) に移る点は？」の 8 回中 6 回）
+    for k, a in enumerate(comp):
+        if ans[k] == 0:
+            j = next((j for j, d in enumerate(done) if d.get("point_as_preimage") and asks_preimage_of(a["text"], d)), None)
+            if j is not None:
+                ans[k] = j + 1
+                checks[k] = {**checks[k], "preimage_rule": True}
     # 問いが求めた変換・操作をしていない計算（回転したあとの式を聞かれて、回転前の式の標準形）。説明の問いがあっても出さない
     skipped = sorted({int(c["calc"]) for c in checks if c.get("skipped") is True and isinstance(c.get("calc"), int)
                       and int(c["calc"]) not in ans})
@@ -405,6 +445,16 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
                     and c.get("same") is not True and c.get("part") is not True and c.get("skipped") is not True}
                    - set(ans) - set(skipped))
     return {"answers": ans, "checks": checks, "skipped": skipped, "other": other}
+
+
+def asks_preimage_of(ask: str, d: dict) -> bool:
+    """問いが、計算の preimage の点を「移したあとの点」として書いているか（「(2,3,5) に移る点」「像が (2,3,5)」）。"""
+    pre = (d.get("args") or {}).get("preimage")
+    if not isinstance(pre, list) or not pre:
+        return False
+    flat = _flat(ask)
+    pt = r"[(（]" + r"[,，]".join(re.escape(_flat(str(x))) for x in pre) + r"[)）]"
+    return bool(re.search(pt, flat)) and bool(_AFTER_RE.search(flat))
 
 
 _ENTRY = re.compile(r"[(（]\s*(\d)\s*[,，]\s*(\d)\s*[)）]\s*成分")
@@ -540,7 +590,9 @@ def setup_check(llm, question: str, d: dict) -> dict:
     """{"ok": 質問の設定どおりか, "order": …, "point": …}。順が質問と逆、または点の役割が質問と逆なら ok は False。
     判定できないときも False（確かめた欄には、確かめられた計算だけを出す）。"""
     a = d.get("args") or {}
-    used = a.get("preimage") if a.get("preimage") is not None else (a.get("points") or a.get("point"))
+    # 計算（calc_tools.transform）と同じ順で読む：points があれば各点の像、なければ preimage（元の点）、なければ point
+    as_image = not a.get("points") and a.get("preimage") is not None  # 計算がその点を「移したあとの点」として使ったか
+    used = a.get("points") or (a.get("preimage") if as_image else a.get("point"))
     steps = _setup_steps(a)
     from .calc_inputs import normalize_transpose
 
@@ -551,7 +603,6 @@ def setup_check(llm, question: str, d: dict) -> dict:
     order, point = data.get("order"), data.get("point")
     if order not in ("same", "reversed", "free") or point not in ("before", "after", "unknown"):
         return {"ok": False, "why": "no_verdict"}
-    as_image = a.get("preimage") is not None  # 計算がその点を「移したあとの点」として使ったか
     wrong_role = used is not None and ((as_image and point == "before") or (not as_image and point == "after"))
     wrong_order = len(steps) >= 2 and order == "reversed" and _order_matters(a)
     return {"ok": not (wrong_role or wrong_order), "order": order, "point": point,

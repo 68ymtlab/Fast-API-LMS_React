@@ -779,6 +779,9 @@ def _preimage(sequence, matrix, target) -> Tool:
         comp = [_step(f"{'①②③④⑤'[i] if i < 5 else i + 1} {i + 1} つ目に行う変換の表現行列 M{i + 1}", [], _ml(M)) for i, M in enumerate(mats)]
         comp.append(_step("合成の表現行列は、後にする変換の行列を左から掛ける", [f"C = {order}"], _ml(A)))
     q = sp.Matrix([_q(c) for c in target])
+    if A.rows != A.cols:
+        # 正方でない（ℝ² → ℝ³ など）：逆行列も行列式も無い。A p = q を連立方程式として解く（det() は例外になっていた）
+        return _preimage_rect(A, q, N, comp)
     d = A.det()
     if d == 0:
         return Tool(answer=f"表現行列の行列式が 0 なので逆変換がなく、像が $({', '.join(_l(c) for c in q)})$ になる点は 1 つに決まりません（無いか、無数にあります）。",
@@ -791,6 +794,30 @@ def _preimage(sequence, matrix, target) -> Tool:
     return Tool(answer=f"元の点は $({', '.join(_l(c) for c in P)})$ です。",
                 method=f"${N}\\boldsymbol{{p}} = \\boldsymbol{{q}}$ の両辺に左から ${N}^{{-1}}$ を掛けて、$\\boldsymbol{{p}} = {N}^{{-1}}\\boldsymbol{{q}}$ で求めます。",
                 steps=steps, why=f"1 次変換で点 p が q に移るとは {N}p = q のことなので、{N} が正則なら p = {N}⁻¹q とただ 1 つに決まります。",
+                check=f"求めた点に {N} を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"{N} = {_ml(A)}")
+
+
+def _preimage_rect(A, q, N, comp) -> Tool:
+    """正方でない表現行列 A で、像が q になる点 p（A p = q の解）。解が 1 つ・無い・無数、を分けて答える。"""
+    if len(q) != A.rows:
+        raise ValueError(f"像の点の成分の数（{len(q)}）が、表現行列の行の数（{A.rows}）と合いません")
+    xs = sp.symbols(f"x1:{A.cols + 1}")
+    sol = sp.linsolve((A, q), *xs)
+    eq = _step(f"{N}p = q を連立 1 次方程式として解く（{N} は {A.rows}×{A.cols} で正方でないので、逆行列は使えない）",
+               [], f"{_ml(A)}{_vl(list(xs))} = {_vl(list(q))}")
+    method = f"表現行列 {N} が正方でないので逆行列は無く、${N}\\boldsymbol{{p}} = \\boldsymbol{{q}}$ を連立 1 次方程式として解きます。"
+    if not sol:
+        return Tool(answer=f"像が $({', '.join(_l(c) for c in q)})$ になる点はありません（この点は像の中にありません）。",
+                    method=method, steps=comp + [eq], ok=True, echo=f"{N} = {_ml(A)}")
+    (p,) = list(sol)
+    if any(e.free_symbols for e in p):
+        return Tool(answer=f"像が $({', '.join(_l(c) for c in q)})$ になる点は無数にあります："
+                           f"$({', '.join(_l(c) for c in p)})$（文字は任意の数）。", method=method, steps=comp + [eq],
+                    ok=True, echo=f"{N} = {_ml(A)}")
+    P = sp.Matrix(p)
+    ok = list(A * P) == list(q)
+    return Tool(answer=f"元の点は $({', '.join(_l(c) for c in P)})$ です。", method=method,
+                steps=comp + [eq, _step("解", [], _vl(list(P)))],
                 check=f"求めた点に {N} を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"{N} = {_ml(A)}")
 
 
@@ -3202,7 +3229,10 @@ def describe(choice: dict, tool: Tool | None = None) -> str:
         if a.get("points"):
             return f"1 次変換 {seq} による各点 {a.get('points')} の像" + ("と表現行列" if a.get("sequence") else "")
         if a.get("preimage") is not None:
-            return f"1 次変換 {seq} で像が {a.get('preimage')} になる元の点"
+            # 質問の言い回し「(2,3,5) に移る点」も添える（像が〜になる元の点、だけだと、正方でない行列のとき確かめが 3 回中 1 回
+            # 「別の量」とした：2026-12-16）
+            pt = "(" + ", ".join(str(x) for x in a.get("preimage")) + ")" if isinstance(a.get("preimage"), list) else a.get("preimage")
+            return f"1 次変換 {seq} で {pt} に移る点（像が {pt} になる元の点）"
         if a.get("point") is None:
             return f"1 次変換 {seq} の表現行列"
         return (f"1 次変換 {seq} の表現行列と、点 {a.get('point')} の像" if a.get("sequence") or len(gl) > 1
