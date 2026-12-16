@@ -151,6 +151,9 @@ class ReviewCasesTests(unittest.TestCase):
         # 3 行目を消していなくても同じ値になる行（5 回目のレビュー）：前の段が済んでいれば、と条件をつける
         n = PR.next_step_note(SYS + "2行目が (0 1 -4/5 | 1/5) になりました。次は？", [TOOL])
         self.assertIn("それより前の段の操作もすべて済んでいれば", n)
+        n = PR.next_step_note(SYS + "1行目が (1 0 3/5 | 13/5)、2行目が (0 1 -4/5 | 1/5) になりました。次は？", [TOOL])
+        self.assertIn("それより前の段の操作もすべて済んでいて、学生が「3行 + 3×2行」をまだしていなければ", n)
+        self.assertNotIn("それより前の段", PR.next_step_note(SYS + "(0 -5 4 | -1) になった。次は？", [TOOL]))   # 最初の段
         n = PR.next_step_note(SYS + "(1 2 -1 | 3), (0 1 -4/5 | 1/5), (0 -3 3 | -1) になりました。次は？", [TOOL])
         self.assertNotIn("それより前の段", n)
         self.assertIn("次の段の「2列目の (1,2)・(3,2) 成分を0にする（Ⅰ）」", n)
