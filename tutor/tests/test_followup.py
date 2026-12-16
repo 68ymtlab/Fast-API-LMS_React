@@ -249,6 +249,32 @@ class RewriteTests(unittest.TestCase):
         q, _, _ = self._rw({"use": [1, 2]}, text="じゃあその行列式は？", hist=hist)
         self.assertEqual(q, _j("じゃあその行列式は？", "A=[[6,1],[5,3]] だったら？"))
 
+    def test_check_question_part_is_kept_for_positions_and_answers(self):
+        # 「(2,2)成分」の番号や、学生の答えのベクトル（「(7,-1) であってる？」「は v=(7,-1)？」）は新しいデータではない。
+        # 確かめの問題の行列は伏せない（r28）
+        j = "合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
+        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
+        for text in ("(2,2)成分だけもう一回", "(1,1)成分と(2,2)成分の出し方をもう一回", "じゃあ固有ベクトルは (7,-1) であってる？",
+                     "固有ベクトルは v=(7,-1)？"):
+            q, _, _ = self._rw({"use": [1]}, text=text, hist=hist)
+            self.assertIn("pmatrix", q, text)
+
+    def test_new_equations_mask_the_check_question(self):
+        # 新しい連立方程式も新しいデータ（r28）
+        j = "合ってる？" + FU.SEP_CQ + "$$(A\\,|\\,\\boldsymbol{b}) = \\begin{pmatrix}2 & 7 & 4\\\\ 1 & 8 & 9\\end{pmatrix}$$ を解いてください。"
+        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
+        q, _, _ = self._rw({"use": [1]}, text="じゃあ 2x+y=5, x-y=3 だったらどう解く？", hist=hist)
+        self.assertNotIn("pmatrix", q)
+
+    def test_check_question_and_earlier_problem_keep_only_the_newer(self):
+        # 前の学生の問題（A）とあとの確かめの問題（B）を一緒に選んだら、行列のあるものは新しいほうだけ（r28）
+        j = "固有値は 1, 3 で合ってますか" + FU.SEP_CQ + "$$B = \\begin{pmatrix}6 & 1\\\\ 5 & 3\\end{pmatrix}$$ の固有値を求めてください。"
+        hist = _h(("A=[[2,7],[1,8]] の固有値は？", "…")) + [{"role": "user", "text": "固有値は 1, 3 で合ってますか", "asked": j},
+                                                       {"role": "assistant", "text": "…"}]
+        q, _, _ = self._rw({"use": [1, 2]}, text="じゃあ固有ベクトルは？", hist=hist)
+        self.assertNotIn("[[2,7],[1,8]]", q)
+        self.assertIn("pmatrix", q)
+
     def test_named_answers_after_separators_are_dropped(self):
         # 「は、v=」「: v=」「→ B=」と、名前つきのものが残る「ですか」「かな」も外す（r27）
         for said in ("A=[[2,7],[1,8]] の固有ベクトルは、v=(7,-1)？", "A=[[2,7],[1,8]] の固有ベクトル: v=(7,-1)?",
@@ -355,6 +381,8 @@ class ListingTests(unittest.TestCase):
         self.assertIn("（式） の階数を求めてください", FU.lead_line(long3))  # 長い式で中身が空にならない（r26）
         long4 = _j("なんで？", "$A=" + "\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}" * 4 + "$ の行列式を求めてください。")
         self.assertIn("（式） の行列式を求めてください", FU.lead_line(long4))  # インラインの長い $…$ も（r27）
+        long5 = _j("なんで？", "x" * 60 + " $A$ を使って、" + "あ" * 50 + " $x$ を求める式")
+        self.assertIn("$A$ を使って", FU.lead_line(long5))  # 2 つの短い式のあいだの文を式とみなさない（r28）
 
 
     def test_only_check_question_only_joins_are_offered_as_joined(self):

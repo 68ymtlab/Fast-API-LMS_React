@@ -153,7 +153,7 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         kept, changed = [], 0
         for k, p in enumerate(parts):
             later = parts[k + 1:] + [text]
-            if p.startswith(CQ_PART) and any(_spans(t) for t in later):
+            if p.startswith(CQ_PART) and any(_new_data(t) for t in later):
                 m = _mask_all(p)
                 ok = not re.search(r"\d", m) and not _claims(m)
             else:
@@ -166,6 +166,11 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
                 kept.append(m)
         if changed:
             info["redefined"] = changed
+        # 確かめの問題の行と、行列のある学生の発言が両方残ったら、行列のあるものは新しいほう 1 つだけ（確かめの問題は A を B と
+        # 呼びかえ値も変えるので、名前では決め直しが見つからず、別の 2 つの問題が並ぶ：r28）
+        if any(p.startswith(CQ_PART) for p in kept):
+            data = [k for k, p in enumerate(kept) if _spans(p)]
+            kept = [p for k, p in enumerate(kept) if k not in data[:-1]]
         parts = kept
         if not parts:
             return None
@@ -277,6 +282,27 @@ def _spans(text: str) -> list[tuple[int, int]]:
     return out
 
 
+_POS_AFTER = re.compile(r"\s*(?:成分|要素|行|列|番)")  # 「(2,2)成分」の (2,2) は行列・ベクトルではない
+_EQS = re.compile(r"\d*\s*[a-z]\s*[-+]\s*\d*\s*[a-z][^=\n]{0,20}=\s*-?\d")  # 「2x+y=5」
+
+
+def _new_data(text: str) -> bool:
+    """発言が新しい行列・ベクトル・連立方程式を出しているか（確かめの問題の行を伏せるきっかけ）。「(2,2)成分」の番号と、学生の
+    答え（「は v=(…)」の位置か、答えらしい言い方の発言の名前の無い行列・ベクトル）は数えない（r28）。"""
+    norm = _norm(text)
+    answerish = bool(_ANSWERISH.search(text) or _CLAIM.search(text))
+    named = {a for _, _, a, _ in _found(text)}
+    for a, b in _spans(text):
+        if _POS_AFTER.match(norm[b:]):
+            continue
+        if a in named:
+            if not _ANSWER_SLOT.search(norm[:a]):
+                return True
+        elif not answerish:
+            return True
+    return bool(_EQS.search(norm)) and not answerish
+
+
 def _mask_all(part: str) -> str:
     """part の行列・ベクトルの中身を、名前の有無を問わずすべて伏せる（位置の扱いは _mask_redefined と同じ）。"""
     spans = _spans(part)
@@ -320,7 +346,10 @@ def lead_line(question: str, check: bool = False) -> str:
     prev = question.split(SEP, 1)[1].replace(SEP_CQ, "\n確かめの問題: ")
     prev = " ／ ".join(_one(x) for x in prev.split("\n") if x.strip())
     if len(prev) > 120:
-        prev = re.sub(r"\$\$.*?\$\$|\$[^$]{30,}?\$", "（式）", prev)  # 長い式で 1 行が空にならないように（r26・r27）
+        prev = re.sub(r"\$\$.*?\$\$", "（式）", prev)  # 長い式で 1 行が空にならないように（r26）
+        bits = prev.split("$")  # インラインの式は、$ の組の内側（奇数番目）だけを見る（r27・r28）
+        if len(bits) % 2:
+            prev = "".join(b if i % 2 == 0 else ("（式）" if len(b) >= 30 else f"${b}$") for i, b in enumerate(bits))
     if len(prev) > 120:
         prev = prev[:120]
         if prev.count("$$") % 2:  # 数式の途中で切らない（$$…$$ も）
