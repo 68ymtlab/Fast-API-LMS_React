@@ -42,7 +42,10 @@ def warmup() -> None:
     """起動時に検索器を読み込んでおく（最初の質問で待たせない）。"""
     v2turn = _v2()
     try:
-        _ = v2turn._DEFAULT_DEPS.searcher  # noqa: SLF001
+        s = v2turn._DEFAULT_DEPS.searcher  # noqa: SLF001
+        if callable(getattr(s, "warm", None)):  # 塊の埋め込み（並べ替えの前の絞り込み用）を裏で用意する
+            import threading
+            threading.Thread(target=s.warm, name="units-warm", daemon=True).start()
     except Exception as exc:  # noqa: BLE001 - 読み込めなくても起動は続ける（最初の質問でもう一度試す）
         print(f"  [v2] 検索器の読み込みに失敗: {type(exc).__name__}: {exc}", flush=True)
 
