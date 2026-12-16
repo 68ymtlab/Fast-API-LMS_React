@@ -280,7 +280,7 @@ def handle_turn(state: dict, request: dict, deps: Deps | None = None, on_progres
     deps = deps or _DEFAULT_DEPS or Deps()
     ctx = Ctx(base, deps)
     ctx.on_progress = on_progress
-    req = request or {}
+    req = dict(request or {})   # 入力欄の行列を文に書き込んだとき、_dispatch が text を書き換える（記録にも書き込んだ文を残す）
     ctx.prefs = dict(req.get("prefs") or {})
     try:
         resp = _dispatch(ctx, req)
@@ -364,7 +364,13 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     if answer is not None and str(answer).strip():
         return CF.grade_answer(ctx, str(answer))
     if matrix:
-        return CF.from_grid(ctx, matrix, text)
+        merged = CF.grid_into_text(matrix, text, st.get("pending"))
+        if merged is None:
+            return CF.from_grid(ctx, matrix, text)
+        # 入力欄の行列を文に書き込んだ質問として、ふつうの経路で答える
+        ctx.debug["grid_into_text"] = merged[:300]
+        text = merged
+        req["text"], req["matrix"] = merged, None
     if not text:
         return ctx.short(MSG_EMPTY, "empty")
 
@@ -628,7 +634,10 @@ _PLAIN_OPS = re.compile(r"^(?:の|を)?(?:行列式|逆行列|固有値|固有�
 
 def _plain_request(text: str) -> bool:
     """行列・数を除くと「の行列式」「逆行列を求めて」だけの依頼か（問いの分解をしない）。"""
-    rest = _DATA.sub("", text or "").strip()
+    # 「A = [[…]]、逆行列」：チャット欄に行列を入れたときの「、」は区切りなので外す。「拡大係数行列として」は行列の読み方の
+    # 指定（読むのは try_parse）なので、依頼の長さに数えない（外さないと分解に回り、右辺が無いと説明した：2026-12-16）
+    rest = _DATA.sub("", text or "").strip().lstrip("、，,").strip()
+    rest = re.sub(r"^(?:を|は)?拡大係数行列(?:として|と見て|とみて|で)?", "", rest)
     return len(rest) <= 16 and not _MORE.search(rest) and bool(_PLAIN_OPS.match(rest))
 
 

@@ -55,12 +55,15 @@ import {
 } from "@/lib/tutor/sourcePage";
 import {
 	choiceLabel,
-	matrixLatex,
-	OP_JA,
+	hasInlineMatrix,
+	inlineMatrixMath,
+	matrixText,
+	nextMatrixName,
 	protectMath,
 	type TutorV2,
 	type V2Citation,
 	type V2Figure,
+	type V2Matrix,
 	type V2Option,
 } from "@/lib/tutor/v2";
 import { MatrixGrid } from "./MatrixGrid";
@@ -620,6 +623,9 @@ export function TutorChat({
 	);
 	// 行列の入力欄
 	const [gridOpen, setGridOpen] = useState(false);
+	// 入力欄で作った行列（チャット欄の上に札として付け、送るときに文の頭に「A = [[…]]、」として付ける）
+	const [mats, setMats] = useState<V2Matrix[]>([]);
+	const [editing, setEditing] = useState<V2Matrix | null>(null);
 	const logRef = useRef<HTMLDivElement>(null);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	const idRef = useRef(0);
@@ -848,20 +854,47 @@ export function TutorChat({
 
 	const onSubmit = async () => {
 		const text = input.trim();
-		if (!text && !quote) return;
+		if (!text && !quote && !mats.length) return;
 		setInput("");
+		// 付けた行列は文の頭に「A = [[…]]、」として付けて送る（チューターは文の中の [[...]] を行列として読む）
+		const head = mats.length ? `${mats.map(matrixText).join("、")}、` : "";
+		setMats([]);
 		if (quote) {
 			const q = quote;
 			setQuote(null);
 			// 引用は質問の前に「」で付けて送る（チューターはそのまま文として読む）
 			await send(
-				{ text: `「${q}」${text ? `について。${text}` : "について教えて"}` },
+				{
+					text: `${head}「${q}」${text ? `について。${text}` : "について教えて"}`,
+				},
 				text || "この部分について教えて",
 				{ quote: q },
 			);
 			return;
 		}
-		await send({ text }, text);
+		const full = head + text;
+		// 文の中の行列は、吹き出しでは行列の形で見せる（送る文はそのまま）
+		await send(
+			{ text: full },
+			hasInlineMatrix(full) ? inlineMatrixMath(full) : full,
+			hasInlineMatrix(full) ? { math: true } : undefined,
+		);
+	};
+
+	// 入力欄で作った行列を札として付ける（同じ名前は置き換える。札から開いて直したときは元の札と入れ替える）
+	const attachMatrix = (m: V2Matrix) => {
+		setMats((prev) => {
+			const drop = new Set([m.name, editing?.name]);
+			const rest = prev.filter((x) => !drop.has(x.name));
+			const at = editing ? prev.findIndex((x) => x.name === editing.name) : -1;
+			if (at < 0) return [...rest, m];
+			const next = [...rest];
+			next.splice(Math.min(at, next.length), 0, m);
+			return next;
+		});
+		setEditing(null);
+		setGridOpen(false);
+		window.setTimeout(() => textareaRef.current?.focus(), 0);
 	};
 
 	// 本文から選んだ部分を受け取る（「AIに聞く」・パネルへのドラッグ）
@@ -1102,18 +1135,13 @@ export function TutorChat({
 			) : null}
 			{gridOpen ? (
 				<MatrixGrid
-					disabled={busy || inMaintenance}
-					onClose={() => setGridOpen(false)}
-					onSend={(matrix) => {
-						const text = input.trim();
-						setInput("");
+					key={editing?.name ?? "new"}
+					initial={editing ?? undefined}
+					defaultName={nextMatrixName(mats.map(matrixText).join("、"))}
+					onInsert={attachMatrix}
+					onClose={() => {
 						setGridOpen(false);
-						const op = matrix.operation ? OP_JA[matrix.operation] : "";
-						void send(
-							{ text, matrix },
-							[text, op ? `（操作: ${op}）` : ""].filter(Boolean).join("\n"),
-							{ matrixLatex: matrixLatex(matrix) },
-						);
+						setEditing(null);
 					}}
 				/>
 			) : null}
@@ -1150,6 +1178,44 @@ export function TutorChat({
 						</button>
 					</div>
 				) : null}
+				{mats.length ? (
+					// 付けた行列の札（押すと入力欄で直せる）
+					<div className="mt-1 mb-0.5 flex flex-wrap gap-1.5">
+						{mats.map((m) => (
+							<div
+								key={m.name}
+								className="group flex items-center rounded-lg bg-muted/70 pr-0.5 hover:bg-muted"
+							>
+								<button
+									type="button"
+									onClick={() => {
+										setEditing(m);
+										setGridOpen(true);
+									}}
+									title="押すと直せます"
+									aria-label={`行列 ${m.name} を直す`}
+									className="px-2 py-0.5 text-[12px]"
+								>
+									<SafeMathJax
+										className="tv2-inline"
+										text={protectMath(inlineMatrixMath(matrixText(m)))}
+									/>
+								</button>
+								<button
+									type="button"
+									onClick={() =>
+										setMats((prev) => prev.filter((x) => x.name !== m.name))
+									}
+									aria-label={`行列 ${m.name} を外す`}
+									title="外す"
+									className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground opacity-60 hover:bg-background hover:opacity-100"
+								>
+									<X className="h-3 w-3" />
+								</button>
+							</div>
+						))}
+					</div>
+				) : null}
 				<textarea
 					ref={textareaRef}
 					value={input}
@@ -1169,27 +1235,43 @@ export function TutorChat({
 							? "いまは質問できません（メンテナンス中）"
 							: quote
 								? "この部分について質問する（空でも送れます）"
-								: compact
-									? "このページについて質問する（例：この式の意味は？）"
-									: centered
-										? "質問を入力（Enter で送信、Shift+Enter で改行）"
-										: "続けて質問する…"
+								: mats.length
+									? `${mats.map((m) => m.name).join("・")} について質問する（例：${mats[0].name} の逆行列は？）`
+									: compact
+										? "このページについて質問する（例：この式の意味は？）"
+										: centered
+											? "質問を入力（Enter で送信、Shift+Enter で改行）"
+											: "続けて質問する…"
 					}
 					rows={centered ? 2 : 1}
 					disabled={busy || inMaintenance}
 					aria-label="質問"
 					className={`block w-full resize-none bg-transparent px-1 py-1.5 outline-none placeholder:text-muted-foreground ${textSize}`}
 				/>
+				{hasInlineMatrix(input) ? (
+					// 文に書き込んだ行列の見え方（送ると吹き出しもこの形で出る）
+					<div className="border-t border-dashed px-1 pt-1.5 text-[13px] text-muted-foreground">
+						<SafeMathJax
+							className="tv2-inline whitespace-pre-wrap"
+							text={protectMath(inlineMatrixMath(input))}
+						/>
+					</div>
+				) : null}
 				<div className="flex items-center gap-1">
 					<button
 						type="button"
-						onClick={() => setGridOpen((v) => !v)}
+						onClick={() => {
+							setEditing(null);
+							setGridOpen((v) => !v);
+						}}
 						aria-pressed={gridOpen}
 						aria-label="行列を表で入力"
 						title="行列を表で入力"
-						className={`inline-flex h-8 w-8 items-center justify-center rounded-md hover:bg-muted ${gridOpen ? "text-primary" : "text-muted-foreground"}`}
+						className={`inline-flex h-8 items-center justify-center gap-1.5 rounded-md hover:bg-muted ${showEmptyState ? "px-2 text-[13px]" : "w-8"} ${gridOpen ? "text-primary" : "text-muted-foreground"}`}
 					>
 						<Grid3x3 className="h-4 w-4" />
+						{/* 最初の画面では、行列を表で入れられることを文字でも見せる */}
+						{showEmptyState ? <span>行列を入力</span> : null}
 					</button>
 					<span className="flex-1" />
 					{sending ? (
@@ -1205,7 +1287,11 @@ export function TutorChat({
 					) : (
 						<Button
 							onClick={onSubmit}
-							disabled={opening || inMaintenance || (!input.trim() && !quote)}
+							disabled={
+								opening ||
+								inMaintenance ||
+								(!input.trim() && !quote && !mats.length)
+							}
 							size="icon"
 							className="h-8 w-8 rounded-full"
 							aria-label="送信"
