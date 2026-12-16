@@ -89,7 +89,10 @@ def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tupl
             asked = str(h.get("asked") or "")
             # 確かめの問題につないだ発言は、つないだ形で（「5 で合ってる？」が元の問題への答えに読まれないように：r23）。
             # 確かめの問題の文はコードが作ったもので、古い行列の心配は無い
-            items.append(asked.strip() if SEP_CQ in asked else str(h.get("text")).strip())
+            # [0] だけでつないだもの（SEP を含まない）に限る。学生の発言にもつないだ形を出すと、次の回にその形ごとつながり、
+            # 入れ子が毎回深くなる（r24）
+            cq_only = SEP_CQ in asked and SEP not in asked
+            items.append(asked.strip() if cq_only else str(h.get("text")).strip())
             lines.append(f"[{len(items)}] 学生: {said}")
         else:
             body = _one(h.get("text"))[:300]
@@ -122,6 +125,9 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         info["use"] = use
         if not use:
             return None
+    elif 0 in use and len(use) > 1:  # 答えに見える発言で [0] とほかの番号が一緒なら、確かめの問題だけ（元の問題で答えを判定しない：r24）
+        use = [0]
+        info["use"] = use
     if use == [0]:  # 確かめの問題への答え：確かめの問題だけにつなぐ（答えの書き方の例・呼びかけの文は外す：r21・r22）
         q = text.strip() + SEP_CQ + _cq_body(check_q)
         return q if len(q) <= MAX_OUT else None
@@ -140,7 +146,7 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
             info["redefined"] = sum(a != b for a, b in zip(masked, parts, strict=True))
         # 伏せた発言に学生の結果（「-2 になった」）があれば、その発言はつながない。伏せたあとは、その結果が新しい行列についての
         # ものに読める（r23）
-        parts = [m for m, p in zip(masked, parts, strict=True) if m == p or not _WORK.search(m)]
+        parts = [m for m, p in zip(masked, parts, strict=True) if m == p or not _claims(m)]
         if not parts:
             return None
     q = text.strip() + SEP + "\n".join(parts)
@@ -157,18 +163,55 @@ _WORK = re.compile(r"(?:に|と)(?:なった|なりました)|(?:計算し|求�
 _CHOICE_ID = re.compile(r"[a-z][a-z0-9]*(?:[_:][\w.\-]+)+")  # more_detail・op:det など（「_」か「:」を含む）
 
 
+def _claims(part: str) -> bool:
+    """学生の結果・答えが入っていそうな発言か（伏せたあとに残すと、その結果が新しい行列についてのものに読める：r23・r24）。
+    確かめの問題への答えにつないだ形は、必ず学生の答えを含む。「5 ですか」「-2 で合ってる？」「5 だと思う」は、行列の外に数が
+    あって答えを確かめる言い方のとき。外しすぎても前の発言がつながらないだけで、値は誤らない。"""
+    if SEP_CQ in part or _WORK.search(part):
+        return True
+    if not (_ANSWERISH.search(part) or "思" in part):
+        return False
+    try:
+        from calc.parse_text import scan
+
+        return bool(scan(part).leftover_numbers)
+    except Exception:  # noqa: BLE001 - 読めなければ、外す側に倒す
+        return True
+
+
 def _cq_body(check_q: str) -> str:
     return _CALL.sub("", _EXAMPLE.sub("", check_q).strip()).strip()
 
 
-def _found(text: str) -> list:
-    """名前つきの行列（後ろの段が行列として読むのと同じ calc.parse_text.scan で読む：r23）。"""
+# 「b=[5,6]」（scan は読まないが、後ろの段の一部は読む）
+_VEC1 = re.compile(r"(?<![\w\]])([A-Za-z])\s*=\s*\[\s*(-?[\d./]+(?:\s*,\s*-?[\d./]+)+)\s*\](?!\s*\])")
+
+
+def _norm(text: str) -> str:
+    try:
+        from calc.parse_text import normalize_text
+
+        return normalize_text(text or "")
+    except Exception:  # noqa: BLE001
+        return text or ""
+
+
+def _found(text: str) -> list[tuple[str, str, int, int]]:
+    """名前つきの行列・ベクトル（名前, 中身, 始め, 終わり）。後ろの段と同じ calc.parse_text.scan で読む（r23）。位置は
+    normalize_text をかけた文の上のもの（「…」「⁻¹」で長さが変わる：r24）なので、伏せるのも正規化した文にする。"""
+    norm = _norm(text)
     try:
         from calc.parse_text import scan
 
-        return [m for m in scan(text or "").matrices if m.name]
+        sc = scan(norm)
+        out = [(m.name, _key(m.matrix), m.start, m.end) for m in sc.matrices if m.name]
+        out += [(v.name, _key([v.vector]), v.start, v.end) for v in sc.vectors if v.name]
     except Exception:  # noqa: BLE001 - 読めなければ、伏せない
-        return []
+        out = []
+    for m in _VEC1.finditer(norm):
+        if not any(a < m.end() and m.start() < b for _, _, a, b in out):
+            out.append((m.group(1), _key([m.group(2).split(",")]), m.start(1), m.end()))
+    return out
 
 
 def _key(rows) -> str:
@@ -176,22 +219,25 @@ def _key(rows) -> str:
 
 
 def _named(text: str) -> dict[str, str]:
-    """発言の中の名前つきの行列（名前 → 中身）。"""
-    return {m.name: _key(m.matrix) for m in _found(text)}
+    """発言の中の名前つきの行列・ベクトル（名前 → 中身）。"""
+    return {n: k for n, k, _, _ in _found(text)}
 
 
 _OLD = "（決め直す前の行列）"
 
 
 def _mask_redefined(part: str, later: list[str]) -> str:
-    """part の名前つきの行列のうち、later のどれかで別の中身に決め直されたものの中身を伏せる。"""
+    """part の名前つきの行列・ベクトルのうち、later のどれかで別の中身に決め直されたものの中身を伏せる。位置は正規化した文の
+    上のものなので、正規化で長さが変わる発言（「…」「⁻¹」）は正規化した文に伏せて返す（r24）。"""
     mine = _named(part)
     gone = {n for t in later for n, b in _named(t).items() if n in mine and mine[n] != b}
     if not gone:
         return part
-    for m in sorted((m for m in _found(part) if m.name in gone), key=lambda m: m.start, reverse=True):
-        part = part[:m.start] + _OLD + part[m.end:]
-    return part
+    norm = _norm(part)
+    out = part if len(norm) == len(part) else norm
+    for _, _, a, b in sorted((f for f in _found(part) if f[0] in gone), key=lambda f: f[2], reverse=True):
+        out = out[:a] + _OLD + out[b:]
+    return out
 
 
 _LEAD = re.compile(r"^（(?:(?:前の)?「.*?」(?:の続き)?|確かめの問題への答え)として答えます）\s*", re.DOTALL)
@@ -204,11 +250,12 @@ def strip_lead(text: str) -> str:
 
 def lead_line(question: str, check: bool = False) -> str:
     """答えの最初に置く 1 行（どの発言の続きとして受け取ったかを学生に見せる）。"""
-    if check or SEP_CQ in question:
+    if check or (SEP_CQ in question and SEP not in question):
         return "（確かめの問題への答えとして答えます）"
     if SEP not in question:
         return f"（「{question}」として答えます）"
-    prev = " ／ ".join(_one(x) for x in question.split(SEP, 1)[1].split("\n") if x.strip())
+    prev = question.split(SEP, 1)[1].replace(SEP_CQ, "\n確かめの問題: ")
+    prev = " ／ ".join(_one(x) for x in prev.split("\n") if x.strip())
     if len(prev) > 120:
         prev = prev[:120]
         if prev.count("$") % 2:  # 数式の途中で切らない

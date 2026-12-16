@@ -165,6 +165,48 @@ class RewriteTests(unittest.TestCase):
         q, _, _ = self._rw({"use": [1]}, text="A = [[1, 2], [3, 4]] の逆行列は？", hist=hist)  # 同じ行列ならそのまま
         self.assertIn("[[1,2],[3,4]]", q)
 
+    def test_mask_positions_follow_normalized_text(self):
+        # scan の位置は正規化した文の上のもの。「…」「⁻¹」で長さが変わっても、伏せる範囲がずれない（r24）
+        hist = _h(("えっと…A⁻¹ を求めたい。A = [[2,7],[1,8]] の逆行列は？", "…"),
+                  ("…A=[[2,7],[1,8]],B=[[0,2],[3,0]] のとき AB は？", "…"))
+        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
+        self.assertNotIn("[[2,7]", q)
+        self.assertIn("A = （決め直す前の行列） の逆行列は?", q)  # 長さが変わる発言は正規化した文で
+        q, _, _ = self._rw({"use": [2]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
+        self.assertNotIn("[[2,7]", q)
+        self.assertIn("A=（決め直す前の行列）,B=[[0,2],[3,0]] のとき AB は?", q)
+
+    def test_named_vectors_are_masked(self):
+        # 名前つきのベクトルも、決め直されたら伏せる（同じ名前の b が 2 つ入らないように：r24）
+        for old in ("b=(4,9)", "b=[4,9]"):
+            hist = _h((f"A=[[2,7],[1,8]], {old} のとき Ax=b を解いて", "…"))
+            q, info, _ = self._rw({"use": [1]}, text="b=(7,6) だったら？", hist=hist)
+            self.assertNotIn("4,9", q, old)
+            self.assertIn("A=[[2,7],[1,8]]", q)
+            self.assertEqual(info["redefined"], 1)
+
+    def test_masked_parts_with_claims_are_dropped(self):
+        # 伏せた発言に学生の答え（「9 ですか」「-2 で合ってる？」「9 だと思う」）があれば、つながない（r24）
+        for said in ("A=[[2,7],[1,8]] の行列式は 9 ですか？", "A=[[2,7],[1,8]] の行列式、-2 で合ってる？",
+                     "A=[[2,7],[1,8]] の行列式は 9 だと思う"):
+            q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=_h((said, "…")))
+            self.assertIsNone(q, said)
+        # 数の無い問いは、伏せて残す
+        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=_h(("A=[[2,7],[1,8]] の行列式は何ですか？", "…")))
+        self.assertEqual(q, _j("A=[[6,1],[5,3]] だったら？", "A=（決め直す前の行列） の行列式は何ですか？"))
+        # 確かめの問題への答えにつないだ形は、必ず学生の答えを含む
+        joined = "9 で合ってる？" + FU.SEP_CQ + "A = [[2,7],[1,8]] の行列式を求めてください。"
+        hist = [{"role": "user", "text": "9 で合ってる？", "asked": joined}, {"role": "assistant", "text": "…"}]
+        q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
+        self.assertIsNone(q)
+
+    def test_answer_with_check_question_and_others_goes_to_check_question(self):
+        # 答えに見える発言で [0] とほかの番号が一緒に返ったら、確かめの問題だけにつなぐ（r24）
+        cq = "B = [[0,2],[3,0]] は正則か答えてください。"
+        q, info, _ = self._rw({"use": [0, 1]}, text="正則だと思うけど正しい？", check_q=cq)
+        self.assertEqual(q, "正則だと思うけど正しい？" + FU.SEP_CQ + cq)
+        self.assertEqual(info["use"], [0])
+
     def test_other_notations_are_masked_too(self):
         # 後ろの段が行列として読む書き方（スラッシュ・MATLAB 風）で決め直しても伏せる（r23）
         hist = _h(("A = [[1,2],[3,4]] の行列式は？", "-2"))
@@ -231,6 +273,24 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(FU.strip_lead("答えは 3 です。"), "答えは 3 です。")
         long = _j("なんで？", "x" * 110 + " $A=[[1,2],[3,4]]$ の行列式")
         self.assertEqual(FU.lead_line(long).count("$") % 2, 0)  # 数式の途中で切らない
+
+
+    def test_only_check_question_only_joins_are_offered_as_joined(self):
+        # [0] だけでつないだ形（SEP を含まない）だけを、つないだ形で出す。学生の発言にもつないだ形は、学生の文で出す
+        # （次の回に形ごとつながって入れ子が深くなる：r24）
+        cq_join = "9 で合ってる？" + FU.SEP_CQ + "A = [[2,7],[1,8]] の行列式を求めてください。"
+        nested = _j("逆行列は？", cq_join)
+        hist = [{"role": "user", "text": "9 で合ってる？", "asked": cq_join}, {"role": "assistant", "text": "…"},
+                {"role": "user", "text": "逆行列は？", "asked": nested}, {"role": "assistant", "text": "…"}]
+        _, items = FU._listing(hist)
+        self.assertEqual(items, [cq_join, "逆行列は？"])
+
+    def test_lead_for_follow_up_of_a_check_answer(self):
+        # 確かめの問題への答えにつないだ発言の続きは、ふつうの続きの 1 行（r24）
+        cq_join = "9 で合ってる？" + FU.SEP_CQ + "A = [[2,7],[1,8]] の行列式を求めてください。"
+        lead = FU.lead_line(_j("逆行列は？", cq_join))
+        self.assertTrue(lead.startswith("（前の「9 で合ってる？ ／ 確かめの問題: A = [[2,7],[1,8]]"), lead)
+        self.assertEqual(FU.lead_line(cq_join), "（確かめの問題への答えとして答えます）")
 
 
 class RewriteInTurnTests(unittest.TestCase):
