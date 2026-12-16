@@ -78,10 +78,24 @@ mv "$DB_TMP.gz" "$DB_BACKUP"
 log "[OK] DB: $DB_BACKUP ($(du -h "$DB_BACKUP" | cut -f1))"
 
 # --- 2) アップロード ---
-# ボリューム名は DB コンテナの compose プロジェクト名から決まる（<project>_uploads-data）
+# ボリューム名は、まず動いているコンテナが実際にマウントしているものを使う
+# （本番は external のボリュームで、名前を .env の LMS_*_VOLUME で変えられるため、決め打ちにしない）。
+# 取れなければ、環境変数・リポジトリ直下の .env、最後に <project>_<名前>
 PROJECT="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$DB_CONTAINER" 2>/dev/null || true)"
-UP_VOLUME="${PROJECT}_uploads-data"
-if [ -n "$PROJECT" ] && docker volume inspect "$UP_VOLUME" >/dev/null 2>&1; then
+mounted_volume() {   # mounted_volume <コンテナ> <マウント先>
+    docker inspect "$1" --format "{{range .Mounts}}{{if eq .Destination \"$2\"}}{{.Name}}{{end}}{{end}}" 2>/dev/null || true
+}
+env_value() {        # env_value <名前>: 環境変数、無ければリポジトリ直下の .env の値
+    eval "v=\${$1:-}"
+    if [ -z "$v" ] && [ -f .env ]; then
+        v="$(sed -n "s/^$1=//p" .env | tail -1 | sed 's/^["'\'']//; s/["'\'']$//')"
+    fi
+    printf '%s' "$v"
+}
+UP_VOLUME="$(mounted_volume lms-backend /app/uploads)"
+UP_VOLUME="${UP_VOLUME:-$(env_value LMS_UPLOADS_VOLUME)}"
+UP_VOLUME="${UP_VOLUME:-${PROJECT}_uploads-data}"
+if [ -n "$UP_VOLUME" ] && [ "$UP_VOLUME" != "_uploads-data" ] && docker volume inspect "$UP_VOLUME" >/dev/null 2>&1; then
     UP_BACKUP="$BACKUP_DIR/${PREFIX}-uploads-$TS.tar.gz"
     log "アップロードをバックアップ中..."
     if docker run --rm -v "$UP_VOLUME":/data:ro -v "$(pwd)/$BACKUP_DIR":/backup alpine \
@@ -97,8 +111,10 @@ else
 fi
 
 # --- 3) ノート機能（note の画像と SQLite）---
-NOTE_VOLUME="${PROJECT}_note-storage"
-if [ -n "$PROJECT" ] && docker volume inspect "$NOTE_VOLUME" >/dev/null 2>&1; then
+NOTE_VOLUME="$(mounted_volume lms-note /app/storage)"
+NOTE_VOLUME="${NOTE_VOLUME:-$(env_value LMS_NOTE_VOLUME)}"
+NOTE_VOLUME="${NOTE_VOLUME:-${PROJECT}_note-storage}"
+if [ -n "$NOTE_VOLUME" ] && [ "$NOTE_VOLUME" != "_note-storage" ] && docker volume inspect "$NOTE_VOLUME" >/dev/null 2>&1; then
     NOTE_BACKUP="$BACKUP_DIR/${PREFIX}-note-$TS.tar.gz"
     log "ノート機能のデータをバックアップ中..."
     # 動いている SQLite をそのまま tar に入れると、書き込み中なら壊れたコピーになる。

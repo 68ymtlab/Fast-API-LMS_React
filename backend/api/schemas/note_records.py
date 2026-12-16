@@ -11,6 +11,7 @@ class NoteRecordCreate(BaseModel):
     markdown: Optional[str] = None
     feedback: Optional[str] = None
     blocks: Optional[list[dict]] = None
+    side_blocks: Optional[list[dict]] = None   # 余白のメモと図
     solution_evaluations: Optional[list[dict]] = None
     problem_evaluations: Optional[list[dict]] = None
     unit_tags: Optional[list[str]] = None   # ← 追加
@@ -28,6 +29,7 @@ class NoteRecordResponse(BaseModel):
     markdown: Optional[str] = None
     feedback: Optional[str] = None
     blocks: Optional[list[dict]] = None
+    side_blocks: Optional[list[dict]] = None   # 余白のメモと図
     solution_evaluations: Optional[list[dict]] = None
     problem_evaluations: Optional[list[dict]] = None
     unit_tags: Optional[list[str]] = None   # ← 追加

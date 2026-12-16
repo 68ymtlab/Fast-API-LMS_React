@@ -115,7 +115,8 @@ def _has_variable(lhs_raw: str) -> bool:
     return bool(_HAS_VARIABLE_RE.search(t))
 
 
-_SIZE_RE = re.compile(r"\d+(?:\s|\\[,;:!])*(?:×|✕|✖|\\times)(?:\s|\\[,;:!])*\d+")                    # 「2×2」(行列の大きさ)
+# (?<!\d): 数字の並びの途中からは探し始めない(長い数字の並びで、時間が数字の数の2乗に増えないように)
+_SIZE_RE = re.compile(r"(?<!\d)\d+(?:\s|\\[,;:!])*(?:×|✕|✖|\\times)(?:\s|\\[,;:!])*\d+")       # 「2×2」(行列の大きさ)
 _EXPONENT_RE = re.compile(r"\^\s*(?:\{[^{}]*\}|[^\s{}])")             # ^2, ^{-1}, ^{n-1}
 _SUBSCRIPT_RE = re.compile(r"_\s*(?:\{[^{}]*\}|[^\s{}])")              # _1, _{12}
 

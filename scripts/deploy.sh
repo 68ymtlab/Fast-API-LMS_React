@@ -429,17 +429,46 @@ else
 fi
 
 # ノート機能（note）のボリュームも external。ノート機能を初めて入れるときは、ここで作る。
-# すでに note コンテナがあるのにボリュームが無いときは、消えた可能性があるので止める
+# ボリュームが無いのに、ノート機能を使っていた跡があるときは、消えた可能性があるので止める。跡とは:
+#   - note コンテナがある
+#   - LMS の DB に、ノートの記録（note_records）がある
+#   - ホストに、ノート機能のバックアップ（note-* / auto-note-* / periodic-note-*）がある
 if docker volume inspect "$EXPECTED_NOTE_VOLUME" >/dev/null 2>&1; then
     echo "[OK]    $EXPECTED_NOTE_VOLUME"
-elif ! docker inspect lms-note >/dev/null 2>&1 || [ "${ALLOW_FRESH_NOTE:-}" = "1" ]; then
-    docker volume create "$EXPECTED_NOTE_VOLUME" >/dev/null
-    echo "[INFO] ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）を作成しました"
 else
-    echo "[ERROR] note コンテナはありますが、ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）がありません。"
-    echo "        ノートの画像・データが消えた可能性があります。ホストの db/backups/ に note-*.tar.gz が無いか確認してください。"
-    echo "        本当に空で始めるなら ALLOW_FRESH_NOTE=1 を付けて再実行してください。"
-    exit 1
+    NOTE_TRACES=""
+    docker inspect lms-note >/dev/null 2>&1 && NOTE_TRACES="${NOTE_TRACES} note コンテナがある;"
+    if [ "${HAS_DATA:-}" = "1" ]; then
+        # テーブルが無い（07 をまだ流していない = 初めて入れる）ときは 0 件。それ以外の失敗は、確かめられないので止める
+        if NOTE_ROWS="$($COMPOSE exec -T db psql -U "$PGUSER" -d "$PGDB" -tAc "SELECT count(*) FROM public.note_records" 2>&1)"; then
+            NOTE_ROWS="$(printf '%s' "$NOTE_ROWS" | tr -d '[:space:]')"
+        else
+            case "$NOTE_ROWS" in
+                *"does not exist"*) NOTE_ROWS=0 ;;
+                *) NOTE_ROWS="" ;;
+            esac
+        fi
+        case "$NOTE_ROWS" in
+            ''|*[!0-9]*)
+                echo "[ERROR] ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）が無く、DB のノートの記録の数も確かめられませんでした。中止します。"
+                exit 1 ;;
+            0) ;;
+            *) NOTE_TRACES="${NOTE_TRACES} DB にノートの記録が ${NOTE_ROWS} 件ある;" ;;
+        esac
+    fi
+    for f in "$BACKUP_DIR"/note-*.tar.gz "$BACKUP_DIR"/auto-note-*.tar.gz "$BACKUP_DIR"/periodic-note-*.tar.gz; do
+        if [ -e "$f" ]; then NOTE_TRACES="${NOTE_TRACES} ノート機能のバックアップがある;"; break; fi
+    done
+    if [ -z "$NOTE_TRACES" ] || [ "${ALLOW_FRESH_NOTE:-}" = "1" ]; then
+        docker volume create "$EXPECTED_NOTE_VOLUME" >/dev/null
+        echo "[INFO] ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）を作成しました"
+        [ -n "$NOTE_TRACES" ] && echo "[WARN] ALLOW_FRESH_NOTE=1: 使っていた跡がありますが（${NOTE_TRACES}）、空で始めます"
+    else
+        echo "[ERROR] ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）がありませんが、使っていた跡があります:${NOTE_TRACES}"
+        echo "        ノートの画像・データが消えた可能性があります。ホストの db/backups/ のノート機能のバックアップから戻してください（docs/ops/backup-restore.md）。"
+        echo "        本当に空で始めるなら ALLOW_FRESH_NOTE=1 を付けて再実行してください。"
+        exit 1
+    fi
 fi
 
 # --- 旧形式の画像（./static/images/...）の移行 ---

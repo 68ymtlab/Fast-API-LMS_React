@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS note_records (
   markdown TEXT,
   feedback TEXT,
   blocks JSONB,
+  side_blocks JSONB,
   solution_evaluations JSONB,
   problem_evaluations JSONB,
   error_tags JSONB,
@@ -23,6 +24,7 @@ ALTER TABLE note_records ADD COLUMN IF NOT EXISTS solution_evaluations JSONB;
 ALTER TABLE note_records ADD COLUMN IF NOT EXISTS problem_evaluations JSONB;
 ALTER TABLE note_records ADD COLUMN IF NOT EXISTS error_tags JSONB;
 ALTER TABLE note_records ADD COLUMN IF NOT EXISTS unit_tags JSONB;
+ALTER TABLE note_records ADD COLUMN IF NOT EXISTS side_blocks JSONB;   -- 余白のメモと図
 
 CREATE INDEX IF NOT EXISTS idx_note_records_user_id ON note_records(user_id);
 CREATE INDEX IF NOT EXISTS idx_note_records_created_at ON note_records(created_at DESC);
@@ -42,6 +44,11 @@ CREATE TABLE IF NOT EXISTS note_jobs (
   finished_at TIMESTAMP,
   created_at TIMESTAMP NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc')
 );
+
+-- 再試行の回数と、次に試してよい時刻(接続できない・途中で落ちた、などで待機中に戻したとき)。
+-- 回数が上限を超えたら失敗にする(同じノートで、列がずっと止まらないように)。既存のテーブルにも足す
+ALTER TABLE note_jobs ADD COLUMN IF NOT EXISTS attempt_count INT NOT NULL DEFAULT 0;
+ALTER TABLE note_jobs ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMP;
 
 CREATE INDEX IF NOT EXISTS idx_note_jobs_status_queued_at ON note_jobs(status, queued_at);
 CREATE INDEX IF NOT EXISTS idx_note_jobs_user_id ON note_jobs(user_id, queued_at DESC);

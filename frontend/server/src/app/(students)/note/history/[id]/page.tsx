@@ -275,9 +275,21 @@ export default function NoteHistoryDetailPage() {
                   <NoteBook
                     markdown={record.markdown ?? ""}
                     blocks={record.blocks ?? []}
+                    sideBlocks={record.side_blocks ?? []}
                     documentId={record.document_id}
                     solutionEvaluations={record.solution_evaluations ?? []}
                     problemEvaluations={record.problem_evaluations ?? []}
+                    /* 保存・再評価の結果を、上の正解数・タグ・フィードバックにも反映する */
+                    onBlocksSaved={blocks => setRecord(cur => (cur ? { ...cur, blocks } : cur))}
+                    onEvaluationUpdate={(sol, prob) => setRecord(cur => (cur ? { ...cur, solution_evaluations: sol, problem_evaluations: prob } : cur))}
+                    onReEvaluated={r => setRecord(cur => (cur ? {
+                      ...cur,
+                      solution_evaluations: r.solution_evaluations ?? [],
+                      problem_evaluations: r.problem_evaluations ?? [],
+                      feedback: r.feedback ?? null,
+                      unit_tags: r.unit_tags ?? cur.unit_tags,
+                      error_tags: r.error_tags ?? cur.error_tags,
+                    } : cur))}
                   />
                 ) : (
                   <div className="rounded-2xl border border-slate-200/90 bg-white shadow-sm p-8 text-center text-slate-400 text-sm">

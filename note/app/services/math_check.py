@@ -1,7 +1,7 @@
 """手書きOCRのLaTeXを安全にSymPyの式へ直し、同値を確かめる部品。
 方針: 読めないもの・怪しいものは None を返す(=「判定不能」)。誤って読んで成功、を避ける。"""
 from __future__ import annotations
-import re, random
+import cmath, re, random
 import sympy as sp
 from sympy.parsing.sympy_parser import (standard_transformations,
     implicit_multiplication, convert_xor, split_symbols)
@@ -133,6 +133,9 @@ def same_value(a, b, trials=12) -> bool | None:
             va, vb = complex(a.subs(sub)), complex(b.subs(sub))
         except Exception:
             continue
+        # 値が無限大・NaN になる点では比べない(10**400 と 1 が、どちらも inf 扱いで「同じ」にならないように)
+        if not (cmath.isfinite(va) and cmath.isfinite(vb)):
+            continue
         tot += 1
         if abs(va - vb) <= 1e-9 * max(1, abs(va), abs(vb)): ok += 1
         else: return False
@@ -176,12 +179,29 @@ def matrix_expected(question_text: str, defs: dict):
     except Exception:
         return None
 
+def matrix_value(text: str):
+    """行の最後の「=」の右側が「行列」か「数 × 行列」なら、その値(係数を掛けたもの)。
+    行列の外に、演算子・文字・別の行列などが残っているときは None(判定不能)。
+    (行列だけを取り出すと、「2 (2I)」を 2I と読んで ○ にし、正しい「2 (I)」を × にしてしまう)"""
+    rhs = text.strip().strip("$").strip().split("=")[-1].strip().strip("$").strip()
+    ms = list(_PM.finditer(rhs))
+    if len(ms) != 1 or rhs[ms[0].end():].strip(): return None
+    M = parse_matrix(ms[0].group(0))
+    if M is None: return None
+    head = re.sub(r"(\\cdot|\\times)\s*$", "", rhs[:ms[0].start()]).strip()
+    if not head: return M
+    if head == "-": return -M
+    c = latex_to_expr(head)
+    if c is None or c.free_symbols: return None
+    return c * M
+
 def check_matrix(setup_text, question_text, student_steps):
     exp = matrix_expected(question_text, matrix_definitions(setup_text + "\n" + question_text))
     ans = None
     for st in reversed(student_steps):
-        ans = parse_matrix(st)
-        if ans is not None: break
+        if _PM.search(st):
+            ans = matrix_value(st)   # 行列のある最後の行で判定する(読めない形なら、前の行には戻らず判定不能)
+            break
     if exp is None or ans is None: return "判定不能"
     if exp.shape != ans.shape: return "誤"
     return "正" if (exp - ans).is_zero_matrix else "誤"
@@ -232,7 +252,8 @@ def bare_matrix(text: str):
     (「(1/2) (行列)」のような形を、行列だけ取り出して誤判定しないため)"""
     s = text.strip().strip("$").strip()
     rhs = s.split("=")[-1].strip().strip("$").strip()
-    if re.fullmatch(r"\\begin\{pmatrix\}.*?\\end\{pmatrix\}", rhs, re.S):
+    # 行列が1つだけのとき(「(行列)(行列)」の積を、まとめて1つの行列とみなさないため)
+    if len(_PM.findall(rhs)) == 1 and re.fullmatch(r"\\begin\{pmatrix\}.*?\\end\{pmatrix\}", rhs, re.S):
         return parse_matrix(rhs)
     return None
 

@@ -27,9 +27,13 @@ WORKER_AI_DOWN_RETRY_SECONDS = 15.0
 # note から返ってきたとき、失敗にせず待機中に戻して、あとでやり直す状態
 #   409: そのノートは note でまだ処理中(LMS が待つのをやめたあとも、note は処理を続けているため)
 #   429: note が別のノートを処理中(1件ずつしか処理しない)
+#     → このノートのせいではないので、回数に数えない
 #   503: note が一時的に使えない
-#   None: 接続できない・時間切れ
-RETRYABLE_STATUSES = {409, 429, 503, None}
+#   None: 接続できない・時間切れ(note がこのノートの処理中に落ちた、もありうる)
+#     → 回数に数える。上限(note_records_repo.MAX_ATTEMPTS)を超えたら失敗にする
+NOT_COUNTED_STATUSES = {409, 429}
+COUNTED_STATUSES = {503, None}
+RETRYABLE_STATUSES = NOT_COUNTED_STATUSES | COUNTED_STATUSES
 
 AI_DOWN_MESSAGE = "AIが一時的に停止しています。しばらくしてから、もう一度お試しください。"
 AI_FAILED_MESSAGE = "AIでの処理に失敗しました。もう一度お試しください。"
@@ -73,12 +77,13 @@ class NotesService:
 
         # 最初のページの結果を取得する。
         # 学習者のノートの中身(layout全体など)は個人情報なので、ログには出さない。
+        # 応答がおかしい(空・ページなし)のは、接続できないのとは違う。やり直しても同じなので、失敗にする(status 502)
         if not digitalize_result:
-            raise AIServerError("AIサーバーから変換結果が返りませんでした。")
+            raise AIServerError("AIサーバーから変換結果が返りませんでした。", status_code=502)
         document = digitalize_result[0]
         pages = (document.get("layout") or {}).get("pages") or []
         if not pages:
-            raise AIServerError("AIサーバーの変換結果にページがありませんでした。")
+            raise AIServerError("AIサーバーの変換結果にページがありませんでした。", status_code=502)
         page = pages[0]
 
         return notes_schema.NoteUploadResponse(
@@ -127,9 +132,11 @@ async def available_unit_tags(db) -> list[str]:
     return [t.name for t in result.scalars().all()]
 
 
-async def _back_to_queue(job_id: int, attempt: datetime) -> None:
+async def _back_to_queue(job_id: int, attempt: datetime, *, count: bool, delay_seconds: float) -> None:
     async with _db_session() as db:
-        await NoteJobRepository(db).release(job_id, attempt)
+        state = await NoteJobRepository(db).release(job_id, attempt, count=count, delay_seconds=delay_seconds)
+    if state == "failed":
+        logger.warning("処理待ちの列: job=%s は再試行の回数の上限を超えたため、失敗にしました", job_id)
 
 
 async def _process_job(job_id: int, attempt: datetime, user_id: int, upload_id: str, filename: str | None) -> bool:
@@ -141,8 +148,9 @@ async def _process_job(job_id: int, attempt: datetime, user_id: int, upload_id: 
 
     health = await ai_client.ai_health()
     if not health.get("ok"):
+        # まだ何もしていない(このノートのせいではない)ので、回数には数えない
         logger.warning("処理待ちの列: AI停止中のため、待機中に戻します job=%s health=%s", job_id, health)
-        await _back_to_queue(job_id, attempt)
+        await _back_to_queue(job_id, attempt, count=False, delay_seconds=WORKER_AI_DOWN_RETRY_SECONDS)
         return False
 
     async with _db_session() as db:
@@ -154,9 +162,16 @@ async def _process_job(job_id: int, attempt: datetime, user_id: int, upload_id: 
         status_code = getattr(exc, "status_code", None)
         # note が混んでいる・まだ前の処理中・接続できない → 失敗にせず、あとでやり直す
         # (note は upload ごとに、処理中なら 409、処理済みなら同じ結果を返すので、やり直しても二重にならない)
-        if status_code in RETRYABLE_STATUSES or not (await ai_client.ai_health()).get("ok"):
-            logger.warning("処理待ちの列: 今は処理できないため、待機中に戻します job=%s status=%s", job_id, status_code)
-            await _back_to_queue(job_id, attempt)
+        if status_code in RETRYABLE_STATUSES:
+            counted = status_code in COUNTED_STATUSES
+            logger.warning("処理待ちの列: 今は処理できないため、待機中に戻します job=%s status=%s 回数に数える=%s",
+                           job_id, status_code, counted)
+            await _back_to_queue(job_id, attempt, count=counted, delay_seconds=WORKER_AI_DOWN_RETRY_SECONDS)
+            return False
+        if not (await ai_client.ai_health()).get("ok"):
+            # 途中で vLLM / Ollama が止まった(note は答えている)。このノートのせいではないので、数えない
+            logger.warning("処理待ちの列: 変換中にAIが止まったため、待機中に戻します job=%s status=%s", job_id, status_code)
+            await _back_to_queue(job_id, attempt, count=False, delay_seconds=WORKER_AI_DOWN_RETRY_SECONDS)
             return False
         logger.warning("処理待ちの列: 変換に失敗 job=%s: %s", job_id, exc)
         async with _db_session() as db:
@@ -196,6 +211,7 @@ async def _save_result(job_id: int, attempt: datetime, user_id: int, filename: s
                     markdown=result.markdown,
                     feedback=result.feedback,
                     blocks=result.blocks,
+                    side_blocks=result.side_blocks,     # 余白のメモと図(保存しないと、どの画面にも出ない)
                     solution_evaluations=result.solution_evaluations,
                     problem_evaluations=result.problem_evaluations,
                     unit_tags=result.unit_tags,
@@ -218,7 +234,7 @@ async def _release_job(job_id: int, attempt: datetime) -> None:
     この回のものだけを戻す(別のワーカーが処理中のものは戻さない)"""
     async def _do() -> None:
         async with _db_session() as db:
-            await NoteJobRepository(db).release(job_id, attempt)
+            await NoteJobRepository(db).release(job_id, attempt, count=False)   # 停止のため。このノートのせいではない
     try:
         await asyncio.wait_for(asyncio.shield(asyncio.ensure_future(_do())), timeout=5.0)
         logger.info("処理待ちの列: 停止のため、処理中の job=%s を待機中に戻しました", job_id)

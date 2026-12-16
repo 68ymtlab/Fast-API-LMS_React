@@ -221,7 +221,7 @@ DB を戻したときは、なるべく同じころのものを戻す。SQLite �
 | 定期（`periodic-note-*.tar.gz`） | 別のファイル `periodic-note-db-<同じ日時>.sqlite`（と、あれば `….sqlite-wal`） | tar を戻したあと、`.sqlite` を `app.db`、`.sqlite-wal` を `app.db-wal` として置く。**`-wal` は必ず一緒に置く**（note は WAL モードで、最新の内容の一部が `-wal` にある。置かないと、その分が失われる） |
 | デプロイ前（`note-*.tar.gz`）・`backup.sh`（`auto-note-*.tar.gz`） | tar の中の `app.db.backup` | tar を戻したあと、`app.db.backup` を `app.db` に名前を変える |
 
-どちらにも当てはまらない（tar の中に `app.db` そのものがある）のは、一貫したコピーを取れなかったときだけ（ログに WARN が出ている）。そのまま使える。
+どちらにも当てはまらない（tar の中に `app.db` そのものがある）のは、`backup.sh` で note が止まっていたときだけ（ログに WARN が出ている。書き込みが無いので、そのまま使える）。定期バックアップは、一貫したコピーを取れなければ、その回を失敗にする（`periodic-note-*.tar.gz` は作らない）。
 
 ```bash
 docker volume ls | grep note-storage           # ボリューム名を確認

@@ -275,8 +275,8 @@ def get_layout_page_image(document_id: str, page_index: int, db: Session = Depen
 )
 def update_document_blocks(document_id: str, payload: dict, db: Session = Depends(get_db)) -> None:
     document = document_service.ensure_document(db, document_id)
-    blocks = payload.get("blocks", [])
-    document_service.check_blocks_size(blocks)      # 長すぎる行は、保存もしない(採点で止められないように)
+    # 型を確かめて、決まった形に揃える(text が null・list でないなどは 422)。長すぎる行は、保存もしない
+    blocks = document_service.validate_blocks(payload.get("blocks", []))
     # 読む → 直す → 書く を、文書ごとのロックの中で行う(別タブの保存・再評価の書き戻しと重ならないように)
     with storage_manager.document_lock(document.id):
         stored_layout = _load_layout(document)
@@ -313,7 +313,7 @@ def re_evaluate_document(
     # 採点の開始時のブロック。採点(数十秒)はロックの外で行い、書き戻すときに、この間に保存がなかったか確かめる
     blocks_at_start = json.dumps(page.get("blocks", []), ensure_ascii=False, sort_keys=True)
 
-    blocks = payload.get("blocks", [])
+    blocks = document_service.validate_blocks(payload.get("blocks", []))
     logger.info("re-evaluate: ブロック %d件", len(blocks))
 
     ollama = get_ollama_client(base_url=settings.ollama_base_url, model=settings.ollama_feedback_model)

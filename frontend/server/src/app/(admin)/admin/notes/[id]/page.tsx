@@ -265,6 +265,7 @@ export default function AdminNoteDetailPage() {
                   <NoteBook
                     markdown={record.markdown ?? ""}
                     blocks={record.blocks ?? []}
+                    sideBlocks={record.side_blocks ?? []}
                     documentId={record.document_id}
                     solutionEvaluations={record.solution_evaluations ?? []}
                     problemEvaluations={record.problem_evaluations ?? []}

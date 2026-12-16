@@ -5,10 +5,12 @@ import logging
 import os
 import re
 import tempfile
-from typing import Optional
+from datetime import datetime
+from typing import Annotated, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, status, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, or_, select
 
@@ -60,6 +62,17 @@ _UPLOAD_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
 
 # note に渡すファイル名(拡張子は、中身で確かめた形式に合わせる)
 _UPLOAD_FILENAMES = {"image/png": "note.png", "image/jpeg": "note.jpg", "image/webp": "note.webp"}
+MAX_DISPLAY_FILENAME = 200   # 表示用のファイル名の長さの上限(note_jobs.filename は VARCHAR(255))
+
+
+def _display_filename(name: str | None) -> str | None:
+    """学生が付けたファイル名を、表示用に整える(フォルダ部分・制御文字を除き、長すぎれば切る)。
+    切らないと、256 文字以上の名前で、note に画像を預けたあとに DB の保存で 500 になり、画像が残る"""
+    if not name:
+        return None
+    name = re.split(r"[\\/]", name)[-1]
+    name = "".join(ch for ch in name if ch.isprintable()).strip()
+    return name[:MAX_DISPLAY_FILENAME] or None
 
 
 def _sniff_image_type(content: bytes) -> str | None:
@@ -79,10 +92,22 @@ def get_notes_service(
     return NotesService(ai_client=ai_client)
 
 
+class _NoteBlock(BaseModel):
+    """保存・再評価で受け取るブロック1つ。画面が使うのは tag・text・box だけなので、ほかの欄は捨てる"""
+    model_config = ConfigDict(extra="ignore")
+    tag: Annotated[StrictStr, Field(min_length=1, max_length=50)]
+    text: StrictStr                       # null を保存すると、学生と管理者の画面が壊れ続けるため、文字列だけ
+    box: Annotated[list[int | float], Field(max_length=4)] | None = None
+
+
+_BLOCKS_ADAPTER = TypeAdapter(Annotated[list[_NoteBlock], Field(max_length=MAX_BLOCKS)])
+
+
 def _extract_blocks(body: dict) -> list:
-    """保存・再評価で受け取ったblocksの形と大きさを確かめる"""
-    blocks = body.get("blocks", [])
-    if not isinstance(blocks, list) or len(blocks) > MAX_BLOCKS:
+    """保存・再評価で受け取ったblocksの形と大きさを確かめ、決まった形({tag, text, box})に揃えて返す"""
+    try:
+        blocks = [b.model_dump() for b in _BLOCKS_ADAPTER.validate_python(body.get("blocks", []))]
+    except ValidationError:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="ブロックの形式が正しくありません。",
@@ -210,10 +235,19 @@ async def upload_note(
 
     # 上の確認のあと、待っている間に同じ人の別のアップロードが入っていることがある。
     # 数えるのと追加するのを、ロックの中でもう一度行う(同時に送っても、上限を超えない)
-    job = await jobs.create_limited(current_user.id, upload_id, file.filename, MAX_ACTIVE_JOBS)
+    try:
+        job = await jobs.create_limited(current_user.id, upload_id, _display_filename(file.filename), MAX_ACTIVE_JOBS)
+    except Exception:
+        # 列に入れられなかった(DB のエラーなど)。預けた画像は、どこからも使われないので消す
+        await db.rollback()
+        try:
+            await service.ai_client.delete_note_data(None, upload_id, cascade=True)
+        except AIServerError as exc:
+            logger.warning("預けた画像の削除に失敗: %s", exc)
+        raise
     if job is None:
         try:   # 預けた画像は使わないので消す(失敗しても、学生への応答は変えない)
-            await service.ai_client.delete_note_data(None, upload_id)
+            await service.ai_client.delete_note_data(None, upload_id, cascade=True)
         except AIServerError as exc:
             logger.warning("預けた画像の削除に失敗: %s", exc)
         raise HTTPException(
@@ -280,17 +314,33 @@ async def delete_job(
     seen_status, upload_id = job.status, job.upload_id
     # 確かめたときと同じ状態のときだけ消す。その間に裏の処理が取り出して「処理中」にしていたら、消さない
     # (消すと、取り消したはずのノートが履歴に残り、「処理中があるか」の確認もすり抜けてしまう)
-    if not await repo.delete_if_status(job_id, current_user.id, (seen_status,)):
+    # まだ確定しない(行はロックされたまま。裏の処理は、ロックされた行を飛ばすので、取り出さない)
+    if not await repo.delete_if_status(job_id, current_user.id, (seen_status,), commit=False):
+        await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="処理が始まったため、取り消せませんでした。",
         )
     if seen_status in ("queued", "failed"):
-        # 結果のないノートは、AIサーバーに預けた画像も消す(失敗しても、表示は消す)
+        # 結果のないノートは、AIサーバーに預けた画像(と、途中まで作られた文書)も消す。
+        # 消せなければ(AIサーバーが止まっているなど)、取り消し自体をやめる(列は消さずに残す)。
+        # 先に列だけ消すと、画像を消す手がかりが無くなり、画像が残り続けるため
+        # (どの記録からも使われていないので、cascade で文書ごと消してよい)
         try:
-            await ai_client.delete_note_data(None, upload_id)
+            await ai_client.delete_note_data(None, upload_id, cascade=True)
         except AIServerError as exc:
-            logger.warning("預けた画像の削除に失敗: %s", exc)
+            await db.rollback()
+            logger.warning("預けた画像の削除に失敗したため、取り消しをやめました: %s", exc)
+            if exc.status_code == 409:   # AIサーバーで、まだ変換が続いている(待つのをやめたあと、など)
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="AIサーバーでの処理が続いているため、今は取り消せません。しばらくしてから、もう一度お試しください。",
+                )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="AIサーバーに接続できないため、今は取り消せません。しばらくしてから、もう一度お試しください。",
+            )
+    await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -316,20 +366,24 @@ async def update_note_document(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     blocks = _extract_blocks(body)
-    await _require_owned_document(db, document_id, current_user.id)
+    repo = NoteRecordRepository(db)
+    # 記録の行をロックしてから、note → DB の順に保存する(commit までロックしたまま)。
+    # 別のタブから同時に保存しても、note と DB に入る順番が同じになり、内容が食い違わない
+    if not await repo.get_by_document_id(document_id, current_user.id, for_update=True):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ノートが見つかりません")
 
     # AIサーバーのSQLiteを更新
     try:
         await ai_client.update_document(document_id=document_id, blocks=blocks)
     except AIServerError as exc:
+        await db.rollback()
         logger.error("AIサーバーの文書更新に失敗: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="AIサーバーとの通信に失敗しました。",
         )
 
-    # LMSのPostgreSQLも更新
-    repo = NoteRecordRepository(db)
+    # LMSのPostgreSQLも更新(ここで commit し、ロックも外れる)
     await repo.update_blocks_by_document_id(
         document_id=document_id,
         user_id=current_user.id,
@@ -458,6 +512,14 @@ async def re_evaluate_note_document(
             detail="再評価の処理中です。終わってから、もう一度お試しください。",
         )
     try:
+        # 実行中の保存(行をロックしている)が終わるのを待ってから、始めた時刻を決める。
+        # これより後に DB に入った保存は、note でも、この再評価より後に入っている
+        repo = NoteRecordRepository(db)
+        if not await repo.get_by_document_id(document_id, current_user.id, for_update=True):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ノートが見つかりません")
+        started_at = datetime.utcnow()
+        await db.commit()     # ロックを外す(採点の間、保存を待たせない)
+
         # AIサーバーで再評価
         try:
             result = await ai_client.re_evaluate_document(
@@ -465,8 +527,8 @@ async def re_evaluate_note_document(
                 blocks=blocks,
             )
         except AIServerError as exc:
-            # 採点中の変更(409)・混雑(429)は、その理由をそのまま伝える(AIの故障ではないため)
-            if exc.status_code in (409, 429) and exc.detail:
+            # 採点中の変更(409)・長すぎる(413)・採点できない式(422)・混雑(429)は、その理由をそのまま伝える(AIの故障ではないため)
+            if exc.status_code in (409, 413, 422, 429) and exc.detail:
                 logger.warning("再評価を受け付けられませんでした: %s", exc)
                 raise HTTPException(status_code=exc.status_code, detail=exc.detail)
             # 詳細(内部のホスト名などを含みうる)はログだけに残し、画面には出さない
@@ -476,9 +538,8 @@ async def re_evaluate_note_document(
                 detail="AIサーバーとの通信に失敗しました。",
             )
 
-        # DBを更新
-        repo = NoteRecordRepository(db)
-        await repo.update_evaluations_by_document_id(
+        # DBを更新(始めたあとに別の保存があったら、保存しない。note にはその保存のほうが後に入っている)
+        saved = await repo.update_evaluations_by_document_id(
             document_id=document_id,
             user_id=current_user.id,
             blocks=blocks,
@@ -488,7 +549,13 @@ async def re_evaluate_note_document(
             feedback=result.get("feedback"),
             unit_tags=result.get("unit_tags"),
             error_tags=result.get("error_tags"),
+            unless_saved_after=started_at,
         )
+        if not saved:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="採点中に、別の画面でノートが保存されました。もう一度「保存して再評価」を押してください。",
+            )
     finally:
         _unlock_user_reeval(lock_fd)
 
@@ -832,6 +899,7 @@ async def admin_get_note(
         "markdown": record.markdown,
         "feedback": record.feedback,
         "blocks": record.blocks,
+        "side_blocks": record.side_blocks or [],
         "solution_evaluations": record.solution_evaluations,
         "problem_evaluations": record.problem_evaluations,
         "unit_tags": record.unit_tags or [],

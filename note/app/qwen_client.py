@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import List
 
 import html2text
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .config import settings
 from .local_qwen import GenerationResult, LocalQwenUnavailable, get_local_qwen_client
@@ -311,7 +311,9 @@ class QwenClient:
         with Image.open(file_path) as img:
             if img.format == "JPEG":
                 img.draft("RGB", (PREPARE_MAX_SIDE, PREPARE_MAX_SIDE))   # JPEG は、縮めながら読み込む
-            rgb = img.convert("RGB")
+            # スマホの写真は、向きを EXIF で持っている(画素は横倒しのまま)。向きを直してから使う
+            # (直さないと、縦向きの写真が横倒しのまま VLM と画面に渡る)
+            rgb = ImageOps.exif_transpose(img).convert("RGB")
         if max(rgb.size) > PREPARE_MAX_SIDE:
             rgb.thumbnail((PREPARE_MAX_SIDE, PREPARE_MAX_SIDE), Image.LANCZOS)
         enhanced = self._enhance_image(rgb)

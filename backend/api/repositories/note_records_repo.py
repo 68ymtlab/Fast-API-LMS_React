@@ -21,6 +21,7 @@ class NoteRecordRepository:
             markdown=data.markdown,
             feedback=data.feedback,
             blocks=data.blocks,
+            side_blocks=getattr(data, "side_blocks", None),   # 余白のメモと図
             solution_evaluations=data.solution_evaluations,
             problem_evaluations=data.problem_evaluations,
             unit_tags=data.unit_tags,
@@ -57,14 +58,17 @@ class NoteRecordRepository:
         )
         return result.scalar_one_or_none()
 
-    async def get_by_document_id(self, document_id: str, user_id: int) -> NoteRecord | None:
-        """文書番号から、そのユーザー自身の記録を探す(他人の記録は見つからない扱い)"""
-        result = await self.db.execute(
-            select(NoteRecord).where(
-                NoteRecord.document_id == document_id,
-                NoteRecord.user_id == user_id,
-            )
+    async def get_by_document_id(self, document_id: str, user_id: int,
+                                 for_update: bool = False) -> NoteRecord | None:
+        """文書番号から、そのユーザー自身の記録を探す(他人の記録は見つからない扱い)。
+        for_update=True なら、行をロックして、DB の最新の値で読み直す(commit / rollback まで、ほかの保存を待たせる)"""
+        stmt = select(NoteRecord).where(
+            NoteRecord.document_id == document_id,
+            NoteRecord.user_id == user_id,
         )
+        if for_update:
+            stmt = stmt.with_for_update().execution_options(populate_existing=True)
+        result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
     async def update_blocks_by_document_id(
@@ -83,11 +87,21 @@ class NoteRecordRepository:
         if record:
             # ブロックの数やタグの並びが変わると、採点結果の位置(block_index)がずれる。
             # note 側(record_block_edit)も同じ条件で採点結果を消すので、こちらも合わせて消す
-            old_tags = [b.get("tag") for b in (record.blocks or []) if isinstance(b, dict)]
+            old_blocks = [b for b in (record.blocks or []) if isinstance(b, dict)]
+            old_tags = [b.get("tag") for b in old_blocks]
             new_tags = [b.get("tag") for b in blocks if isinstance(b, dict)]
             if old_tags != new_tags:
                 record.solution_evaluations = []
                 record.problem_evaluations = []
+            else:
+                # 並びは同じで、本文だけ直した行は、その行の採点結果を消す
+                # (残すと、行ごとの表示(rows)に、直す前の式が出続ける)。note 側の record_block_edit と同じ
+                changed = {i for i, (a, b) in enumerate(zip(old_blocks, blocks)) if a.get("text") != b.get("text")}
+                if changed:
+                    record.solution_evaluations = [
+                        e for e in (record.solution_evaluations or [])
+                        if not (isinstance(e, dict) and e.get("block_index") in changed)
+                    ]
             record.blocks = blocks
             record.updated_at = datetime.utcnow()
             self.db.add(record)
@@ -111,14 +125,14 @@ class NoteRecordRepository:
         feedback: str | None = None,
         unit_tags: list[str] | None = None,
         error_tags: list[str] | None = None,
-    ) -> None:
-        result = await self.db.execute(
-            select(NoteRecord).where(
-                NoteRecord.document_id == document_id,
-                NoteRecord.user_id == user_id,
-            )
-        )
-        record = result.scalar_one_or_none()
+        unless_saved_after: datetime | None = None,
+    ) -> bool:
+        """再評価の結果を保存する。unless_saved_after を渡すと、その時刻より後に、別の保存(別のタブなど)が
+        あったときは保存せずに False を返す(note には、その保存のほうが後に入っているため。上書きすると食い違う)"""
+        record = await self.get_by_document_id(document_id, user_id, for_update=True)
+        if record and unless_saved_after is not None and record.updated_at > unless_saved_after:
+            await self.db.rollback()
+            return False
         if record:
             record.blocks = blocks
             record.solution_evaluations = solution_evaluations
@@ -133,6 +147,7 @@ class NoteRecordRepository:
             record.updated_at = datetime.utcnow()
             self.db.add(record)
             await self.db.commit()
+        return True
 
 
 # ============================================================
@@ -141,6 +156,10 @@ class NoteRecordRepository:
 ACTIVE_STATUSES = ("queued", "processing")
 _CLAIM_LOCK_KEY = 7340021          # 取り出しを1か所ずつにするための、DBのロックの番号(何でもよい固定値)
 _USER_LOCK_KEY = 7340022           # 1人ごとの「数えて → 追加」を1か所ずつにするためのロックの番号(ユーザーIDと組で使う)
+MAX_ATTEMPTS = 5                    # 再試行の回数の上限(これを超えたら失敗にする)
+RETRY_BASE_SECONDS = 15             # 再試行の間隔(回数ごとに2倍。上限 RETRY_MAX_SECONDS)
+RETRY_MAX_SECONDS = 300
+RETRY_FAILED_MESSAGE = "AIでの処理を何度か試しましたが、できませんでした。もう一度お試しください。"
 STALE_AFTER = timedelta(minutes=20) # 処理中のまま、これより長いものは、中断されたとみなす
 
 
@@ -190,21 +209,24 @@ class NoteJobRepository:
             update(NoteJob)
             .where(NoteJob.id == job_id, NoteJob.status == "failed")
             .values(status="queued", error=None, queued_at=datetime.utcnow(),
-                    started_at=None, finished_at=None)
+                    started_at=None, finished_at=None, attempt_count=0, next_attempt_at=None)
         )
         await self.db.commit()
         return result.rowcount == 1
 
-    async def delete_if_status(self, job_id: int, user_id: int, statuses: tuple[str, ...]) -> bool:
+    async def delete_if_status(self, job_id: int, user_id: int, statuses: tuple[str, ...],
+                               commit: bool = True) -> bool:
         """状態が statuses のどれかのときだけ削除する。削除できたら True。
-        確かめてから消すまでの間に、裏の処理が取り出して「処理中」にしていたら、消さずに False"""
+        確かめてから消すまでの間に、裏の処理が取り出して「処理中」にしていたら、消さずに False。
+        commit=False なら確定しない(呼び出し元が、ほかの後片付けに成功してから commit / 失敗したら rollback する)"""
         result = await self.db.execute(
             delete(NoteJob)
             .where(NoteJob.id == job_id, NoteJob.user_id == user_id, NoteJob.status.in_(statuses))
             .returning(NoteJob.id)
         )
         deleted = result.first() is not None
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
         return deleted
 
     async def get(self, job_id: int, user_id: int) -> NoteJob | None:
@@ -265,8 +287,10 @@ class NoteJobRepository:
         if int(busy.scalar_one()) > 0:
             await self.db.commit()
             return None
+        # 再試行を待っているもの(next_attempt_at が先)は飛ばし、後ろのものを先に処理する
         result = await self.db.execute(
             select(NoteJob).where(NoteJob.status == "queued")
+            .where((NoteJob.next_attempt_at.is_(None)) | (NoteJob.next_attempt_at <= now))
             .order_by(NoteJob.queued_at, NoteJob.id)
             .limit(1)
             .with_for_update(skip_locked=True)
@@ -302,27 +326,58 @@ class NoteJobRepository:
             await self.db.commit()
         return result.rowcount == 1
 
-    async def release(self, job_id: int, attempt: datetime) -> bool:
-        """この回の処理を、待機中に戻す(停止・AIの停止・note が混んでいるとき)。
-        並ぶ順番(queued_at)はそのままなので、次に最初に取り出される。印が違うときは何もしない"""
-        result = await self.db.execute(
+    async def release(self, job_id: int, attempt: datetime, *, count: bool = False,
+                      delay_seconds: float = 0.0) -> str | None:
+        """この回の処理を、待機中に戻す。印が違うときは何もせず None。
+        - count=True: 再試行の1回として数える(接続できない・途中で落ちた、など)。上限を超えたら失敗にして "failed"
+          (同じノートで、列がずっと止まらないように)。間隔は回数ごとに2倍にする
+        - count=False: 数えない(停止のため・AIの停止・note が別のノートを処理中、など。このノートのせいではない)
+        - delay_seconds: これだけ待つまで、このノートは取り出さない(その間、後ろのノートを先に処理する)
+        並ぶ順番(queued_at)はそのまま。戻したときは "queued" を返す"""
+        now = datetime.utcnow()
+        row = (await self.db.execute(
+            select(NoteJob.attempt_count).where(*self._same_attempt(job_id, attempt))
+        )).first()
+        if row is None:
+            await self.db.commit()
+            return None
+        attempts = int(row[0] or 0) + (1 if count else 0)
+        if count and attempts >= MAX_ATTEMPTS:
+            await self.db.execute(
+                update(NoteJob).where(*self._same_attempt(job_id, attempt))
+                .values(status="failed", attempt_count=attempts, finished_at=now, error=RETRY_FAILED_MESSAGE)
+            )
+            await self.db.commit()
+            return "failed"
+        if count:
+            delay_seconds = max(delay_seconds, min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2 ** (attempts - 1)))
+        await self.db.execute(
             update(NoteJob).where(*self._same_attempt(job_id, attempt))
-            .values(status="queued", started_at=None, error=None)
+            .values(status="queued", started_at=None, error=None, attempt_count=attempts,
+                    next_attempt_at=(now + timedelta(seconds=delay_seconds)) if delay_seconds > 0 else None)
         )
         await self.db.commit()
-        return result.rowcount == 1
+        return "queued"
 
     async def release_orphans(self, started_before: datetime) -> int:
         """started_before より前に取り出されて「処理中」のままのものを、待機中に戻す。
         LMS(backend のコンテナ)が起動する前に取り出されたものは、強制終了などで取り残されたものなので、
         20分(STALE_AFTER)待たずに、すぐ戻す"""
+        # 途中で途切れたのも、再試行の1回として数える(同じノートで落ち続ける、を繰り返さないように)
+        now = datetime.utcnow()
+        orphan = (NoteJob.status == "processing", NoteJob.started_at < started_before)
+        failed = await self.db.execute(
+            update(NoteJob).where(*orphan, NoteJob.attempt_count + 1 >= MAX_ATTEMPTS)
+            .values(status="failed", attempt_count=NoteJob.attempt_count + 1, finished_at=now,
+                    error=RETRY_FAILED_MESSAGE)
+        )
         result = await self.db.execute(
-            update(NoteJob)
-            .where(NoteJob.status == "processing", NoteJob.started_at < started_before)
-            .values(status="queued", started_at=None, error=None)
+            update(NoteJob).where(*orphan)
+            .values(status="queued", started_at=None, error=None, attempt_count=NoteJob.attempt_count + 1,
+                    next_attempt_at=now + timedelta(seconds=RETRY_BASE_SECONDS))
         )
         await self.db.commit()
-        return result.rowcount or 0
+        return (result.rowcount or 0) + (failed.rowcount or 0)
 
     async def requeue(self, job: NoteJob) -> None:
         """失敗したものを、列の最後に並び直させる"""

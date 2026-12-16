@@ -1075,6 +1075,7 @@ export function NoteBook({
   const pendingSavesRef = useRef(0);
   // 最後に保存できたブロックのタグの並び。これが変わったら、サーバー側が採点結果を消すので、画面も消す
   const savedTagsRef = useRef<string[] | null>(null);
+  const savedTextsRef = useRef<string[] | null>(null);   // 最後に保存した(または受け取った)各行の本文
   // 親に渡した(保存できた)ブロック。親から同じものが戻ってきたときは、画面を作り直さない
   // (作り直すと、保存の順番待ちの間に直した内容が、いったん消えて見えるため)
   const reportedBlocksRef = useRef<string | null>(null);
@@ -1094,6 +1095,9 @@ export function NoteBook({
 
   const [currentSolutionEvals, setCurrentSolutionEvals] = useState<SolutionEvaluation[]>(solutionEvaluations);
   const [currentProblemEvals, setCurrentProblemEvals] = useState<ProblemEvaluation[]>(problemEvaluations);
+  // 保存(非同期)のあとで、その時点の採点結果を読むため
+  const evalsRef = useRef({ sol: currentSolutionEvals, prob: currentProblemEvals });
+  evalsRef.current = { sol: currentSolutionEvals, prob: currentProblemEvals };
 
   useEffect(() => { setCurrentSolutionEvals(solutionEvaluations); }, [solutionEvaluations]);
   useEffect(() => { setCurrentProblemEvals(problemEvaluations); }, [problemEvaluations]);
@@ -1133,6 +1137,7 @@ export function NoteBook({
       const sig = JSON.stringify(blocks.map(({ tag, text, box }) => ({ tag, text, box })));
       if (sig === reportedBlocksRef.current) return;
       savedTagsRef.current = blocks.map(b => b.tag);
+      savedTextsRef.current = blocks.map(b => b.text);
       setEditableBlocks(blocks.map((b, i) => ({ ...b, id: `block-${i}` })));
     }
   }, [blocks]);
@@ -1157,12 +1162,26 @@ export function NoteBook({
         // 位置がずれた採点結果を画面に残すと、開き直したときに表示が食い違うので、画面も消す
         const tags = payload.map(b => b.tag);
         const prev = savedTagsRef.current;
+        const prevTexts = savedTextsRef.current;
         savedTagsRef.current = tags;
+        savedTextsRef.current = payload.map(b => b.text);
         if (prev && (prev.length !== tags.length || prev.some((t, i) => t !== tags[i]))) {
           setCurrentSolutionEvals(cur => (cur.length > 0 ? [] : cur));
           setCurrentProblemEvals(cur => (cur.length > 0 ? [] : cur));
           onEvaluationUpdate?.([], []);
           setEvalShifted(true);
+        } else if (prevTexts) {
+          // 並びは同じで、本文だけ直した行は、その行の採点結果を消す(サーバー側も同じ)。
+          // 残すと、行ごとの表示(rows)に、直す前の式が出続ける
+          const changed = new Set(payload.map((b, i) => (b.text !== prevTexts[i] ? i : -1)).filter(i => i >= 0));
+          if (changed.size > 0) {
+            const cur = evalsRef.current.sol;
+            const kept = cur.filter(e => !(typeof e.block_index === "number" && changed.has(e.block_index)));
+            if (kept.length !== cur.length) {
+              setCurrentSolutionEvals(kept);
+              onEvaluationUpdate?.(kept, evalsRef.current.prob);
+            }
+          }
         }
         return true;
       } catch (e) {
@@ -1267,9 +1286,9 @@ export function NoteBook({
       succeeded = true;
     } catch (e) {
       console.error("再評価に失敗しました", e);
-      // 採点中の変更(409)・混雑(429)は、サーバーが返した理由をそのまま見せる
+      // 採点中の変更(409)・長すぎる(413)・採点できない式(422)・混雑(429)は、サーバーが返した理由をそのまま見せる
       const res = (e as { response?: { status?: number; data?: { detail?: unknown } } })?.response;
-      const detail = res && (res.status === 409 || res.status === 429) && typeof res.data?.detail === "string"
+      const detail = res && [409, 413, 422, 429].includes(res.status ?? 0) && typeof res.data?.detail === "string"
         ? res.data.detail : undefined;
       setReEvalResult({ kind: "error", message: detail });
     } finally {

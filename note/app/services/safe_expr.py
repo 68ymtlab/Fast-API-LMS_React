@@ -21,6 +21,7 @@ import resource
 import math
 import multiprocessing
 import re
+import tempfile
 import threading
 import time
 
@@ -93,7 +94,61 @@ def _global_dict() -> dict:
 # ---------- 3. 数の大きさの見積もり ----------
 _GROWTH_FUNCS = {"exp"}
 # 定数は、実際の大きさで見積もる(1 とみなすと、E**E**E**E のような式を見逃す)
-_CONST_MAG = {"E": math.e, "pi": math.pi, "I": 1.0, "oo": 1.0, "zoo": 1.0, "nan": 1.0}
+# 小文字の e も含める(math_check は LaTeX の e を sp.E にするが、式の中の名前は e のまま)
+_CONST_MAG = {"E": math.e, "e": math.e, "pi": math.pi, "I": 1.0, "oo": 1.0, "zoo": 1.0, "nan": 1.0}
+
+
+def _inv_mag(n: ast.AST) -> float:
+    """1/|式| の大きさの上限の見積もり(割り算の分母に使う)。小さな数で割ると、大きな数になるため。
+    文字は 1 とみなす(_mag と同じ)。見積もれない形は 1(足し算・関数など。値が 0 になる形は、SymPy が zoo にする)"""
+    inf = math.inf
+    try:
+        if isinstance(n, ast.Constant):
+            if isinstance(n.value, bool) or not isinstance(n.value, (int, float)) or n.value == 0:
+                return 1.0
+            return 1.0 / abs(float(n.value))
+        if isinstance(n, ast.Name):
+            v = _CONST_MAG.get(n.id, 1.0)
+            return 1.0 / v if v else 1.0
+        if isinstance(n, ast.UnaryOp):
+            return _inv_mag(n.operand)
+        if isinstance(n, ast.BinOp):
+            if isinstance(n.op, ast.Mult):
+                v = _inv_mag(n.left) * _inv_mag(n.right)
+            elif isinstance(n.op, ast.Div):
+                v = _inv_mag(n.left) * _mag(n.right)
+            elif isinstance(n.op, ast.Pow):
+                e = _mag(n.right)
+                if e > MAX_EXPONENT:
+                    return inf
+                # 1/(a**b): b が正なら (1/a)**b、負なら a**|b| の大きさになりうる。大きい方を取る
+                v = max(1.0, _inv_mag(n.left), _mag(n.left)) ** e
+            elif isinstance(n.op, (ast.Add, ast.Sub)):
+                v = max(_inv_mag(n.left), _inv_mag(n.right))
+            else:
+                return inf
+            return v if v <= MAX_MAGNITUDE else inf
+        if isinstance(n, ast.Call):
+            if isinstance(n.func, ast.Name) and n.func.id in ("Integer", "Float", "Rational"):
+                vals = []
+                for a in n.args:
+                    if isinstance(a, ast.Constant) and isinstance(a.value, (int, float, str)):
+                        vals.append(abs(float(a.value)))
+                    else:
+                        return inf
+                if n.func.id == "Rational" and len(vals) == 2:
+                    return (vals[1] / vals[0]) if vals[0] else 1.0
+                return (1.0 / vals[0]) if vals and vals[0] else 1.0
+            if isinstance(n.func, ast.Name) and n.func.id == "Symbol":
+                v = _CONST_MAG.get(n.args[0].value, 1.0) if n.args and isinstance(n.args[0], ast.Constant) else 1.0
+                return 1.0 / v
+            if isinstance(n.func, ast.Name) and n.func.id in _GROWTH_FUNCS:
+                m = max([_mag(a) for a in n.args] or [1.0])     # exp(-x) の逆数は exp(x)
+                return inf if m > 700 else math.exp(m)
+            return 1.0
+    except (OverflowError, ValueError, ZeroDivisionError):
+        return inf
+    return 1.0
 
 
 def _mag(n: ast.AST) -> float:
@@ -114,13 +169,15 @@ def _mag(n: ast.AST) -> float:
                 v = a + b
             elif isinstance(n.op, ast.Mult):
                 v = a * b
-            elif isinstance(n.op, (ast.Div, ast.FloorDiv, ast.Mod)):
+            elif isinstance(n.op, ast.Div):
+                v = a * _inv_mag(n.right)          # 小さな数で割ると大きくなる(1/10**-200 など)
+            elif isinstance(n.op, (ast.FloorDiv, ast.Mod)):
                 v = a
             elif isinstance(n.op, ast.Pow):
                 if b > MAX_EXPONENT:
                     return inf
-                # 底が1より小さくても、指数が負なら大きくなる(0.5**-200 など)。底の大きさは、逆数も考える
-                v = max(1.0, a) ** b
+                # 指数が負なら、底の逆数の大きさになる(0.5**-200 など)。指数の符号は分からないので、大きい方を取る
+                v = max(1.0, a, _inv_mag(n.left)) ** b
             else:
                 return inf
             return v if v <= MAX_MAGNITUDE else inf
@@ -377,8 +434,10 @@ _budget = threading.local()
 
 
 class _Budget:
-    def __init__(self, seconds: float) -> None:
+    def __init__(self, seconds: float, wall_seconds: float | None = None) -> None:
         self.left = seconds
+        # 採点全体の期限(実時間)。仕様書・評価・ヒントなどの LLM の呼び出しで共有する
+        self.deadline = time.monotonic() + wall_seconds if wall_seconds is not None else None
         self._lock = threading.Lock()
 
     def spend(self, seconds: float) -> None:
@@ -386,8 +445,22 @@ class _Budget:
             self.left -= max(0.0, seconds)
 
 
-def start_budget(seconds: float) -> None:
-    _budget.obj = _Budget(seconds)
+def start_budget(seconds: float, wall_seconds: float | None = None) -> None:
+    """seconds: 計算に使ってよい時間の合計。wall_seconds: 採点全体の期限(始めてからの実時間。LLM の待ち時間を含む)"""
+    _budget.obj = _Budget(seconds, wall_seconds)
+
+
+def time_left() -> float | None:
+    """採点全体の期限までの残り秒数(期限が無ければ None)。LLM の呼び出しの待ち時間の上限に使う"""
+    b = current_budget()
+    if b is None or b.deadline is None:
+        return None
+    return b.deadline - time.monotonic()
+
+
+def deadline_passed() -> bool:
+    left = time_left()
+    return left is not None and left <= 0
 
 
 def clear_budget() -> None:
@@ -431,7 +504,45 @@ def _clip_to_budget(seconds: float) -> float:
 _IN_CHILD = False   # run_limited の別プロセスの中なら True
 
 # 別プロセスの計算に使ってよいメモリ(MB)。親から引き継いだ分に、これだけ足したところで打ち切る
-CHILD_MEMORY_MB = int(os.environ.get("NOTEVLM_CALC_MEMORY_MB", "768"))
+CHILD_MEMORY_MB = int(os.environ.get("NOTEVLM_CALC_MEMORY_MB", "512"))
+# 別プロセスの計算を、note 全体(再評価・ノートの変換のすべての採点)で、同時にいくつまで動かすか。
+# 採点ごとに数えると、採点の数 × CHILD_MEMORY_MB になり、note の mem_limit を超えうるため、全体で数える。
+# 数え方はファイルロック(計算のプロセスが終われば、強制終了でも、OS が必ず外す)。
+# メモリの合計の見積もりは、documents.py の EVAL_MEMORY_MB のところを参照
+MAX_CALC_PROCESSES = int(os.environ.get("NOTEVLM_CALC_PROCESSES", "2"))
+CALC_SLOT_WAIT_SECONDS = 60.0   # 枠が空くのを待つ最長の時間(秒)。採点全体の期限が先なら、そこまで
+_CALC_LOCK_DIR = os.environ.get("NOTEVLM_LOCK_DIR") or tempfile.gettempdir()
+
+
+def _take_calc_slot(until: float):
+    """計算の枠を1つ取る(取れたら、そのファイルを開いたまま返す。プロセスが終われば外れる)。
+    until(time.monotonic の時刻)までに取れなければ None"""
+    import fcntl
+    files = []
+    try:
+        for i in range(max(1, MAX_CALC_PROCESSES)):
+            files.append(open(os.path.join(_CALC_LOCK_DIR, f"notevlm-calc-{i}.lock"), "a"))
+    except OSError as exc:
+        # ロックのファイルが作れない(読み取り専用など)。数えられないので、計算はしない(判定不能)
+        logger.warning("計算の枠のファイルを開けません(%s): %s", _CALC_LOCK_DIR, exc)
+        for f in files:
+            f.close()
+        return None
+    while True:
+        for f in files:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                continue
+            for other in files:
+                if other is not f:
+                    other.close()
+            return f
+        if time.monotonic() >= until:
+            for f in files:
+                f.close()
+            return None
+        time.sleep(0.05)
 
 
 def _limit_child_memory() -> None:
@@ -468,16 +579,23 @@ def run_limited(fn, seconds: float, default=None):
     if seconds <= 0:
         logger.warning("計算に使える時間(1回の採点あたり)を使い切ったため、計算をしません")
         return default
-    started = time.monotonic()
+    left = time_left()
+    wait = CALC_SLOT_WAIT_SECONDS if left is None else max(0.0, min(CALC_SLOT_WAIT_SECONDS, left))
     ctx = multiprocessing.get_context("fork")
     recv, send = ctx.Pipe(duplex=False)
 
     def target():
         global _IN_CHILD
         _IN_CHILD = True
-        _limit_child_memory()
         try:
             recv.close()
+            # note 全体の計算の枠を取ってから計算する(取れなければ、何も送らずに終わる → 判定不能)。
+            # 枠は、このプロセスが持つので、強制終了されても、OS が外す
+            slot = _take_calc_slot(time.monotonic() + wait)
+            if slot is None:
+                return
+            _limit_child_memory()
+            send.send(("start", None))
             try:
                 send.send(("ok", fn()))
             except BaseException as exc:                      # 計算の失敗・pickle できない戻り値など
@@ -489,9 +607,19 @@ def run_limited(fn, seconds: float, default=None):
             send.close()
 
     proc = ctx.Process(target=target, daemon=True)
+    started = None
     try:
         proc.start()
         send.close()
+        # 計算の枠が空くまで待つ(この時間は、計算の時間の合計には数えない)
+        try:
+            got = recv.poll(wait + 1.0) and recv.recv()[0] == "start"
+        except Exception:
+            got = False
+        if not got:
+            logger.warning("計算の枠(note 全体で %d)が空かなかったため、計算をしません", MAX_CALC_PROCESSES)
+            return default
+        started = time.monotonic()
         if not recv.poll(seconds):
             logger.warning("計算が %.1f 秒で終わらなかったため、強制終了しました", seconds)
             return default
@@ -507,7 +635,8 @@ def run_limited(fn, seconds: float, default=None):
         if proc.is_alive():
             proc.kill()
         proc.join(2)
-        _spend(time.monotonic() - started)
+        if started is not None:
+            _spend(time.monotonic() - started)
         try:
             recv.close()
         except Exception:

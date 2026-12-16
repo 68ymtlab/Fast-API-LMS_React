@@ -137,7 +137,7 @@ class AIClient:
                 raise AIServerError(f"AIサーバーへの接続に失敗しました: {exc}") from exc
         if response.status_code != 200:
             detail = None
-            if response.status_code in (409, 429):   # 採点中の変更・混雑。理由をそのまま学生に伝えられる
+            if response.status_code in (409, 413, 422, 429):   # 採点中の変更・長すぎる・採点できない式・混雑。理由をそのまま学生に伝えられる
                 try:
                     detail = response.json().get("detail")
                 except Exception:
@@ -168,16 +168,19 @@ class AIClient:
             except httpx.HTTPError as exc:
                 raise AIServerError(f"AIサーバーへの接続に失敗しました: {exc}") from exc
         if response.status_code not in (200, 204, 404):
-            raise AIServerError(f"削除に失敗しました (status {response.status_code})")
+            raise AIServerError(f"削除に失敗しました (status {response.status_code})", status_code=response.status_code)
 
-    async def delete_note_data(self, document_id: str | None, upload_id: str | None) -> None:
+    async def delete_note_data(self, document_id: str | None, upload_id: str | None,
+                               cascade: bool = False) -> None:
         """ノート1件分のデータ(解析結果・保存画像・元のファイル)を、AIサーバーから削除する。
         順序は、先にドキュメント、次にアップロード。アップロードにドキュメントが残っていると、
-        AIサーバーは削除ではなく「保管扱い」にしてしまうため。どちらも、すでに無ければ成功として扱う。"""
+        AIサーバーは削除ではなく「保管扱い」にしてしまうため。どちらも、すでに無ければ成功として扱う。
+        cascade=True は、アップロードから作られた文書も、まとめて消す(どの記録からも使われていないときだけ使う。
+        取り消し・列に入れられなかったときなど。変換の途中で止まって、文書だけ残っていることがある)"""
         if document_id:
             await self._delete(f"/api/documents/{quote(document_id, safe='')}")
         if upload_id:
-            await self._delete(f"/api/files/{quote(upload_id, safe='')}")
+            await self._delete(f"/api/files/{quote(upload_id, safe='')}" + ("?cascade=true" if cascade else ""))
 
 
 def get_ai_client() -> AIClient:

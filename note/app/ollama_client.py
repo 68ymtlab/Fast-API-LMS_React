@@ -983,7 +983,8 @@ question_indexの一覧: {question_index_list}
     def _strip_latex_commands(text: str) -> str:
         """タグ分類用にLaTeXコマンドだけ除去して数値・記号は残す"""
         # \mathbf{a} → a
-        text = re.sub(r'\\[a-zA-Z]+\{([^}]*)\}', r'\1', text)
+        # (中身に「{」を含めない。含めると、閉じない「\a{」が続いたとき、時間が文字数の2乗に増える)
+        text = re.sub(r'\\[a-zA-Z]+\{([^{}]*)\}', r'\1', text)
         # \cdot → ・
         text = re.sub(r'\\cdot', '・', text)
         # \ne → ≠

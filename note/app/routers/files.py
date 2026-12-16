@@ -15,7 +15,7 @@ import httpx
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
@@ -54,7 +54,8 @@ def _crop_visual_blocks(
     """side_blocksのvisualsタグブロックを元画像からクロップして保存し、
     visual_fileキーを付与して返す。重複座標は統合する。"""
     try:
-        source_img = Image.open(source_image_path).convert("RGB")
+        # 切り抜きの座標は、向きを直した画像(VLM に渡したもの)の上の座標なので、元画像も向きを直してから切る
+        source_img = ImageOps.exif_transpose(Image.open(source_image_path)).convert("RGB")
         src_w, src_h = source_img.size
         scale_x = src_w / image_width
         scale_y = src_h / image_height
@@ -217,10 +218,27 @@ def download_file(upload_id: str, preview: bool = Query(False), db: Session = De
     response_class=Response,
     response_model=None,
 )
-def delete_file(upload_id: str, db: Session = Depends(get_db)) -> Response:
+def delete_file(upload_id: str, cascade: bool = False, db: Session = Depends(get_db)) -> Response:
+    """アップロードを消す。文書が残っていれば、消さずに「保管扱い」にする。
+    cascade=true なら、そのアップロードから作られた文書も、まとめて消す(LMS が、どの記録からも
+    使われていないと分かっているときに付ける。取り消し・列に入れられなかったときなど)"""
     upload = db.get(models.Upload, upload_id)
     if not upload:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Upload not found")
+
+    if cascade:
+        # 変換中は消さない(LMS は、あとでやり直す)。消している間に、変換が始まらないようにする
+        with _DIGITALIZE_GUARD:
+            if upload_id in _DIGITALIZING:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="このノートは変換中です")
+            for document in list(upload.documents):
+                document_service.delete_document_files(document)
+                db.delete(document)
+            if upload.stored_name:
+                storage_manager.delete_upload(upload.stored_name)
+            db.delete(upload)
+            db.flush()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     if upload.mime_type == "application/x-archived":
         if upload.stored_name:
@@ -267,14 +285,47 @@ def digitalize_file(upload_id: str, payload: schemas.DigitalizeRequest, db: Sess
         if _DIGITALIZING:
             raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="別のノートを変換中です")
         _DIGITALIZING.add(upload_id)
+    created: list[str] = []
     try:
-        return _digitalize(upload_id, payload, db)
+        return _digitalize(upload_id, payload, db, created)
+    except BaseException:
+        # 途中で失敗したら、この変換で作ったファイル(ページの画像・切り抜き・元画像・JSON)を消す
+        # (DB の行は作られないので、残すと、どこからも使われないファイルになる)
+        for doc_id in created:
+            for path in storage_manager.documents_dir.glob(f"{doc_id}*"):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        raise
     finally:
         with _DIGITALIZE_GUARD:
             _DIGITALIZING.discard(upload_id)
 
 
-def _digitalize(upload_id: str, payload: schemas.DigitalizeRequest, db: Session) -> list[schemas.DocumentDetail]:
+def _valid_classification(value, n_blocks: int) -> list[dict]:
+    """LLM のブロック分類の結果を確かめる。dict で、index が 0〜n_blocks-1 の整数、tag が文字列のものだけを残す
+    (index が無い・dict 以外などが混ざると、tag_fixups.py と layout_parser.py で 500 になるため)。
+    ほかの欄は、文字列のものだけ残す。残らなければ空(= 分類に失敗、として扱われる)"""
+    if not isinstance(value, list):
+        return []
+    out: list[dict] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        idx, tag = item.get("index"), item.get("tag")
+        if isinstance(idx, bool) or not isinstance(idx, int) or not 0 <= idx < n_blocks:
+            continue
+        if not isinstance(tag, str) or not tag.strip():
+            continue
+        clean = {k: v for k, v in item.items() if isinstance(k, str) and isinstance(v, str)}
+        clean["index"] = idx
+        out.append(clean)
+    return out
+
+
+def _digitalize(upload_id: str, payload: schemas.DigitalizeRequest, db: Session,
+                created: list[str]) -> list[schemas.DocumentDetail]:
     t_req = time.monotonic()
     _log_timing("req_start", upload=upload_id[:8])
     upload = db.get(models.Upload, upload_id)
@@ -312,6 +363,7 @@ def _digitalize(upload_id: str, payload: schemas.DigitalizeRequest, db: Session)
         t_page = time.monotonic()
         content = page.content
         document_id = str(uuid4())
+        created.append(document_id)
         title = base_title if len(pages) == 1 else f"{base_title} (Page {index})"
         document = models.Document(
             id=document_id,
@@ -356,7 +408,7 @@ def _digitalize(upload_id: str, payload: schemas.DigitalizeRequest, db: Session)
                 for _attempt in range(2):
                     cls_attempts += 1
                     try:
-                        classified_blocks = ollama.classify_blocks(raw_blocks)
+                        classified_blocks = _valid_classification(ollama.classify_blocks(raw_blocks), len(raw_blocks))
                         logger.info("タグ分類結果: %d ブロック", len(classified_blocks or []))   # 中身(学生の文字)はログに出さない
                         if classified_blocks:
                             break
@@ -439,11 +491,17 @@ def _digitalize(upload_id: str, payload: schemas.DigitalizeRequest, db: Session)
                 try:
                     available_unit_tags = payload.available_unit_tags or []
                     if available_unit_tags and not read_error:
-                        tags_result = ollama.classify_tags(
+                        res = ollama.classify_tags(
                             feedback_context=parsed.to_feedback_context(),
                             problem_evaluations=[],
                             available_unit_tags=available_unit_tags,
                         )
+                        # 採点したときと同じく、型と中身(決められた一覧にあるか)を確かめてから使う
+                        res = res if isinstance(res, dict) else {}
+                        tags_result = {
+                            "unit_tags": document_service._clean_tags(res.get("unit_tags"), available_unit_tags),
+                            "error_tags": document_service._clean_tags(res.get("error_tags"), getattr(ollama, "ERROR_TAGS", None)),
+                        }
                         logger.info("タグ分類結果（採点スキップ）を取得しました")   # 中身はログに出さない
                 except Exception as exc:
                     logger.warning("タグ分類に失敗しました: %s", exc)

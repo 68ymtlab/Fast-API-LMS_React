@@ -826,12 +826,16 @@ export default function NotePage() {
 
   // ── サーバーの列の状況を、画面に反映する ──
   const syncJobs = (jobs: NoteJob[]) => {
-    const visible = jobs.filter(j => !dismissedJobs.current.has(j.id));
+    // 完了したのに記録が無い(履歴から削除された)ノートは、この画面からも外す
+    // (外さないと「結果を読み込んでいます」のまま、問い合わせを続けてしまう)
+    const deleted = new Set(jobs.filter(j => j.status === "done" && j.note_record_id == null).map(j => j.id));
+    const visible = jobs.filter(j => !dismissedJobs.current.has(j.id) && !deleted.has(j.id));
     serverActive.current = visible.filter(j => j.status === "queued" || j.status === "processing").length;
     const byId = new Map(visible.map(j => [j.id, j]));
     updateItems(prev => {
       const known = new Set(prev.map(it => it.jobId).filter((v): v is number => v != null));
-      const next = prev.map(it => {
+      deleted.forEach(id => known.add(id));
+      const next = prev.filter(it => !(it.jobId != null && deleted.has(it.jobId) && !it.result)).map(it => {
         const job = it.jobId != null ? byId.get(it.jobId) : undefined;
         return job ? applyJob(it, job) : it;
       });

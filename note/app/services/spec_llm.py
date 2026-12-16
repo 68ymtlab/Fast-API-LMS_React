@@ -128,8 +128,14 @@ def make_llm_caller(base_url: str, model: str, timeout: int = 60):
         req = urllib.request.Request(base_url.rstrip("/") + "/api/chat", json.dumps(body).encode(),
                                      {"Content-Type": "application/json"})
         t0 = time.monotonic()
+        # 採点全体の期限までしか待たない(期限を過ぎていたら、呼ばない)
+        from .safe_expr import time_left
+        left = time_left()
+        wait = timeout if left is None else min(timeout, left)
+        if wait <= 1:
+            raise TimeoutError("採点全体の期限を過ぎたため、仕様書を作りません")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with urllib.request.urlopen(req, timeout=wait) as r:
                 raw = json.loads(r.read())
         except Exception:
             _log_spec("spec:llm_call", t0, temperature=temperature, status="error")
@@ -150,13 +156,16 @@ def write_spec(q, call, n=3):
     ck = (q, n)
     if ck in _CACHE:
         return _CACHE[ck]
+    from .safe_expr import deadline_passed
     specs = []
     for i in range(n):
+        if deadline_passed():
+            return None, "deadline"          # 期限切れ(覚えておかない。次の採点では、また作る)
         try:
             specs.append(call(q, 0.0 if i == 0 else 0.7))
         except Exception as exc:
             logger.warning("仕様書の作成に失敗: %s", exc)
-            return None, "error"
+            return None, ("deadline" if deadline_passed() else "error")
     try:
         keys = [key(s) for s in specs]
     except Exception:

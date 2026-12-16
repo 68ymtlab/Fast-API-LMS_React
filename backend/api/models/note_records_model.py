@@ -20,6 +20,7 @@ class NoteRecord(Base):
     markdown: Mapped[str | None] = mapped_column(Text, nullable=True)
     feedback: Mapped[str | None] = mapped_column(Text, nullable=True)
     blocks: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    side_blocks: Mapped[list | None] = mapped_column(JSONB, nullable=True)   # 余白のメモと図
     solution_evaluations: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     problem_evaluations: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     error_tags: Mapped[dict | None] = mapped_column(JSONB, nullable=True)   # ← 追加
@@ -53,3 +54,6 @@ class NoteJob(Base):
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=datetime.utcnow, nullable=False)
+    # 再試行(接続できない・途中で落ちた、など)の回数と、次に試してよい時刻。上限を超えたら失敗にする
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    next_attempt_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)

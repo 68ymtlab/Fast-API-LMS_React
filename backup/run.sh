@@ -10,7 +10,9 @@
 #     コピーの取り方: sqlite3 があれば .backup。無ければ（このイメージは apk で足さない方針）、
 #     「app.db と app.db-wal を一緒にコピーし、コピーのあとで元と同じか確かめる」を数回試す
 #     （note は WAL モードなので、最新の内容の一部は app.db-wal にある。-wal があれば periodic-note-db-<日時>.sqlite-wal に保存する）。
-#     どちらもできないときだけ、app.db をそのまま tar に入れる（警告を出す）。
+#     どちらもできないときは、その回のノート機能のバックアップは失敗にする（壊れたかもしれないコピーを、成功として残さない）。
+#     1世代（tar・.sqlite・.sqlite-wal）は、一時ディレクトリにまとめて検証してから、.sqlite-wal → .sqlite → tar の順に置く。
+#     tar が、その世代が揃っている印（途中で止まって tar の無い .sqlite などは、次の回に消す）。
 #   - 起動直後（= デプロイのたび）にも1回取る。
 #
 # 使い方:
@@ -193,9 +195,29 @@ note_due() {
     [ -z "$(find "$newest" -mmin "-$((UPLOADS_INTERVAL_HOURS * 60))" 2>/dev/null)" ]
 }
 
+# ノートの1世代の日時(periodic-note-<日時>.tar.gz の <日時>)
+note_ts() { basename "$1" .tar.gz | sed 's/^periodic-note-//'; }
+
 rotate_note() {
-    ls -1t "$BACKUP_DIR"/periodic-note-*.tar.gz 2>/dev/null | tail -n +"$((KEEP_UPLOADS + 1))" | while read -r old; do rm -f "$old"; done
-    ls -1t "$BACKUP_DIR"/periodic-note-db-*.sqlite 2>/dev/null | tail -n +"$((KEEP_UPLOADS + 1))" | while read -r old; do rm -f "$old" "$old-wal"; done
+    ls -1t "$BACKUP_DIR"/periodic-note-*.tar.gz 2>/dev/null | tail -n +"$((KEEP_UPLOADS + 1))" | while read -r old; do
+        t="$(note_ts "$old")"
+        rm -f "$old" "$BACKUP_DIR/periodic-note-db-$t.sqlite" "$BACKUP_DIR/periodic-note-db-$t.sqlite-wal"
+    done
+}
+
+# 途中で止まった世代の後片付け: 作業用の一時ディレクトリと、tar の無い .sqlite / .sqlite-wal を消す
+cleanup_note_partial() {
+    for d in "$BACKUP_DIR"/.periodic-note-*.tmp; do
+        [ -e "$d" ] && rm -rf "$d"
+    done
+    for f in "$BACKUP_DIR"/periodic-note-db-*.sqlite "$BACKUP_DIR"/periodic-note-db-*.sqlite-wal; do
+        [ -e "$f" ] || continue
+        t="$(basename "$f" | sed -E 's/^periodic-note-db-(.*)\.sqlite(-wal)?$/\1/')"
+        if [ ! -f "$BACKUP_DIR/periodic-note-$t.tar.gz" ]; then
+            log "[WARN] 揃っていないノート機能のバックアップを消します: $(basename "$f")"
+            rm -f "$f"
+        fi
+    done
 }
 
 # sqlite3 が無いときの、一貫したコピー。app.db と app.db-wal を一緒にコピーし、
@@ -221,37 +243,46 @@ copy_sqlite_stable() {
 }
 
 backup_note() {
+    cleanup_note_partial
     if [ ! -d "$NOTE_DIR" ]; then
         LAST_NOTE_RESULT="skipped: $NOTE_DIR が無い"; log "[WARN] $NOTE_DIR が無いので、ノート機能のバックアップをスキップします"; return 0
     fi
     ts="$(date -u +%Y%m%d-%H%M%S)"
-    tmp="$BACKUP_DIR/.periodic-note-$ts.tar.gz.tmp"
+    work="$BACKUP_DIR/.periodic-note-$ts.tmp"     # 1世代を、ここにまとめて作り、検証してから置く
     final="$BACKUP_DIR/periodic-note-$ts.tar.gz"
-    dbtmp="$BACKUP_DIR/.periodic-note-db-$ts.sqlite.tmp"
     dbfinal="$BACKUP_DIR/periodic-note-db-$ts.sqlite"
-    exclude=""
+    fail_note() { LAST_NOTE_RESULT="error: $1"; log "[ERROR] ノート機能のバックアップに失敗しました（$1）。古いものは残します"; rm -rf "$work"; return 1; }
+    rm -rf "$work"
+    mkdir -p "$work" || { LAST_NOTE_RESULT="error: 作業用ディレクトリを作れない"; log "[ERROR] $work を作れません"; return 1; }
+
+    # SQLite（app.db）は、一貫したコピーを取る。取れなければ、この回は失敗にする
     if [ -f "$NOTE_DIR/app.db" ]; then
         if command -v sqlite3 >/dev/null 2>&1 \
-            && sqlite3 -readonly "$NOTE_DIR/app.db" ".backup '$dbtmp'" 2>/dev/null \
-            && [ "$(sqlite3 "$dbtmp" 'PRAGMA integrity_check;' 2>/dev/null)" = "ok" ]; then
-            exclude="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm"
+            && sqlite3 -readonly "$NOTE_DIR/app.db" ".backup '$work/db.sqlite'" 2>/dev/null \
+            && [ "$(sqlite3 "$work/db.sqlite" 'PRAGMA integrity_check;' 2>/dev/null)" = "ok" ]; then
+            :
         else
-            rm -f "$dbtmp"
-            if copy_sqlite_stable "$NOTE_DIR/app.db" "$dbtmp"; then
-                exclude="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm"
-            fi
+            rm -f "$work/db.sqlite" "$work/db.sqlite-wal"
+            copy_sqlite_stable "$NOTE_DIR/app.db" "$work/db.sqlite" || { fail_note "SQLite の一貫したコピーを取れない（書き込みが続いている可能性）"; return 1; }
         fi
-        if [ -z "$exclude" ]; then
-            log "[WARN] SQLite の一貫したコピーを取れなかったため、app.db をそのまま tar に入れます（書き込み中だと壊れたコピーになりえます）"
-        fi
+        [ "$(head -c 15 "$work/db.sqlite")" = "SQLite format 3" ] || { fail_note "SQLite のコピーが不正"; return 1; }
     fi
-    # shellcheck disable=SC2086
-    if ! tar czf "$tmp" $exclude -C "$NOTE_DIR" . 2>/dev/null || ! tar tzf "$tmp" >/dev/null 2>&1; then
-        LAST_NOTE_RESULT="error: tar 失敗"; log "[ERROR] ノート機能のバックアップに失敗しました"; rm -f "$tmp" "$dbtmp" "$dbtmp-wal"; return 1
+    # 画像など（app.db とその付属ファイルは入れない）
+    if ! tar czf "$work/files.tar.gz" --exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm \
+            -C "$NOTE_DIR" . 2>/dev/null || ! tar tzf "$work/files.tar.gz" >/dev/null 2>&1; then
+        fail_note "tar 失敗"; return 1
     fi
-    mv "$tmp" "$final" && fix_owner "$final"
-    if [ -f "$dbtmp" ]; then mv "$dbtmp" "$dbfinal" && fix_owner "$dbfinal"; fi
-    if [ -f "$dbtmp-wal" ]; then mv "$dbtmp-wal" "$dbfinal-wal" && fix_owner "$dbfinal-wal"; fi
+
+    # 確定: .sqlite-wal → .sqlite → tar の順に置く（tar が、この世代が揃った印）。途中で失敗したら、置いた分を戻す
+    if [ -f "$work/db.sqlite-wal" ]; then
+        mv "$work/db.sqlite-wal" "$dbfinal-wal" || { rm -f "$dbfinal-wal"; fail_note "置けない"; return 1; }
+    fi
+    if [ -f "$work/db.sqlite" ]; then
+        mv "$work/db.sqlite" "$dbfinal" || { rm -f "$dbfinal" "$dbfinal-wal"; fail_note "置けない"; return 1; }
+    fi
+    mv "$work/files.tar.gz" "$final" || { rm -f "$final" "$dbfinal" "$dbfinal-wal"; fail_note "置けない"; return 1; }
+    rm -rf "$work"
+    for f in "$dbfinal-wal" "$dbfinal" "$final"; do [ -f "$f" ] && fix_owner "$f"; done
     LAST_NOTE_RESULT="ok: $(basename "$final")"
     log "[OK] ノート機能: $final ($(du -h "$final" | cut -f1))$( [ -f "$dbfinal" ] && echo " + $(basename "$dbfinal")")"
     rotate_note

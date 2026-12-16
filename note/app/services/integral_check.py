@@ -236,7 +236,11 @@ def numeric_value(text: str):
         return None
 
 
-def _close(a: complex, b: complex) -> bool:
+def _close(a: complex, b: complex) -> bool | None:
+    """数値が近いか。どちらかが無限大・NaN なら None(判定不能。inf どうしは比べられない)"""
+    import cmath
+    if not (cmath.isfinite(a) and cmath.isfinite(b)):
+        return None
     return abs(a - b) <= 1e-7 * max(1.0, abs(a), abs(b))
 
 
@@ -379,6 +383,8 @@ def judge_integral(spec: dict, steps: list[str]):
         if ref is None or got is None:
             return None, None, True
         ok = _close(ref, got)
+        if ok is None:
+            return None, None, True
         return ok, (None if ok else "定積分の値が正しくありません。置換や計算の途中を見直してみましょう。"), True
     # 不定積分: 答えを微分して、被積分関数と比べる
     if has_integral_markup(ans):

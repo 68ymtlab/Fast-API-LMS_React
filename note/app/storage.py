@@ -99,6 +99,17 @@ class StorageManager:
                 finally:
                     os.close(fd)
 
+    def delete_document_lock(self, doc_id: str) -> None:
+        """文書を消したあと、その文書のロックのファイル(.{id}.lock)と、メモリ上のロックも消す
+        (残すと、消した文書の数だけ、ファイルが増え続ける)。document_lock の中で呼ぶ"""
+        key = re.sub(r"[^A-Za-z0-9_-]", "_", str(doc_id))[:100]
+        try:
+            (self.documents_dir / f".{key}.lock").unlink()
+        except FileNotFoundError:
+            pass
+        with _LOCKS_GUARD:
+            _THREAD_LOCKS.pop(key, None)
+
     def save_document_source(self, doc_id: str, upload_path: Path, original_name: str) -> Path:
         suffix = Path(original_name).suffix or upload_path.suffix
         filename = f"{doc_id}_source{suffix}"
