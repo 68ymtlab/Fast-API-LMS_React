@@ -68,11 +68,14 @@ class RestatesClaimTests(unittest.TestCase):
 
     def test_did_wording(self):
         # 「計算したら」が拾えていなかった（Opus の再々レビュー）
-        for t in ("AB を計算したら [[1,2],[3,4]]", "AB を計算して [[1,2],[3,4]]", "AB は [[1,2],[3,4]] となった",
+        for t in ("AB を計算したら [[1,2],[3,4]]", "AB を計算してみたら [[1,2],[3,4]]", "AB は [[1,2],[3,4]] となった",
                   "AB が [[1,2],[3,4]] と出た", "AB は [[1,2],[3,4]] だった", "AB は [[1,2],[3,4]] でした"):
             with self.subTest(t):
                 self.assertTrue(PL._DID.search(PL._flat(t)))
-        self.assertFalse(PL._DID.search(PL._flat("AB を計算せよ")))
+        # 「計算して … か確かめて」の依頼は学生が見せた結果ではない（Opus のレビュー：「て」を足すと拾った）
+        for t in ("AB を計算せよ", "AB を計算して [[1,2],[3,4]] になるか確かめて", "AB を求めて [[1,2],[3,4]] と一致するか確認して"):
+            with self.subTest(t):
+                self.assertFalse(PL._DID.search(PL._flat(t)))
 
     def test_execute_marks_the_claim(self):
         plan = PL.execute({"calcs": [{"tool": "matrix_expr", "args": {"matrices": {"A": A, "B": B}, "expr": e}}

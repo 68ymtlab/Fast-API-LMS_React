@@ -242,7 +242,7 @@ def restates_claim(d: dict, text: str) -> bool:
 
 
 # 学生が自分で計算・変形した結果を書いている言い回し
-_DID = re.compile(r"(?:計算し|求め|出し|解い|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ|て)"
+_DID = re.compile(r"(?:計算し|求め|出し|解い|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ)"
                   r"|(?:に|と)なった|(?:に|と)なりました|だった|でした|が出た|と出た|が出ました")
 
 
@@ -611,7 +611,7 @@ SETUP_SCHEMA = {"type": "object", "properties": {
     "order": {"type": "string", "enum": ["same", "reversed", "free"]},
     "q_point": {"type": "string"},
     "point": {"type": "string", "enum": ["before", "after", "unknown"]}},
-    "required": ["q_first", "calc_first", "order", "q_point", "point"]}
+    "required": ["q_first", "calc_first", "q_steps", "order", "q_point", "point"]}
 
 
 def _transform_steps(args: dict) -> int:
