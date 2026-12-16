@@ -153,9 +153,12 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         kept, changed = [], 0
         for k, p in enumerate(parts):
             later = parts[k + 1:] + [text]
-            if p.startswith(CQ_PART) and any(_new_data(t) for t in later):
+            seen = [_new_data(t) for t in later] if p.startswith(CQ_PART) else []
+            if "new" in seen:
                 m = _mask_all(p)
                 ok = not re.search(r"\d", m) and not _claims(m)
+            elif "unsure" in seen:  # 新しい問題か学生の答えか決められない行列がある：確かめの問題の行はつながない（r29）
+                m, ok = p, False
             else:
                 m = _mask_redefined(p, later)
                 # 伏せた発言に学生の結果（「-2 になった」）があれば、その発言はつながない。伏せたあとは、その結果が新しい行列に
@@ -169,7 +172,7 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         # 確かめの問題の行と、行列のある学生の発言が両方残ったら、行列のあるものは新しいほう 1 つだけ（確かめの問題は A を B と
         # 呼びかえ値も変えるので、名前では決め直しが見つからず、別の 2 つの問題が並ぶ：r28）
         if any(p.startswith(CQ_PART) for p in kept):
-            data = [k for k, p in enumerate(kept) if _spans(p)]
+            data = [k for k, p in enumerate(kept) if p.startswith(CQ_PART) or _new_data(p) == "new"]
             kept = [p for k, p in enumerate(kept) if k not in data[:-1]]
         parts = kept
         if not parts:
@@ -265,42 +268,50 @@ def _named(text: str) -> dict[str, tuple[str, ...]]:
 _OLD = "（決め直す前の行列）"
 
 
-def _spans(text: str) -> list[tuple[int, int]]:
-    """行列・ベクトルの位置（名前の有無を問わない。正規化した文の上）。"""
+def _spans(text: str, kinds: bool = False) -> list:
+    """行列・ベクトルの位置（名前の有無を問わない。正規化した文の上）。kinds なら (始め, 終わり, 2 行以上の行列か)。"""
     norm = _norm(text)
     try:
         from calc.parse_text import scan
 
         sc = scan(norm)
-        out = [(m.start, m.end) for m in sc.matrices] + [(v.start, v.end) for v in sc.vectors]
+        out = [(m.start, m.end, len(m.matrix) >= 2) for m in sc.matrices] + [(v.start, v.end, False) for v in sc.vectors]
     except Exception:  # noqa: BLE001
         out = []
     for m in _VEC1.finditer(norm):
         a = m.start() + m.group(0).index("[")
-        if not any(x < m.end() and a < y for x, y in out):
-            out.append((a, m.end()))
-    return out
+        if not any(x < m.end() and a < y for x, y, _ in out):
+            out.append((a, m.end(), False))
+    return out if kinds else [(a, b) for a, b, _ in out]
 
 
-_POS_AFTER = re.compile(r"\s*(?:成分|要素|行|列|番)")  # 「(2,2)成分」の (2,2) は行列・ベクトルではない
+_POS_AFTER = re.compile(r"\s*(?:成分|要素|番目|行目|列目)")  # 「(2,2)成分」の (2,2) は行列・ベクトルではない
+# 答えにあたる量の言葉のすぐあとの名前つきのもの（「固有ベクトルは v=」「逆行列は B=」「解: x=」）は学生の答え。「今度は A=」
+# 「行列が A=」は新しい問題（r29）
+_QTY_SLOT = re.compile(r"(?:ベクトル|逆行列|解|答え|行列式|固有値|結果|積|和|差|値|転置)\s*(?:は|が|って|[:：→])\s*[、，,]?\s*"
+                       r"[A-Za-z](?:_?\w)?\s*=\s*$")
 _EQS = re.compile(r"\d*\s*[a-z]\s*[-+]\s*\d*\s*[a-z][^=\n]{0,20}=\s*-?\d")  # 「2x+y=5」
 
 
-def _new_data(text: str) -> bool:
-    """発言が新しい行列・ベクトル・連立方程式を出しているか（確かめの問題の行を伏せるきっかけ）。「(2,2)成分」の番号と、学生の
-    答え（「は v=(…)」の位置か、答えらしい言い方の発言の名前の無い行列・ベクトル）は数えない（r28）。"""
+def _new_data(text: str) -> str:
+    """発言が新しい行列・ベクトル・連立方程式を出しているか（確かめの問題の行を伏せるきっかけ）。"new"：出している。
+    "unsure"：2 行以上の行列があるが、学生の答えにも読める（確かめの問題の行はつながない）。""：出していない。
+    「(2,2)成分」の番号と、学生の答え（量の言葉のあとの名前つきのもの、答えらしい言い方の発言の名前の無いベクトル）は
+    数えない（r28・r29）。"""
     norm = _norm(text)
     answerish = bool(_ANSWERISH.search(text) or _CLAIM.search(text))
     named = {a for _, _, a, _ in _found(text)}
-    for a, b in _spans(text):
+    unsure = False
+    for a, b, big in _spans(text, kinds=True):
         if _POS_AFTER.match(norm[b:]):
             continue
-        if a in named:
-            if not _ANSWER_SLOT.search(norm[:a]):
-                return True
-        elif not answerish:
-            return True
-    return bool(_EQS.search(norm)) and not answerish
+        answer = _QTY_SLOT.search(norm[:a]) if a in named else answerish
+        if not answer:
+            return "new"
+        unsure = unsure or big
+    if _EQS.search(norm) and not answerish:
+        return "new"
+    return "unsure" if unsure else ""
 
 
 def _mask_all(part: str) -> str:

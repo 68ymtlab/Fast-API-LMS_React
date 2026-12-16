@@ -259,6 +259,29 @@ class RewriteTests(unittest.TestCase):
             q, _, _ = self._rw({"use": [1]}, text=text, hist=hist)
             self.assertIn("pmatrix", q, text)
 
+    def test_new_problems_mask_the_check_question_and_unclear_ones_drop_it(self):
+        # 新しい問題を出す言い方（「今度は A=…」「行列が A=… のとき」）は確かめの問題の行列を伏せる。新しい問題か学生の答えか
+        # 決められない 2 行以上の行列（「[[…]] の行列式は何ですか」「[[…]] だと 13 で合ってる？」）なら、つながない（r29）
+        j = "合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
+        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"}]
+        for text in ("今度は A=[[6,1],[5,3]] で同じのをやって", "行列が A=[[6,1],[5,3]] のときは？",
+                     "今度は A=[[6,1],[5,3]] で、行列式は 13 で合ってる？", "じゃあ [[6,1],[5,3]] 行列の場合は？"):
+            q, _, _ = self._rw({"use": [1]}, text=text, hist=hist)
+            self.assertNotIn("pmatrix", q, text)
+            self.assertIn("$$B = （決め直す前の行列）$$", q, text)
+        for text in ("じゃあ [[6,1],[5,3]] の行列式は何ですか", "じゃあ [[6,1],[5,3]] だと行列式は 13 で合ってる？"):
+            q, _, _ = self._rw({"use": [1]}, text=text, hist=hist)
+            self.assertIsNone(q, text)
+
+    def test_newer_rule_ignores_positions_and_answers(self):
+        # 行列のあるものを新しいほう 1 つだけ残す規則でも、「(2,2)成分」の番号や学生の答えのベクトルは数えない（r29）
+        j = "合ってる？" + FU.SEP_CQ + "$$B = \\begin{pmatrix}2 & 7\\\\ 1 & 8\\end{pmatrix}$$ $|B|$ を求めてください。"
+        hist = [{"role": "user", "text": "合ってる？", "asked": j}, {"role": "assistant", "text": "…"},
+                {"role": "user", "text": "(2,2)成分だけもう一回"}, {"role": "assistant", "text": "…"}]
+        q, _, _ = self._rw({"use": [1, 2]}, text="なんでそうなるの？", hist=hist)
+        self.assertIn("pmatrix", q)
+        self.assertIn("(2,2)成分だけもう一回", q)
+
     def test_new_equations_mask_the_check_question(self):
         # 新しい連立方程式も新しいデータ（r28）
         j = "合ってる？" + FU.SEP_CQ + "$$(A\\,|\\,\\boldsymbol{b}) = \\begin{pmatrix}2 & 7 & 4\\\\ 1 & 8 & 9\\end{pmatrix}$$ を解いてください。"
