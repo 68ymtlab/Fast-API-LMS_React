@@ -287,6 +287,10 @@ def next_step_note(question: str, tools: list) -> str:
             return (head + f"学生が書いた{_q(did)}は、手順の「{st.label}」の段の操作。この段の操作は{_q(st.ops)}で、"
                     f"この段の操作をすべて済ませてから次の段に進む。学生が{_q(rest)}をまだしていなければ、それが次の一手"
                     "（学生がもうしたと書いていれば、その次）。" + (f"この段が済んだあとは{after}。" if after else ""))
+        if after and not certain and k > 0:
+            # 行を一部だけ書いた学生は、それより前の段の操作を飛ばしていても同じ行になることがある（5 回目のレビュー）
+            return (head + f"手順の「{st.label}」は済んでいる（{_q(did)}）。それより前の段の操作もすべて済んでいれば、"
+                    f"学生の次の一手は、次の段の{after}。")
         if after:
             return head + f"手順の「{st.label}」は済んでいる（{_q(did)}）。学生の次の一手は、次の段の{after}。"
         if blocked:

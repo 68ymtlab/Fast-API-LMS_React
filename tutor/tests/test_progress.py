@@ -147,6 +147,14 @@ class ReviewCasesTests(unittest.TestCase):
                 self.assertIn(COND, n)
                 self.assertNotIn(SAME_STEP, n)
 
+    def test_later_step_from_one_row_is_conditional(self):
+        # 3 行目を消していなくても同じ値になる行（5 回目のレビュー）：前の段が済んでいれば、と条件をつける
+        n = PR.next_step_note(SYS + "2行目が (0 1 -4/5 | 1/5) になりました。次は？", [TOOL])
+        self.assertIn("それより前の段の操作もすべて済んでいれば", n)
+        n = PR.next_step_note(SYS + "(1 2 -1 | 3), (0 1 -4/5 | 1/5), (0 -3 3 | -1) になりました。次は？", [TOOL])
+        self.assertNotIn("それより前の段", n)
+        self.assertIn("次の段の「2列目の (1,2)・(3,2) 成分を0にする（Ⅰ）」", n)
+
     def test_hypothetical_is_not_done(self):
         self.silent(SYS + "2行目から1行目の3倍を引いたらどうなりますか？次は？", TOOL)
 
