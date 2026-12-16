@@ -165,6 +165,34 @@ class RewriteTests(unittest.TestCase):
         q, _, _ = self._rw({"use": [1]}, text="A = [[1, 2], [3, 4]] の逆行列は？", hist=hist)  # 同じ行列ならそのまま
         self.assertIn("[[1,2],[3,4]]", q)
 
+    def test_other_notations_are_masked_too(self):
+        # 後ろの段が行列として読む書き方（スラッシュ・MATLAB 風）で決め直しても伏せる（r23）
+        hist = _h(("A = [[1,2],[3,4]] の行列式は？", "-2"))
+        for new in ["じゃあ A = 2 0 / 0 3 だったら？", "じゃあ A=[2 0;0 3] だったら？"]:
+            q, _, _ = self._rw({"use": [1]}, text=new, hist=hist)
+            self.assertIn("（決め直す前の行列）", q, new)
+            self.assertNotIn("[[1,2],[3,4]]", q, new)
+
+    def test_masked_message_with_the_student_result_is_not_joined(self):
+        # 伏せた発言の「-2 になった」は、新しい A についての主張に読める（r23）
+        hist = _h(("A=[[1,2],[3,4]] の行列式を計算したら -2 になった。合ってる？", "はい"))
+        q, info, _ = self._rw({"use": [1]}, text="じゃあ A=[[2,0],[0,3]] だったら？", hist=hist)
+        self.assertIsNone(q)
+        self.assertEqual(info["redefined"], 1)
+
+    def test_choice_ids_are_not_offered(self):
+        hist = _h(("A = [[1,2],[3,4]] の行列式は？", "-2"), ("more_detail", "…"), ("op:det", "…"))
+        _, items = FU._listing(hist)
+        self.assertEqual(items, ["A = [[1,2],[3,4]] の行列式は？"])
+
+    def test_check_question_join_is_offered_as_joined(self):
+        # 確かめの問題につないだ発言は、つないだ形で候補に出す（「5 で合ってる？」が元の問題への答えに読まれない：r23）
+        joined = "5 で合ってる？" + FU.SEP_CQ + "B = [[3,1],[1,2]] の行列式を求めてください。"
+        hist = _h(("A = [[1,2],[3,4]] の行列式は？", "-2")) + [{"role": "user", "text": "5 で合ってる？", "asked": joined},
+                                                            {"role": "assistant", "text": "はい"}]
+        _, items = FU._listing(hist)
+        self.assertEqual(items[1], joined)
+
     def test_too_long(self):
         hist = _h(("A = " + "[[1,2],[3,4]] " * 15 + "の逆行列", "…"), ("B = " + "[[5,6],[7,8]] " * 15 + "の逆行列", "…"),
                   ("C = " + "[[1,1],[1,0]] " * 15 + "の逆行列", "…"), ("D = " + "[[2,1],[1,1]] " * 15 + "の逆行列", "…"),
@@ -201,6 +229,8 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(FU.strip_lead("（「固有値とは？」として答えます）\n\n本文"), "本文")
         self.assertEqual(FU.strip_lead("（確かめの問題への答えとして答えます）\n\n本文"), "本文")
         self.assertEqual(FU.strip_lead("答えは 3 です。"), "答えは 3 です。")
+        long = _j("なんで？", "x" * 110 + " $A=[[1,2],[3,4]]$ の行列式")
+        self.assertEqual(FU.lead_line(long).count("$") % 2, 0)  # 数式の途中で切らない
 
 
 class RewriteInTurnTests(unittest.TestCase):

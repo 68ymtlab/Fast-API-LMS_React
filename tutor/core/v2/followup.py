@@ -84,9 +84,12 @@ def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tupl
     for h in rows:
         if h["role"] == "user":
             said = _one(h.get("text"))
-            if not said or said == "[matrix]":
+            if not said or said == "[matrix]" or _CHOICE_ID.fullmatch(said):  # 選択肢の id（more_detail、op:det …）
                 continue
-            items.append(str(h.get("text")).strip())
+            asked = str(h.get("asked") or "")
+            # 確かめの問題につないだ発言は、つないだ形で（「5 で合ってる？」が元の問題への答えに読まれないように：r23）。
+            # 確かめの問題の文はコードが作ったもので、古い行列の心配は無い
+            items.append(asked.strip() if SEP_CQ in asked else str(h.get("text")).strip())
             lines.append(f"[{len(items)}] 学生: {said}")
         else:
             body = _one(h.get("text"))[:300]
@@ -135,7 +138,11 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         masked = [_mask_redefined(p, parts[k + 1:] + [text]) for k, p in enumerate(parts)]
         if masked != parts:
             info["redefined"] = sum(a != b for a, b in zip(masked, parts, strict=True))
-        parts = masked
+        # 伏せた発言に学生の結果（「-2 になった」）があれば、その発言はつながない。伏せたあとは、その結果が新しい行列についての
+        # ものに読める（r23）
+        parts = [m for m, p in zip(masked, parts, strict=True) if m == p or not _WORK.search(m)]
+        if not parts:
+            return None
     q = text.strip() + SEP + "\n".join(parts)
     if len(q) > MAX_OUT:
         info["rejected"] = "too_long"
@@ -146,16 +153,31 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
 _EXAMPLE = re.compile(r"[（(][^（）()\n]*例\s*[:：][^\n]*?[）)](?=。|\n|$)|例\s*[:：][^。\n]*")
 _CALL = re.compile(r"^[^\n。]*ましょう。\s*")  # 「同じ手順で解いてみましょう。」（「解いて」で振り分けが連立方程式になる：r22）
 _ANSWERISH = re.compile(r"合って|あって|正し|ですか|でしょうか|でいい|で大丈夫|でOK|かな|答えは|になった|になりました")
-_NAMED = re.compile(r"(?<![A-Za-z])([A-Z])\s*(?:=|＝)\s*(\[\[.*?\]\]|\\begin\{[pbv]?matrix\}.*?\\end\{[pbv]?matrix\})", re.DOTALL)
+_WORK = re.compile(r"(?:に|と)(?:なった|なりました)|(?:計算し|求め|解い|出し|やっ)(?:たら|た結果|たところ)|(?:が|と)出た|でした")
+_CHOICE_ID = re.compile(r"[a-z][a-z0-9]*(?:[_:][\w.\-]+)+")  # more_detail・op:det など（「_」か「:」を含む）
 
 
 def _cq_body(check_q: str) -> str:
     return _CALL.sub("", _EXAMPLE.sub("", check_q).strip()).strip()
 
 
+def _found(text: str) -> list:
+    """名前つきの行列（後ろの段が行列として読むのと同じ calc.parse_text.scan で読む：r23）。"""
+    try:
+        from calc.parse_text import scan
+
+        return [m for m in scan(text or "").matrices if m.name]
+    except Exception:  # noqa: BLE001 - 読めなければ、伏せない
+        return []
+
+
+def _key(rows) -> str:
+    return "|".join(",".join(re.sub(r"\s+", "", str(x)).replace("−", "-") for x in r) for r in rows)
+
+
 def _named(text: str) -> dict[str, str]:
-    """発言の中の名前つきの行列（名前 → 空白を除いた中身）。"""
-    return {n: re.sub(r"\s+", "", b) for n, b in _NAMED.findall(text or "")}
+    """発言の中の名前つきの行列（名前 → 中身）。"""
+    return {m.name: _key(m.matrix) for m in _found(text)}
 
 
 _OLD = "（決め直す前の行列）"
@@ -167,7 +189,9 @@ def _mask_redefined(part: str, later: list[str]) -> str:
     gone = {n for t in later for n, b in _named(t).items() if n in mine and mine[n] != b}
     if not gone:
         return part
-    return _NAMED.sub(lambda m: f"{m.group(1)} = {_OLD}" if m.group(1) in gone else m.group(0), part)
+    for m in sorted((m for m in _found(part) if m.name in gone), key=lambda m: m.start, reverse=True):
+        part = part[:m.start] + _OLD + part[m.end:]
+    return part
 
 
 _LEAD = re.compile(r"^（(?:(?:前の)?「.*?」(?:の続き)?|確かめの問題への答え)として答えます）\s*", re.DOTALL)
@@ -186,5 +210,8 @@ def lead_line(question: str, check: bool = False) -> str:
         return f"（「{question}」として答えます）"
     prev = " ／ ".join(_one(x) for x in question.split(SEP, 1)[1].split("\n") if x.strip())
     if len(prev) > 120:
-        prev = prev[:120] + "…"
+        prev = prev[:120]
+        if prev.count("$") % 2:  # 数式の途中で切らない
+            prev = prev[:prev.rfind("$")]
+        prev = prev.rstrip() + "…"
     return f"（前の「{prev}」の続きとして答えます）"
