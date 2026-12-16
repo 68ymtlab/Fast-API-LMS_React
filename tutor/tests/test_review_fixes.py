@@ -288,29 +288,32 @@ class PointAsPreimageTests(unittest.TestCase):
         self.assertIs(plan.point_as_preimage(c, "行列 [[2,1],[1,3]] で (4,1) に移る点は？"), c)
 
 
-class PreimageMatchRuleTests(unittest.TestCase):
-    """移したあとの点として計算し直した計算は、確かめのモデルが「別の量」としても、問いに座標と言い回しがあれば答えに使う。"""
+class PreimageMatchFollowsJudgeTests(unittest.TestCase):
+    """移したあとの点として計算し直した計算も、判定の結果どおりに使う（判定の「別の量」を言い回しで上書きする決まりは外した）。"""
 
     class _Judge:
+        def __init__(self, same):
+            self.same = same
+
         def json(self, *a, **k):
             return {"checks": [{"asked": "(2,3,5) に移る点", "calc": 1, "computed": "像が (2, 3, 5) になる元の点",
-                                "skipped": False, "same": False, "part": False}]}
+                                "skipped": False, "same": self.same, "part": False}]}
 
-    def run_match(self, ask, converted=True):
+    def run_match(self, ask, same):
         from v2 import calc_tools as CTL
         from v2 import plan
         c = {"tool": "transform", "args": {"sequence": [], "point": None, "points": None,
                                            "matrix": [[1, 0], [0, 1], [1, 1]], "preimage": [2, 3, 5]}}
-        d = {**c, "result": CTL.run(c), **({"point_as_preimage": True} if converted else {})}
-        return plan.match(self._Judge(), ask, [{"text": ask, "kind": "compute"}], [d])["answers"]
+        d = {**c, "result": CTL.run(c), "point_as_preimage": True}
+        return plan.match(self._Judge(same), ask, [{"text": ask, "kind": "compute"}], [d])["answers"]
 
-    def test_used_when_converted(self):
-        self.assertEqual(self.run_match("A = [[1,0],[0,1],[1,1]]、A の表す 1 次変換で (2,3,5) に移る点"), [1])
+    def test_judged_same_is_used(self):
+        self.assertEqual(self.run_match("A = [[1,0],[0,1],[1,1]]、A の表す 1 次変換で (2,3,5) に移る点", True), [1])
 
-    def test_not_used_without_conversion_or_other_point(self):
-        self.assertEqual(self.run_match("A の表す 1 次変換で (2,3,5) に移る点", converted=False), [0])
-        self.assertEqual(self.run_match("A の表す 1 次変換で (2,3,4) に移る点"), [0])
-        self.assertEqual(self.run_match("点 (2,3,5) の像"), [0])
+    def test_judged_other_is_not_overridden(self):
+        self.assertEqual(self.run_match("A = [[1,0],[0,1],[1,1]]、A の表す 1 次変換で (2,3,5) に移る点", False), [0])
+        self.assertEqual(self.run_match("f で変換した点を g で変換すると (2,3,5) になる点", False), [0])
+        self.assertEqual(self.run_match("A^{-1} で (2,3,5) に移る点", False), [0])
 
 
 if __name__ == "__main__":

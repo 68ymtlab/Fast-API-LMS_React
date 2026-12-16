@@ -426,21 +426,9 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
         if ans[k] == 0 and isinstance(n, int) and 1 <= n <= len(done) and c.get("skipped") is not True and entry_of(a["text"], done[n - 1]):
             ans[k] = n
             checks[k] = {**c, "entry": True}
-    # 移したあとの点として計算し直した計算（point_as_preimage：行列の形と「〜に移る点」の言い回しの両方で決めた）は、問いに
-    # その点の座標と言い回しがあれば答えとして使う（判定が、自分で「像が (2, 3, 5) になる元の点」と書きながら
-    # 「(2,3,5) に移る点」と別の量とした：2026-12-16、「A = [[…]]、A の表す 1 次変換で (2,3,5) に移る点は？」の 8 回中 6 回）
-    # 同じ座標の計算が 2 つ以上ある（別の行列で同じ点に移る点を求めた）ときは、どちらの問いか座標だけでは決まらないので使わない。
-    # 判定がその計算を「求めた変換をしていない」（skipped）としたときも使わない（push 前の Codex のレビュー）
-    for k, a in enumerate(comp):
-        if ans[k] == 0:
-            js = [j for j, d in enumerate(done) if d.get("point_as_preimage") and asks_preimage_of(a["text"], d)
-                  # 行列 1 つだけの計算を、行列 1 つで移すとはっきり言う問いにだけ当てる（合成・回転などの問いに行列だけの計算を当てない）
-                  # 計画が短く言い直した問いの文だけでなく、質問の全文も見る（言い直しで 2 つ目の変換が落ちることがある）
-                  and _single_matrix_calc(d) and _plainly_one_move(a["text"]) and _plainly_one_move(question)]
-            c = checks[k] if k < len(checks) else {}
-            if len(js) == 1 and not (c.get("calc") == js[0] + 1 and c.get("skipped") is True) and js[0] + 1 not in ans:
-                ans[k] = js[0] + 1
-                checks[k] = {**c, "preimage_rule": True}
+    # 移したあとの点として計算し直した計算（point_as_preimage）も、ほかの計算と同じく判定にまかせる。
+    # 判定の「別の量」を言い回しの決まりで上書きする作りは外した（2026-12-16：合成の変換などを言い回しで見分けきれず、
+    # Opus のレビュー 5 回で毎回取りこぼしが出た。取りこぼすと、行列 1 つの計算を合成の問いの確かめた答えとして出す）
     # 問いが求めた変換・操作をしていない計算（回転したあとの式を聞かれて、回転前の式の標準形）。説明の問いがあっても出さない
     skipped = sorted({int(c["calc"]) for c in checks if c.get("skipped") is True and isinstance(c.get("calc"), int)
                       and int(c["calc"]) not in ans})
@@ -451,64 +439,6 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
                     and c.get("same") is not True and c.get("part") is not True and c.get("skipped") is not True}
                    - set(ans) - set(skipped))
     return {"answers": ans, "checks": checks, "skipped": skipped, "other": other}
-
-
-# この決まりは、判定がした「別の量」の判断を上書きする。だから使うのは、行列 1 つで移すとはっきり分かる問いだけにする。
-# 言い回しの決め打ちで「2 回目の変換」を見分けると、直すたびに取りこぼしが出た（Opus のレビュー 3 回）。
-# 拾いすぎ（変換 1 回の問いで使わない）は、この決まりを入れる前の動き（判定まかせ）に戻るだけで、誤った答えを確かめたものとして出さない。
-# 取りこぼし（合成の問いに行列 1 つの計算を当てる）は、誤った答えを確かめたものとして出す。なので拾いすぎの側に倒す。
-_OTHER_MOVE = re.compile(
-    r"回転|回す|回し|回る|回っ|まわ|対称|反転|折り返|鏡映|入れ替|入れかえ|入れ換|交換|逆向き|拡大(?!係数)|縮小|縮め|伸ば|\d+倍|倍に"
-    r"|射影|投影|せん断|ずら|平行移動|移動|足す|足し|加え|引く|動か|符号|座標を0|合成|施|∘|○|順に"
-    r"|つの(?:1次|線形|一次)?変換|変換を\d|全体で|最終的に.{0,8}?(?:移|なる)"
-    r"|続け|続い|さらに|それから|してから|もう一度|もう1度|\d+回|二回|何回"
-    r"|(?:あと|後)(?:で|に|、|,)?[^点。]{0,12}?(?:移|かけ|掛け|作用)")
-# 移す動作の言葉。2 回出たら 2 回の変換（「A で移した点を写像 g で移す」）。名前の数え方の穴に頼らない型
-_MOVE_VERB = re.compile(r"移[しすさせっ]|移る|移り|写[しすさ]|写る|うつ[しすさる]")
-# 文の頭のつなぎの言葉（小問の「さらに、」「次に、」）は変換のことではない
-_LEAD = re.compile(r"^(?:さらに|次に|それから|また|では|じゃあ)[、,]?")
-# 行列・写像の名前の候補：大文字 1 文字（後ろの _1・1（A₁ は A1 になる）・' も名前のうち）と f・g・h（同じく添字つき）。
-# 外すもの：指数や集合の字（A^T、R^2、R2 から R3）、座標つきの点（Q(2,3,5)）。「Bx」の B は数える（行列とベクトルの積）
-_SUFFIX = r"(?:_\{?\d+\}?|'|\d+)?"
-_CAP = re.compile(r"(?<![A-Za-z^{\\])((?!R\d)[A-Z]" + _SUFFIX + r")(?![A-Z^\d])(?!\(\s*[-\d])")
-_FUNC = re.compile(r"(?<![A-Za-z\\])([fgh]" + _SUFFIX + r")(?![A-Za-z\d])")
-
-
-def _single_matrix_calc(d: dict) -> bool:
-    """計算が、行列 1 つだけの変換（変換の列が空、行列を並べていない）か。"""
-    args = d.get("args") or {}
-    m = args.get("matrix")
-    many = isinstance(m, list) and m and isinstance(m[0], list) and m[0] and isinstance(m[0][0], list)
-    return bool(m) and not many and not args.get("sequence")
-
-
-def _plainly_one_move(text: str) -> bool:
-    """問いが、行列 1 つで移すことだけを言っているとはっきり分かるか（迷えば False）。"""
-    from calc.parse_text import normalize_text, scan
-
-    t = normalize_text(text or "")
-    t = re.sub(r"\\(?:math[a-z]+|boldsymbol|bm)\{([A-Za-z])\}", r"\1", t)   # $\mathbf{A}$ → A
-    flat = _LEAD.sub("", re.sub(r"\s+", "", t))
-    # 行列は 2 列以上のものを数える（点を縦に書いた \begin{pmatrix}2\\3\\5\end{pmatrix} は 1 列）
-    if sum(1 for m in scan(t).matrices if len(m.matrix[0]) > 1) > 1 or _OTHER_MOVE.search(flat) or len(_MOVE_VERB.findall(flat)) >= 2:
-        return False
-    if re.search(r"(?<![A-Za-z\\])[A-Z]{2}(?![A-Za-z])", flat) or re.search(r"[\u0370-\u03bf\u03c1-\u03ff]", flat):
-        return False   # 行列の積（BA）、ギリシャ文字（ψ・φ の写像。λ は固有値で、この問いには出ない）
-    # 数えない名前：E・O（単位・零行列）、点の名前（「点 P」）、1 次変換・写像そのものの名前（「1 次変換 T」「1 次変換を f とする」）。
-    # 「移した点を P で移す」の P は「点」の直後ではないので数える（行列の名前に P・Q はよく使う：Opus のレビュー）
-    skip = {"E", "O"} | set(re.findall(r"点([A-Z]" + _SUFFIX + ")", flat)) \
-        | set(re.findall(r"(?:変換|写像)を?([A-Za-z]" + _SUFFIX + r")(?![A-Za-z])", flat))
-    return len((set(_CAP.findall(flat)) | set(_FUNC.findall(flat))) - skip) <= 1
-
-
-def asks_preimage_of(ask: str, d: dict) -> bool:
-    """問いが、計算の preimage の点を「移したあとの点」として書いているか（「(2,3,5) に移る点」「像が (2,3,5)」）。"""
-    pre = (d.get("args") or {}).get("preimage")
-    if not isinstance(pre, list) or not pre:
-        return False
-    flat = _flat(ask)
-    pt = r"[(（]" + r"[,，]".join(re.escape(_flat(str(x))) for x in pre) + r"[)）]"
-    return bool(re.search(pt, flat)) and bool(_AFTER_RE.search(flat))
 
 
 _ENTRY = re.compile(r"[(（]\s*(\d)\s*[,，]\s*(\d)\s*[)）]\s*成分")
