@@ -376,6 +376,50 @@ export function matrixLatex(m: V2Matrix): string {
 	return `${name} = \\begin{pmatrix}${body}\\end{pmatrix}`;
 }
 
+// 質問の文に書き込む行列「A = [[1,0],[0,1],[1,1]]」（チューターは文の中の [[...]] を行列として読む）
+export function matrixText(m: V2Matrix): string {
+	const body = (m.rows ?? []).map((r) => `[${r.join(",")}]`).join(",");
+	return `${m.name || "A"} = [${body}]`;
+}
+
+// 文の中の行列 [[1,0],[0,1]]（前に「A =」が付いていてもよい）
+const INLINE_MATRIX_RE =
+	/(?:([A-Za-z][A-Za-z0-9]{0,3})\s*=\s*)?\[\s*\[[^[\]$]*\](?:\s*,\s*\[[^[\]$]*\])*\s*\]/g;
+
+export function hasInlineMatrix(text: string): boolean {
+	return new RegExp(INLINE_MATRIX_RE.source).test(String(text ?? ""));
+}
+
+function cellTex(x: string): string {
+	const t = x.trim().replace(/[−–]/g, "-");
+	const f = t.match(/^(-?)(\d+)\/(\d+)$/);
+	return f ? `${f[1]}\\frac{${f[2]}}{${f[3]}}` : t;
+}
+
+// 表示用：文の中の [[...]] を行列の数式 $A = \begin{pmatrix}…\end{pmatrix}$ にする（送る文は変えない）。
+// 文にもともと $ があるときは変えない（数式の中に数式を入れない）
+export function inlineMatrixMath(text: string): string {
+	const src = String(text ?? "");
+	if (src.includes("$")) return src;
+	return src.replace(INLINE_MATRIX_RE, (whole, name: string | undefined) => {
+		const rows = [
+			...whole.slice(whole.indexOf("[")).matchAll(/\[([^[\]]*)\]/g),
+		].map((r) => r[1].split(","));
+		if (!rows.length || rows.some((r) => r.some((x) => !x.trim())))
+			return whole;
+		const body = rows.map((r) => r.map(cellTex).join(" & ")).join(" \\\\ ");
+		return `$${name ? `${name} = ` : ""}\\begin{pmatrix}${body}\\end{pmatrix}$`;
+	});
+}
+
+// 入力欄を開いたときの行列の名前：質問の文でまだ使っていない A, B, C, …
+export function nextMatrixName(text: string): string {
+	const used = new Set(
+		[...String(text ?? "").matchAll(/([A-Z])\s*=\s*\[\s*\[/g)].map((m) => m[1]),
+	);
+	return "ABCDEFGHPQRSTUVWXYZ".split("").find((c) => !used.has(c)) ?? "A";
+}
+
 // マスに書ける値：整数・小数・分数（1/2）・文字（a, 2a, λ）
 export const MATRIX_CELL_RE =
 	/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:\/\d+(?:\.\d+)?)?$|^[-+]?(?:\d+(?:\.\d+)?)?[a-zA-Zα-ωλθ][a-zA-Z0-9]*(?:\/\d+)?$/;

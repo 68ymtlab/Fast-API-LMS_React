@@ -8,10 +8,14 @@ import {
 	citationLabel,
 	citationQuery,
 	figHideKey,
+	hasInlineMatrix,
+	inlineMatrixMath,
 	isAuxFig,
 	isTemplateFig,
 	isValidCell,
 	matrixLatex,
+	matrixText,
+	nextMatrixName,
 	normalizeCell,
 	parseMatrixPaste,
 	pickAuxFig,
@@ -319,4 +323,37 @@ test("教科書の原文の引用は、教科書ページと同じく数式の M
 	);
 	// 閉じていない ** の段落は記号を外す。閉じている段落はそのまま
 	assert.equal(bookMd("**例.\n\n**定理** です"), "例.\n\n**定理** です");
+});
+
+// ---- 行列を質問の文に書き込む（入力欄の「質問に入れる」）
+test("matrixText: 入力欄の行列を文に書く形にする", () => {
+	assert.equal(
+		matrixText({ name: "A", rows: [["1", "0"], ["0", "1"], ["1", "1"]], operation: null }),
+		"A = [[1,0],[0,1],[1,1]]",
+	);
+});
+
+test("inlineMatrixMath: 文の中の行列を数式にする（名前つき・分数）", () => {
+	assert.equal(
+		inlineMatrixMath("A = [[1,0],[0,1],[1,1]]、A で (2,3,5) に移る点は？"),
+		"$A = \\begin{pmatrix}1 & 0 \\\\ 0 & 1 \\\\ 1 & 1\\end{pmatrix}$、A で (2,3,5) に移る点は？",
+	);
+	assert.equal(
+		inlineMatrixMath("[[1/2, -3/4],[a, λ]] の行列式"),
+		"$\\begin{pmatrix}\\frac{1}{2} & -\\frac{3}{4} \\\\ a & λ\\end{pmatrix}$ の行列式",
+	);
+});
+
+test("inlineMatrixMath: 行列でないものと、$ を含む文は変えない", () => {
+	assert.equal(inlineMatrixMath("点 (2,3) と [1,2]"), "点 (2,3) と [1,2]");
+	assert.equal(inlineMatrixMath("$A$ = [[1,2],[3,4]]"), "$A$ = [[1,2],[3,4]]");
+	assert.equal(inlineMatrixMath("[[1,,2]]"), "[[1,,2]]");
+	assert.equal(hasInlineMatrix("A = [[1,2],[3,4]]"), true);
+	assert.equal(hasInlineMatrix("(1,2) と [3,4]"), false);
+});
+
+test("nextMatrixName: 文で使っていない名前", () => {
+	assert.equal(nextMatrixName(""), "A");
+	assert.equal(nextMatrixName("A = [[1,2],[3,4]]、"), "B");
+	assert.equal(nextMatrixName("A = [[1]]、B = [[2]]、"), "C");
 });

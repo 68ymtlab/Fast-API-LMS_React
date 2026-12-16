@@ -1,9 +1,11 @@
 """計算の経路（設計書 5章・テンプレート B）：抽出 → 検証 → 確認 or 入力依頼 → sympy → 説明 → 検証 → 確認問題。"""
 from __future__ import annotations
 
+import re
+
 from calc.extract_check import validate_extraction, vote
 from calc.extract_llm import extract_problem
-from calc.parse_text import detect_operation, is_number, normalize_entry, scan, try_parse
+from calc.parse_text import detect_operation, detect_operations, is_number, normalize_entry, scan, try_parse
 from calc.schema import CalcResult, ExtractedProblem
 from llm_errors import LLMDownAbort
 
@@ -140,6 +142,28 @@ def confirm(ctx, ok: bool) -> dict:
 
 def _grid_rows(rows) -> list[list[str]]:
     return [[normalize_entry(str(x)) for x in row] for row in rows]
+
+
+def grid_into_text(matrix: dict, text: str, pending: dict | None = None) -> str | None:
+    """行列の入力欄の行列と一緒に、操作 1 つだけでない質問の文が来たら、行列を文の頭に書き込んだ質問にする
+    （「A = [[1,0],[0,1],[1,1]] とする。A で (2,3,5) に移る点は？」）。文の中の行列は、ふつうの質問と同じ経路で読める。
+    入力欄の行列だけで答える経路（from_grid）は、操作 1 つ（「逆行列」「A の行列式は？」）しか見ないので、
+    「A で (2,3,5) に移る点は？」に「積を求める 2 つ目の行列がありません」と答えていた（2026-12-16）。
+    書き込まないとき（操作を選んだ・入力待ちへの返事・文が無い・操作 1 つだけの短い文）は None。"""
+    text = (text or "").strip()
+    if not text or matrix.get("operation"):
+        return None
+    if (pending or {}).get("type") in ("request_input", "confirm_matrix", "choose_operation"):
+        return None
+    flat = re.sub(r"\s+", "", text)
+    if len(detect_operations(text)) == 1 and len(flat) <= 20 and not re.search(r"[0-9０-９(（\[]", flat):
+        return None
+    rows = _grid_rows(matrix.get("rows") or [])
+    if not rows or not rows[0]:
+        return None
+    name = (matrix.get("name") or "A").strip() or "A"
+    body = ",".join("[" + ",".join(x or "0" for x in r) + "]" for r in rows)  # 空のマスは 0（画面と同じ）
+    return f"{name} = [{body}] とする。{text}"
 
 
 def from_grid(ctx, matrix: dict, text: str) -> dict:
