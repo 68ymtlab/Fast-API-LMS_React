@@ -125,6 +125,37 @@ class PartialSolutionInTheAnswerTests(unittest.TestCase):
         self.assertIn("学生の答えの確かめ", seen["qa_compose"][0])   # 使い方の決まりも届く
         self.assertIn("t = 0", resp["debug"]["qa"]["partial_solution"])
 
+    def test_rewritten_follow_up_is_judged_on_the_student_words(self):
+        """会話の途中で書き直した発言でも、学生の答えの確かめは学生の発言そのもので判定する（r17：書き直しが「〜を満たす解として」
+        と言いかえると、解を 1 つ求める問いに見えて注記が出なくなった）。"""
+        hist = [{"role": "user", "text": "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を解いて"},
+                {"role": "assistant", "kind": "answer", "text": "解は無数にあります。"}]
+        said = "x=5, y=-2, z=0 になった。これで答えになってる？"
+        rewritten = "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 を満たす解として x=5, y=-2, z=0 になった。これで答えになっていますか？"
+        plan = {"asks": [{"text": "x=5, y=-2, z=0 がこの連立方程式の答えか", "kind": "yesno"}],
+                "calcs": [{"tool": "linear_system", "args": {"equations": EQS, "operation": "solve", "method": "row_reduction"}}]}
+        self.assertEqual(SAN.partial_solution_note(rewritten, [TOOL]), "")  # 書き直した文で判定すると出ない
+        seen = {}
+
+        def answers(llm, task, system, user, **kw):
+            seen.setdefault(task, (system, user))
+            return {"answers": [{"id": "Q1", "answer": "BBB です。", "cite": ["Q1-2"], "calc": False, "silent": False}]}
+
+        def compose(llm, task, system, user, **kw):
+            seen.setdefault(task, (system, user))
+            return "解の 1 つではありますが、それだけでは答えになっていません。"
+
+        llm = FakeLLM(plan=json.dumps(plan, ensure_ascii=False), classify=classify_json(goal="procedure", search_query="テスト"),
+                      answerable=_aj("full"), qa_subs=json.dumps({"subs": [{"ask": 1, "q": "小問1"}]}, ensure_ascii=False),
+                      followup=json.dumps({"standalone": rewritten}, ensure_ascii=False),
+                      concept_terms='{"terms": []}', **{"*": "{}"})
+        with mock.patch.dict(os.environ, {"TUTOR_FOLLOWUP": "1"}), \
+                mock.patch("v2.thinkcall.json_obj", side_effect=answers), mock.patch("v2.thinkcall.text", side_effect=compose):
+            resp, _ = T.handle_turn({"history": hist}, {"text": said, "prefs": {"inline_figures": False}}, deps(llm, Searcher()))
+        self.assertEqual(resp["debug"]["followup"]["to"], rewritten)
+        self.assertIn("t = 0", resp["debug"]["qa"]["partial_solution"])
+        self.assertIn("答えとしては不完全", seen["qa_compose"][1])
+
 
 if __name__ == "__main__":
     unittest.main()

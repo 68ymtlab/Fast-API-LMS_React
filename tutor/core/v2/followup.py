@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 
 MAX_LEN = 40  # これより長い発言は、それだけで読める質問として扱う
 _MARK = re.compile(
@@ -38,7 +39,8 @@ SYSTEM = (
     "- 「じゃあ〜なら？」「〜だったら？」のように条件だけを変えた発言は、前と同じものを求める質問にする"
     "（前に逆行列を求めていたなら、新しい条件での逆行列を求める）。\n"
     "- チューターが前に出した結果を使う質問（「その逆行列で」「さっきの BA の行列式」）では、それが何の結果か"
-    "（例：前の問題の行列 A = （成分） の逆行列）を書く。チューターの答えに書かれた値を写すときは、何の結果かも一緒に書く。\n"
+    "（例：前の問題の行列 A = （成分） の逆行列）を書く。チューターの答えに書かれた値（結果の行列・数・一般解）は写さない。"
+    "システムがもう一度計算するので、何の結果かを書けばよい。\n"
     "- 学生が自分について言ったこと（わかったところ、勘違い、自分の答えや計算）は落とさずに残す。"
     "自分の考えや思い込みを言っただけの発言でも、前の問題の続きなら、その問題の式や行列を書き込む。"
     "学生の発言にある数・式は、すべて残す。\n"
@@ -59,12 +61,13 @@ def _short_only() -> bool:
     return os.environ.get("TUTOR_FOLLOWUP", "1") == "short"
 
 
-def needs(text: str, history: list[dict] | None) -> bool:
-    """書き直しにかけるか。前のやりとりがある発言はすべて（TUTOR_FOLLOWUP=short なら、短く前を指す言葉がある発言だけ）。"""
+def needs(text: str, history: list[dict] | None, short_only: bool = False) -> bool:
+    """書き直しにかけるか。前のやりとりがある発言はすべて（TUTOR_FOLLOWUP=short か short_only なら、短く前を指す言葉がある
+    発言だけ。turn は確かめの問題を出して答えを待っているあいだ short_only にする：書き直しは確かめの問題を知らない）。"""
     if not history or not any(h.get("role") == "user" for h in history):
         return False
     t = (text or "").strip()
-    if _short_only():
+    if short_only or _short_only():
         return 0 < len(t) <= MAX_LEN and bool(_MARK.search(t))
     return len(t) > 0
 
@@ -86,47 +89,120 @@ def _history_text(history: list[dict], turns: int = TURNS) -> str:
     return "\n".join(out)
 
 
-_FW = str.maketrans("０１２３４５６７８９．", "0123456789.")
-_NUM = re.compile(r"\d+(?:\.\d+)?")
+def _student_side(history: list[dict], turns: int = TURNS) -> str:
+    """前のやりとりのうち学生の側（学生の発言と、前に書き直して確かめを通した質問）。チューターの答えの文は入れない：
+    チューターの文の値（確かめていない値、教科書の例の値）を書き直しが写すと、質問に書かれた数として計算の入力になってしまう。"""
+    rows = [h for h in history if h.get("role") in ("user", "assistant")][-2 * turns:]
+    return "\n".join(str(h.get(k) or "") for h in rows if h.get("role") == "user" for k in ("text", "asked"))
+
+
+_MINUS = str.maketrans({"−": "-", "‐": "-", "‑": "-", "–": "-", "—": "-"})
+_TEX_MAT = re.compile(r"\\begin\{[pbvB]?matrix\}(.*?)\\end\{[pbvB]?matrix\}", re.DOTALL)
+_TEX_FRAC = re.compile(r"\\d?frac\{([^{}]*)\}\{([^{}]*)\}")
+
+
+def _tex_mat(m: re.Match) -> str:
+    rows = [r for r in re.split(r"\\\\", m.group(1)) if r.strip()]
+    return "[" + ",".join("[" + ",".join(c.strip() for c in r.split("&")) + "]" for r in rows) + "]"
+
+
+def _norm(text: str) -> str:
+    """比べるための形：NFKC（全角・上付きの数字）、負の号を -、LaTeX の行列を [[…]]、\\frac を a/b、空白を取る。"""
+    t = unicodedata.normalize("NFKC", text or "").translate(_MINUS)
+    t = _TEX_FRAC.sub(r"\1/\2", t)
+    t = _TEX_MAT.sub(_tex_mat, t)
+    return re.sub(r"\s+", "", t)
+
+
+_NUM = re.compile(r"(?<![\d.])-?\d+(?:\.\d+)?")
+_MAT = re.compile(r"\[\[[^\[\]]*\](?:,\[[^\[\]]*\])*\]")
+_ROW = re.compile(r"\[([^\[\]]*)\]")
+_TUPLE = re.compile(r"\((-?\d+(?:\.\d+)?(?:/\d+)?(?:,-?\d+(?:\.\d+)?(?:/\d+)?)+)\)")
+_EQ = re.compile(r"(?<![0-9A-Za-z.+\-_])((?:[-+]?\d*(?:\.\d+)?[a-z](?:_?\d)?){1,8})=(-?\d+(?:\.\d+)?)(?![\d.a-zA-Z])")
+
+
+_INV = re.compile(r"(?<=[A-Z)\]])\^?\{?-1\}?(?![\d.])")  # 逆行列の -1（A⁻¹ は NFKC で A-1、A^{-1}）。数ではない
+
+
+def _nums(nt: str) -> list[str]:
+    """_norm した文の、符号付きの数（−2 と 2 は別の数）。逆行列の −1 は数えない。"""
+    return _NUM.findall(_INV.sub("", nt))
 
 
 def _numbers(text: str) -> list[str]:
-    return _NUM.findall((text or "").translate(_FW))
+    return _nums(_norm(text))
 
 
-def check(text: str, q: str, history_text: str) -> str:
+def check(text: str, q: str, history: list[dict]) -> str:
     """書き直しを使ってよいか。だめなら理由（空なら使ってよい）。
-    学生の発言の数はすべて書き直しに残り、書き直しの数はすべて発言か前のやりとりにあること（計算に使う数は質問の数から
-    確かめているので、書き直しが数を作ると、その確かめをすり抜ける）。"""
+    書き直しの文はそのまま質問になり、計算の入力が「質問にある数か」の確かめはこの文と照らす。なので、書き直しの数・行列・点・式は
+    学生が書いたもの（今の発言か、前の学生の発言）と同じでなければならない（数の集まりだけ比べると、符号の入れかえ・行列の
+    並べかえ・転置が通る：r17 の指摘）。学生の発言の数は、すべて書き直しに残る。"""
+    said = _norm(text)
+    side = _norm(_student_side(history)) + "\n" + said
     got = _numbers(q)
     lost = [n for n in dict.fromkeys(_numbers(text)) if n not in got]
     if lost:
         return f"lost_numbers:{lost[:5]}"
-    seen = set(_numbers(text)) | set(_numbers(history_text))
+    seen = set(_nums(side))
     new = [n for n in dict.fromkeys(got) if n not in seen]
     if new:
         return f"new_numbers:{new[:5]}"
-    clash = _name_clash(q)
+    nq = _norm(q)
+    for m in _MAT.findall(nq):
+        if m in side:
+            continue
+        # 学生が一部を書きかえた行列（「3行目を[3,6,1,5]にしたら」）：どの行も学生が書いた行で、書きかえた行は今の発言にある
+        rows = ["[" + r + "]" for r in _ROW.findall(m[1:-1])]
+        if not (all(r in side for r in rows) and any(r in said for r in rows)):
+            return f"matrix_not_from_student:{m[:60]}"
+    for t in _TUPLE.findall(nq):
+        if "(" + t + ")" not in side:
+            return f"tuple_not_from_student:{t[:40]}"
+    side_eqs = _EQ.findall(side)
+    said_nums = set(_nums(said))
+    for lhs, rhs in _EQ.findall(nq):
+        if (lhs, rhs) in side_eqs:
+            continue
+        # 右辺だけを学生が今の発言で変えた式（「右辺の7を8にしたら」）
+        if any(lhs == l2 for l2, _ in side_eqs) and rhs in said_nums:
+            continue
+        return f"equation_not_from_student:{lhs}={rhs}"
+    # 行列の累乗（A² は NFKC で A2）。−1（逆行列）は数を足さないので見ない。学生が書いた累乗か、今の発言の数（「2回移したら」）
+    side_pows = {(n, e.strip("{}")) for n, e in _POW.findall(side)}
+    for name, e in _POW.findall(nq):
+        e = e.strip("{}")
+        if e != "-1" and (name, e) not in side_pows and e not in said_nums:
+            return f"power_not_from_student:{name}^{e}"
+    clash = _name_clash(nq)
     if clash:
         return f"name_clash:{clash}"
     return ""
 
 
-_NAMED = re.compile(r"(?<![A-Za-z])([A-Z])\s*=\s*(\[\[[^\]]*\](?:\s*,\s*\[[^\]]*\])*\s*\])")
-_QUAL = re.compile(r"(最初の|はじめの|初めの|前の|元の|もとの|新しい|今の|別の)\s*(?:行列\s*)?$")
+_POW = re.compile(r"(?<![A-Za-z])([A-Z])\^?(\{-?\d+\}|-?\d+)(?![\d.,\]])")
 
 
-def _name_clash(q: str) -> str:
-    """同じ名前（呼び分けの言葉も同じ）に、違う行列を 2 つ書いていればその名前（会話の評価 m023：書き直しが新しい A と
-    最初の問題の A を両方「A = …」と書き、答えの段が古い A を使った）。"""
-    seen: dict[tuple[str, str], str] = {}
-    for m in _NAMED.finditer(q):
-        qual = _QUAL.search(q[max(0, m.start() - 12):m.start()])
-        key = ((qual.group(1) if qual else ""), m.group(1))
-        body = re.sub(r"\s+", "", m.group(2)).replace("−", "-")
-        if key in seen and seen[key] != body:
-            return m.group(1)
-        seen[key] = body
+_NAMED = re.compile(r"(?<![A-Za-z])([A-Z](?:_\d+|')?)=(\[\[[^\[\]]*\](?:,\[[^\[\]]*\])*\])")
+_QUAL = re.compile(r"(最初の|はじめの|初めの|前の|元の|もとの|新しい|今の|別の|次の)[^=\[\]。、,]{0,8}$")
+
+
+def _name_clash(nq: str) -> str:
+    """1 つの名前に違う行列を 2 つ書き、どちらがどれか決まらなければその名前（会話の評価 m023：書き直しが新しい A と
+    最初の問題の A を両方「A = …」と書き、答えの段が古い A を使った）。呼び分けの言葉（最初の・新しい …）が
+    それぞれ違えば決まる。片方にしか付いていない・同じ言葉なら決まらない。nq は _norm した文。"""
+    by_name: dict[str, list[tuple[str, str]]] = {}
+    for m in _NAMED.finditer(nq):
+        qual = _QUAL.search(nq[max(0, m.start() - 16):m.start()])
+        by_name.setdefault(m.group(1), []).append(((qual.group(1) if qual else ""), m.group(2)))
+    for name, items in by_name.items():
+        if len({body for _, body in items}) < 2:
+            continue
+        quals: dict[str, str] = {}
+        for qual, body in items:
+            if not qual or quals.get(qual, body) != body:
+                return name
+            quals[qual] = body
     return ""
 
 
@@ -140,7 +216,7 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None) -> st
         if info is not None:
             info["rejected"] = "empty" if not q else "too_long"
         return None
-    why = check(text, q, hist)
+    why = check(text, q, history)
     if why:
         if info is not None:
             info["rejected"], info["proposed"] = why, q[:MAX_OUT]

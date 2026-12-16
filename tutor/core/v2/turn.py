@@ -168,6 +168,10 @@ class Ctx:
         self.first_ranking: list[str] = []  # 最初の検索の並び（qa の流れが上位の塊を材料に必ず入れる）
         # 聞かれたことだけに答える回答（strict_answer）：本文の [[quote:qa]] の中身（教科書の原文）。返す直前に表示する
         self.quotes: dict = {}
+        # 会話の途中で発言を書き直したとき（followup.py）の、学生の発言そのもの。学生が書いた答え・計算の途中・「計算したら」を
+        # コードで読む判定（次の一手・解の 1 つ・学生の式のなぞり）は、書き直した文ではなくこれを読む（r17：書き直しの言い回しで
+        # 判定が逆になる）
+        self.said: str | None = None
         self._time_lock = threading.Lock()  # 検索を同時に流すので、時間の足し算を 1 つずつにする
 
     def inline_figures(self) -> bool:
@@ -410,6 +414,8 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         ctx.debug["dropped_pending"] = ptype
     st["pending"] = None
     asked = _followup_question(ctx, text)
+    if asked:
+        ctx.said = text
     resp = _route_text(ctx, asked or text)
     if asked and resp.get("text_md") and resp.get("kind") in ("answer", "short"):
         resp["text_md"] = FU.lead_line(asked) + "\n\n" + resp["text_md"]
@@ -420,7 +426,9 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
 def _followup_question(ctx: Ctx, text: str) -> str | None:
     """会話の途中の発言を、前のやりとりから 1 つで読める質問に書き直す（followup.py）。書き直さなければ None。"""
     hist = ctx.state.get("history") or []
-    if not FU.enabled() or not FU.needs(text, hist):
+    # 確かめの問題の答えを待っているあいだは、前の決め方（短く前を指す発言だけ）。「答えは -2 ですか？」のような返事を、
+    # 確かめの問題を知らない書き直しが前の問題への問いにしてしまう（r17）
+    if not FU.enabled() or not FU.needs(text, hist, short_only=_check_active(ctx.state)):
         return None
     info: dict = {}
     try:
@@ -428,9 +436,7 @@ def _followup_question(ctx: Ctx, text: str) -> str | None:
             q = FU.rewrite(ctx.llm, text, hist, info)
     except LLMDownAbort:
         raise
-    except Exception as exc:  # noqa: BLE001 - 書き直せなくても、発言のままで答える
-        if is_llm_unavailable(exc):
-            raise
+    except Exception as exc:  # noqa: BLE001 - 書き直せなくても（応答が遅い・混んでいるときも）、発言のままで答える
         ctx.debug.setdefault("warnings", []).append(f"followup failed: {type(exc).__name__}"[:120])
         return None
     if info:
@@ -518,6 +524,7 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         # 計算になりうる質問は、分解の結果で振り分ける（計算だけ → 計算の回答、説明・はい・いいえの問いもある → 説明に計算を付ける）
         with ctx.timer("m1"):
             plan, exc = PL.take(plan_job)
+        _remark_claims(ctx, plan)
         ctx.debug["plan"] = PL.public(plan)
         if exc is not None:
             ctx.debug.setdefault("warnings", []).append(f"plan failed: {type(exc).__name__}: {exc}"[:200])
@@ -885,6 +892,7 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str, plan_job=Non
     plan = None
     if plan_job is not None:
         plan, pexc = PL.take(plan_job)
+        _remark_claims(ctx, plan)
         ctx.debug["plan"] = PL.public(plan)
         if pexc is not None:
             ctx.debug.setdefault("warnings", []).append(f"plan failed: {type(pexc).__name__}: {pexc}"[:200])
@@ -1251,6 +1259,19 @@ CLAIM_NOTE = ("（次の計算は、学生が質問に書いた式の値を計�
               "その式が問いの答えを求める正しい方法かは確かめていません。方法が正しいかは、教科書の内容とほかの計算で判断してください）")
 
 
+def _remark_claims(ctx: Ctx, plan: dict | None) -> None:
+    """発言を書き直したときは、「学生の式をなぞっただけの計算」の印（PL.restates_claim）を学生の発言そのもので付け直す。
+    計画は書き直した文で印を付けるが、「計算したら」や学生の式は学生の発言にあり、言い回しが変わると印が外れる（r17）。"""
+    if not ctx.said or not plan:
+        return
+    said = CI.normalize_transpose(ctx.said)
+    for d in plan.get("done") or []:
+        try:
+            d["student_claim"] = PL.restates_claim(d, said)
+        except Exception:  # noqa: BLE001 - 読めなければ、計画の印のまま
+            continue
+
+
 def _claim_results(plan: dict | None, plan_job, support: list) -> list:
     """説明の根拠に残した計算のうち、学生の式をなぞって学生の結果を出し直しただけのもの（PL.restates_claim の印）。"""
     if plan_job is None:
@@ -1286,8 +1307,9 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     facts = _tool_facts(tools + support) + (("\n" + CLAIM_NOTE + "\n" + _tool_facts(claims)) if claims else "")
     # 掃き出しの途中で次の一手を聞く問いは、学生がどこまで済ませたかを手順と照らし合わせて、材料の先頭に置く（progress.py。
     # セット A の確かめで、同じ列の残りの一手を飛ばして次の列を案内した）
+    said = CI.normalize_transpose(ctx.said) if ctx.said else wq  # 学生の発言そのもの（書き直していれば元の発言）
     try:
-        next_note = PG.next_step_note(wq, tools + support)
+        next_note = PG.next_step_note(said, tools + support)
     except Exception as exc:  # noqa: BLE001 - 照らし合わせられなくても答えは続ける
         next_note = ""
         ctx.debug.setdefault("warnings", []).append(f"next_step failed: {type(exc).__name__}"[:200])
@@ -1296,7 +1318,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # 解が無数にある連立方程式に、学生が解の 1 つだけを答えとして見せたときは、そう書いて材料の先頭に置く（student_answer.py。
     # セット A の確かめで「はい、解の一つとしては正しいです」と始め、一般解を任意のように書いた）
     try:
-        partial_note = SAN.partial_solution_note(wq, tools + support)
+        partial_note = SAN.partial_solution_note(said, tools + support)
     except Exception as exc:  # noqa: BLE001 - 照らし合わせられなくても答えは続ける
         partial_note = ""
         ctx.debug.setdefault("warnings", []).append(f"partial_solution failed: {type(exc).__name__}"[:200])
@@ -1408,7 +1430,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # 呼び出しは後の確かめ（verify_claims）と同時に走らせる（どちらも文を消すだけ。消す順番と結果は従来と同じになるよう、
     # 下の _checks と最後の消し方で組み立てる）。以前は含意の確かめ（約 5 秒）を待ってから確かめを始めていた
     impl_future = _IMPL_POOL.submit(_qa_impl_call, ctx, impls, sent_text) if impls else None
-    history = "\n".join(h.get("text", "") for h in ctx.state.get("history") or [])
+    history = "\n".join(f"{h.get('text', '')}\n{h.get('asked', '')}" for h in ctx.state.get("history") or [])
     concrete = CTL.has_data(question) or any(a.get("kind") == "compute" for a in asks)
     shown_ids = {c for a in answers for c in a.get("cite") or []}
 
