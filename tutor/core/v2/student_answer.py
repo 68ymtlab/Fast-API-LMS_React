@@ -25,15 +25,16 @@ _ASKS_ANSWER = re.compile(r"答えになって|答えに(?:なる|なり)|これ
 _ASKS_RIGHT = re.compile(r"合って(?:る|い)|あって(?:る|います)")
 _SOLVED = re.compile(r"解いた|解くと|解いて|求めた|計算した|やった")
 # 問題が解の 1 つ（特殊解・条件つきの解）を求めている、または斉次の系の別の問い（固有ベクトル・核・基底）
-_ONE_ASKED = re.compile(r"(?:1|一|ひと)\s*(?:つ|組)(?:の解)?(?:を|だけ)?\s*(?:求め|答え|示|あげ|挙げ|書)|特殊解|のときの解|を満たす解を|"
+_ONE_ASKED = re.compile(r"(?:1|一|ひと)\s*(?:つ|組)(?:の解)?(?:を|だけ)?\s*(?:求め|答え|示|あげ|挙げ|書|見つけ|探)|特殊解|のときの解|を満たす解|"
+                        r"(?:となる|である|になる|となるような)解|一例|解の例|"
                         r"固有|核|基底|部分空間|[Kk]er|零空間")
 # 値の後ろの条件（「z = 0 のとき」「z = 0 とおく」）
 _COND_AFTER = re.compile(r"\s*(?:の\s*)?(?:とき|時|場合|として|とおく|とおいて|と置|なら|とする|とすると)")
 # 値：数（分数・小数）。後ろに式の続き（+ − × ÷ 文字）があれば値ではない
 _VAL = r"([-−]?\s*\d+(?:\.\d+)?(?:\s*/\s*\d+)?)(?!\s*[0-9.+\-−*/^×÷a-zA-Z(（])"
-_FULL = str.maketrans("０１２３４５６７８９－＝，（）．／", "0123456789-=,()./")
+_FULL = str.maketrans("０１２３４５６７８９－＝，（）．／−＋", "0123456789-=,()./-+")
 # 式の区切り（ここから未知数までの間に項があれば、式の一部）
-_DELIM = re.compile(r"[,，、。:：;；\n(（]|[^\x00-\x7f]")
+_DELIM = re.compile(r"[,，、。:：;；\n(（]|[\u3040-\u30ff\u4e00-\u9fff]")   # 区切りの記号と、かな・漢字（− などの記号は含めない）
 
 
 def _num(s: str):
@@ -50,6 +51,8 @@ def student_values(text: str, names: list[str]) -> dict[str, object] | None:
     # (x, y, z) = (7, -2, 0)
     tup = re.compile(r"\(\s*" + r"\s*,\s*".join(map(re.escape, names)) + r"\s*\)\s*=\s*\(([^()]*)\)")
     for m in tup.finditer(t):
+        if re.match(r"\s*(?:[+\-*]|[a-zA-Z]|\()", t[m.end():]):
+            return None   # ベクトルの形の一般解（「(x, y, z) = (5, -2, 0) + t(-5, 3, 1)」）
         parts = [p.strip() for p in re.split(r"[,、]", m.group(1))]
         if len(parts) == len(names):
             for n, p in zip(names, parts):

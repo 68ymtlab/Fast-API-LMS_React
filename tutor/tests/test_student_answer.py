@@ -67,7 +67,12 @@ class PartialSolutionNoteTests(unittest.TestCase):
                   "解が無数にあって、x=5, y=-2, z=0 を見つけた。一般解はどう書く？",
                   SYS + "x=5, y=-2, z=0 を見つけた。次はどうすればいいですか？",
                   "x = 5, y = -2, z = 0 は x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 の解として正しい？",
-                  "固有ベクトルを求めたら (x, y, z) = (5, -2, 0) になった。これで答えになってる？"):
+                  "固有ベクトルを求めたら (x, y, z) = (5, -2, 0) になった。これで答えになってる？",
+                  # 再レビュー：ベクトルの形の一般解・解を 1 つ求める言い回し
+                  SYS + "(x, y, z) = (5, -2, 0) + t(-5, 3, 1) になった（t は実数）。これで答えになってる？",
+                  "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 の z = 0 となる解を求めよ。解いたら x = 5, y = -2, z = 0 になった。合ってる？",
+                  "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 の解の一例を挙げよ。解いたら x = 5, y = -2, z = 0 になった。合ってる？",
+                  "x+y+2z=3, 2x+3y+z=4, 3x+4y+3z=7 の解を1つ見つけよ。解いたら x = 5, y = -2, z = 0 になった。合ってる？"):
             with self.subTest(q):
                 self.assertEqual(self.note(q), "")
         self.assertEqual(self.note(SYS + "x=5, y=-2, z=0 になった。これで答えになってる？", [TOOL, solve(["x+y+z=0", "2x+2y+2z=0"])]), "")
@@ -79,6 +84,7 @@ class PartialSolutionNoteTests(unittest.TestCase):
         self.assertEqual(SAN.student_values("x+2y-z=3 を解いたら x=1, y=1, z=0", ["x", "y", "z"]), {"x": 1, "y": 1, "z": 0})
         self.assertEqual(SAN.student_values("x + 2y - z = 3, 2x + y + z = 4 を解いたら x = 1, y = 1, z = 0", ["x", "y", "z"]),
                          {"x": 1, "y": 1, "z": 0})   # 空白入りの式の「+ z = 4」は読まない
+        self.assertIsNone(SAN.student_values("x + y − z = 0, 2x ＋ 2y − 2z = 0 を解いたら x = 1, y = −1 になった", ["x", "y", "z"]))
         n = SAN.partial_solution_note("x + y + 2z = 3, 2x + 3y + z = 4, 3x + 4y + 3z = 7 を解いたら x = 5, y = -2, z = 0 になった。"
                                       "これで答えになってる？", [TOOL])
         self.assertIn("t = 0 のとき", n)
