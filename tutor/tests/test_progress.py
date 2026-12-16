@@ -112,6 +112,25 @@ class ReviewCasesTests(unittest.TestCase):
             with self.subTest(q):
                 self.assertEqual(PR.student_ops(q), [])
 
+    def test_abbreviated_or_unread_operations(self):
+        # 省略した並べ方：読めた片方だけを済んだとして、もう片方（済んだ操作）を次の一手と言っていた（再レビュー）
+        for q in ("2行目から1行目の3倍、3行目から1行目を引きました。次は？", "2行目から1行目の3倍を、3行目から1行目を引きました。次は？",
+                  "2行目から1行目の3倍を引き、3行目からも1行目を引きました。次は？", "2行目から1行目の3倍を引きました。3行目も消しました。次は？",
+                  "2行目と3行目を入れかえてから消して、(0 -3 3 | -1) になりました。次は？"):
+            with self.subTest(q):
+                self.silent(SYS + q, TOOL)
+        self.assertEqual(PR.unread_row_mentions("2行目から1行目の3倍を引いたら (0 -5 4 | -1) になった"), 0)
+        self.assertEqual(PR.unread_row_mentions("2行目が [0, -5, 4, -1] になりました"), 0)
+
+    def test_hypothetical_is_not_done(self):
+        self.silent(SYS + "2行目から1行目の3倍を引いたらどうなりますか？次は？", TOOL)
+
+    def test_earlier_scaling_must_be_shown(self):
+        t = ls(["2x+y+z=1", "x+3y+2z=2", "3x+y+4z=3"])   # 最初に 1 行を 1/2 倍する
+        self.silent("2行目が (0 5/2 3/2 | 3/2) になりました。次はどうすれば？", t)
+        n = PR.next_step_note("(1 1/2 1/2 | 1/2) と (0 5/2 3/2 | 3/2) になりました。次はどうすれば？", [t])
+        self.assertIn("同じ段の残りの「3行 − 3×1行」", n)
+
     def test_coordinates_are_not_rows(self):
         self.silent("(1,2)の所はこの後どうなりますか？1行目を3で割りました", mop("rref", [[3, 6], [1, 4]]))
         self.assertEqual(PR.student_rows("(2,1) の成分と (1,2)要素"), [])

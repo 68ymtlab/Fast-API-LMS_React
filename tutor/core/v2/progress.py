@@ -15,6 +15,8 @@ push 前の Opus のレビューで、緩い照らし合わせが元の行・0 �
   学生が書いた操作も、その位置までに済んだ操作と同じでなければならない。
 - 行が無ければ、学生が書いた操作（「2 行目から 1 行目の 3 倍を引いた」「R2-3R1」）が、ある段の操作（対象の行・使う行・倍数）と同じなら済んでいる。
 - 学生のいる段の残りの操作が次の一手。その段の操作が全部済んでいれば、次の段の操作。
+- 再レビューで足した：読めなかった行への言及がある（省略した並べ方・入れかえ）、根拠の行が 2 つの段に当たる、
+  その位置より前の行の何倍か・入れかえの段の行を学生が書いていない、ときも何も言わない。「〜たら」は、したことに数えない。
 """
 from __future__ import annotations
 
@@ -25,8 +27,12 @@ import sympy as sp
 # 次の一手を聞いている言い回し（「次に〜したら」のような話の流れの「次」は含めない）
 _ASKS_NEXT = re.compile(r"次(?:は|の(?:操作|手順|一手|ステップ))|この(?:後|あと)(?:は|どう|何|なに)|続きは|どう(?:すれば|したら)|何をすれば|なにをすれば")
 # 学生が自分のした操作・結果を書いている言い回し
-_DID = re.compile(r"(?:に|と)なった|(?:に|と)なりました|引いた|引きました|足した|足しました|加えた|加えました|かけた|かけました|掛けた|掛けました"
-                  r"|をした|をしました|やった|やりました")
+# （「引いたら？」のような仮定の言い方は含めない：Opus の再レビュー）
+_DID = re.compile(r"(?:(?:に|と)なった|引いた|足した|加えた|かけた|掛けた|をした|やった)(?!ら)"
+                  r"|(?:に|と)なりました|引きました|足しました|加えました|かけました|掛けました|をしました|やりました")
+# 行への言及（「3 行目」「2 行から」）と、行の結果を書いた言及（「2 行目が (0 -5 4 | -1)」）
+_MENTION = re.compile(r"\d\s*行目|\d\s*行(?=\s*(?:から|に|を|も|と|が|は|の))")
+_REPORT = re.compile(r"\d\s*(?:行目|行)\s*(?:が|は|を|も)?\s*(?:=\s*)?[(（\[［]")
 _GROUP = re.compile(r"[(（\[［]([^()（）\[\]［］]{3,120})[)）\]］](?!\s*(?:の\s*)?(?:成分|要素|所|ところ|位置))")
 _NUM = re.compile(r"^[-−]?\d+(?:\.\d+)?(?:/\d+)?$")
 _OP_ADD = re.compile(r"^(\d+)行 ([−+]) (?:\(?([^()×]+)\)?×)?(\d+)行$")
@@ -78,6 +84,14 @@ def student_ops(text: str) -> list[tuple[int, int, object]]:
         if c is not None:
             out.append((int(m.group(1)), int(m.group(4)), -c if m.group(2) in "−-" else c))
     return out
+
+
+def unread_row_mentions(text: str) -> int:
+    """読めた操作・行の結果のどちらにも入らない行への言及の数。省略した並べ方（「2 行目から 1 行目の 3 倍、3 行目から 1 行目を引いた」
+    「3 行目も消した」「2 行目と 3 行目を入れかえて」）で、した操作の一部しか読めないと、済んだ操作を次の一手と言う（Opus の再レビュー）。"""
+    t = (text or "").translate(_FULL)
+    spans = [m.span() for rx in (_STU_SUB, _STU_ADD) for m in rx.finditer(t)] + [m.span() for m in _REPORT.finditer(t)]
+    return sum(1 for m in _MENTION.finditer(t) if not any(a <= m.start() < b for a, b in spans))
 
 
 def _op_parts(op: str):
@@ -141,6 +155,12 @@ def _is_swap(st) -> bool:
     return all((_op_parts(o) or (0, 0, None))[2] == "swap" for o in st.ops)
 
 
+def _now(mats, k, hit):
+    """段 k の途中（済んだ行だけ段のあとの値）の行列。"""
+    before, after = mats[k]
+    return [after[i] if (i + 1) in hit else before[i] for i in range(len(before))]
+
+
 def _position(rows, sops, steps):
     """(学生のいる段の番号, 済んだ行) か None。"""
     mats = [(_mat(st.before), _mat(st.after)) for st in steps]
@@ -152,18 +172,23 @@ def _position(rows, sops, steps):
         if not evidence:
             return None
         best = None
+        where = [set() for _ in evidence]   # 根拠の行ごとに、当たった段
         for k, (st, (before, after)) in enumerate(zip(steps, mats)):
             if _is_swap(st):
                 continue
             changed = {i + 1 for i, (b, a) in enumerate(zip(before, after)) if not _same(b, a)}
-            hit = {i for i in changed if any(_same(r, after[i - 1]) for r in evidence)}
+            hit = set()
+            for e, r in enumerate(evidence):
+                for i in changed:
+                    if _same(r, after[i - 1]):
+                        hit.add(i)
+                        where[e].add(k)
             if hit:
                 best = (k, hit)
-        if best is None:
+        if best is None or any(len(w) > 1 for w in where):   # 同じ値の行が 2 つの段に出る：どちらにいるか決められない
             return None
         k, hit = best
-        before, after = mats[k]
-        now = [after[i] if (i + 1) in hit else before[i] for i in range(len(before))]
+        now = _now(mats, k, hit)
         if not all(any(_same(r, x) for x in now) for r in rows):   # 学生が書いたほかの行が、その位置の行列と合わない
             return None
     else:
@@ -181,6 +206,17 @@ def _position(rows, sops, steps):
                 k, hit = found, set()
             if found == k:
                 hit.add(i)
+    # その位置より前に、行の何倍か・入れかえの段があるなら、学生がその行の今の値を書いていなければならない（(1,1) を 1 にしないで
+    # 消した学生に、システムの倍数で次の操作を言った：Opus の再レビュー）
+    for kk in range(k):
+        for o in steps[kk].ops:
+            p = _op_parts(o)
+            if p and (p[1] is None or p[2] == "swap"):
+                if not rows:
+                    return None
+                now = _now(mats, k, hit)
+                if not all(any(_same(r, now[t - 1]) for r in rows) for t in _targets(o)):
+                    return None
     # 学生が書いた操作は、その位置までに済んだ操作でなければならない
     for i, j, c in sops:
         ok = False
@@ -197,7 +233,7 @@ def _position(rows, sops, steps):
 def next_step_note(question: str, tools: list) -> str:
     """学生の今の位置と次の操作の 1 文（答えのモデルへの材料）。決められなければ ""。"""
     q = question or ""
-    if not (_ASKS_NEXT.search(q) and _DID.search(q)):
+    if not (_ASKS_NEXT.search(q) and _DID.search(q)) or unread_row_mentions(q):
         return ""
     rows = student_rows(q)
     sops = student_ops(q)
