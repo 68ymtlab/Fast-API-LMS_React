@@ -158,14 +158,14 @@ def grid_into_text(matrix: dict, text: str, pending: dict | None = None) -> str 
     flat = re.sub(r"\s+", "", text)
     if len(detect_operations(text)) == 1 and len(flat) <= 20 and not re.search(r"[0-9０-９(（\[]", flat):
         return None
-    if scan(text).matrices:
-        return None   # 文にもう行列がある（同じ名前が 2 つになる）
     rows = _grid_rows([["" if x is None else x for x in r] for r in (matrix.get("rows") or [])])
     if not rows or not rows[0] or len({len(r) for r in rows}) != 1:
         return None
     name = (matrix.get("name") or "A").strip() or "A"
     if not re.fullmatch(r"[A-Z]", name):
         return None   # チューターが文の中で名前として読むのは大文字 1 文字だけ
+    if any((m.name or "A") == name for m in scan(text).matrices):
+        return None   # 文に同じ名前の行列がもうある（名前の無い行列は A とみなす）。別の名前なら両方を書いたまま渡す
     body = ",".join("[" + ",".join(x or "0" for x in r) + "]" for r in rows)  # 空のマスは 0（画面と同じ）
     return f"{name} = [{body}] とする。{text}"
 

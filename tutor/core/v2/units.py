@@ -457,7 +457,8 @@ def _vectors_path() -> Path:
 def unit_vectors(d: dict, embed=None, wait: bool = True):
     """全塊の埋め込み（正規化済み、d["order"] の順）。並べ替えに渡す文（_doc_text）を埋め込む。
     塊の文が変わったら作り直す（文の SHA-256 で見分ける）。units_v2.json の隣に保存し、次からは読むだけにする。
-    wait=False（検索から）：別のスレッドが作っている途中なら VectorsNotReady、少し前に作るのに失敗していれば例外にして、
+    wait=False（検索から）：保存から読めないときは検索の中では作らず、別のスレッドで作り始めて VectorsNotReady にする。
+    別のスレッドが作っている途中でも VectorsNotReady、少し前に作るのに失敗していれば例外にして、
     待たずに全塊の並べ替えに戻れるようにする（起動時の用意 warm は wait=True）。"""
     import hashlib
 
@@ -475,14 +476,17 @@ def unit_vectors(d: dict, embed=None, wait: bool = True):
         p = _vectors_path()
         v = None
         try:
-            z = np.load(p)
-            if str(z["sha"]) == sha and z["v"].shape == (len(docs), z["v"].shape[1]):
-                v = z["v"]
+            with open(p, "rb") as f, np.load(f) as z:
+                if str(z["sha"]) == sha and z["v"].shape == (len(docs), z["v"].shape[1]):
+                    v = z["v"]
         except Exception:  # noqa: BLE001  無い・壊れた保存（BadZipFile なども）は作り直す
             v = None
         if v is None:
             if not wait:
+                # 検索の中では作らない（全塊の埋め込みは時間がかかる）。別のスレッドで 1 回だけ作り始めて、今回は全塊に戻す
                 _embed_ok()
+                _build_in_background(d, embed)
+                raise VectorsNotReady("unit vectors are not built yet (building in background)")
             try:
                 v = np.asarray((embed or _vllm_embed)(docs), dtype=np.float32)
             except Exception:
@@ -502,6 +506,26 @@ def unit_vectors(d: dict, embed=None, wait: bool = True):
         return v
     finally:
         _VEC_LOCK.release()
+
+
+_BUILDING = threading.Event()
+
+
+def _build_in_background(d: dict, embed=None) -> None:
+    """塊の埋め込みを別のスレッドで作る。作っている途中なら何もしない（同時に 1 つだけ）。"""
+    if _BUILDING.is_set():
+        return
+    _BUILDING.set()
+
+    def run():
+        try:
+            unit_vectors(d, embed, wait=True)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [units] 塊の埋め込みを作れませんでした（検索は全塊の並べ替えのまま）: {type(exc).__name__}: {exc}"[:300], flush=True)
+        finally:
+            _BUILDING.clear()
+
+    threading.Thread(target=run, name="unit-vectors", daemon=True).start()
 
 
 def _vllm_embed(texts: list[str], timeout: float | None = None) -> list[list[float]]:

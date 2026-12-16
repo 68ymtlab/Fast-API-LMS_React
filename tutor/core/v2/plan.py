@@ -452,7 +452,8 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
     return {"answers": ans, "checks": checks, "skipped": skipped, "other": other}
 
 
-_MORE_MOVES = re.compile(r"回転|対称|反転|折り返|拡大(?!係数)|縮小|射影|せん断|ずら|合成|のあと|の後|してから")
+# 変換を続けて行う言い方（「移したあと」「移し、続けて」「さらに」）も拾う。拾いすぎても、この決まりを使わずモデルの判断に戻るだけ
+_MORE_MOVES = re.compile(r"回転|対称|反転|折り返|拡大(?!係数)|縮小|射影|せん断|ずら|合成|あと|(?<!最)後|続け|さらに|次に|それから|してから")
 
 
 def asks_preimage_of(ask: str, d: dict) -> bool:

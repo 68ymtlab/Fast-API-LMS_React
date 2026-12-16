@@ -386,7 +386,11 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         return CF.confirm(ctx, True)
     if ptype == "confirm_matrix":
         # 入力欄で直した行列だけを送ってきた（画面は行列を「A = [[…]]、」の文で送る）：求める操作はそのまま、行列だけ直す
-        only = CF.only_matrix(text)
+        # 直すのは行列 1 つだけの問題のときに限る（A と b、A と B などに分かれた問題を 1 つの行列で作り直すと右辺などが消える）
+        prob = pend.get("problem") or {}
+        single = len(prob.get("matrices") or {}) == 1 and not prob.get("vectors") \
+            and not prob.get("params") and not prob.get("method_hint")
+        only = CF.only_matrix(text) if single else None
         if only:
             return CF.from_grid(ctx, only, "")
     if ptype in ("request_input", "choose_operation"):
@@ -564,8 +568,9 @@ def _route_text(ctx: Ctx, text: str) -> dict:
     if not tj.get("is_linear_algebra", True):
         # 「a + b = b + a ってなんで？」を線形代数ではないと断っていた（新しい 60 問）。教科書に近い塊があれば答える
         # 質問そのままより、判定が作った検索語（「ベクトルの和 交換法則」など）のほうが教科書と結びつく
-        top = ctx.retrieve(tj.get("search_query") or text, top_k=1)["results"]
-        # 例題と解答は組で返る（先頭が例題）。組のどちらかが高ければよい（先頭だけ見ると、点の低い例題で救済を外した）
+        # 例題と解答は組で返る（先頭が例題、次が解答）。組のどちらかが高ければよい（先頭だけ見ると、点の低い例題で救済を外した）。
+        # そのため 2 塊まで取る（組でなければ 2 番目は先頭より低いので、先頭だけ見るのと変わらない）
+        top = ctx.retrieve(tj.get("search_query") or text, top_k=2)["results"]
         best = max((float(r.get("rerank_score") or 0) for r in top), default=0.0)
         if best < OFFTOPIC_RESCUE_SCORE:
             return ctx.short(MSG_OFFTOPIC, "off_topic")

@@ -445,6 +445,17 @@ export function isValidCell(v: string): boolean {
 	return s === "" || MATRIX_CELL_RE.test(s);
 }
 
+// 行列の名前の欄：チューターが文の中で名前として読むのは大文字 1 文字だけ（「AB」は B と読まれた）。
+// 新しく打った字を使う（前の字の前に打っても後ろに打っても、前の名前と違う字を選ぶ）
+export function pickMatrixName(input: string, prev: string): string {
+	const letters = String(input ?? "")
+		.toUpperCase()
+		.replace(/[^A-Z]/g, "");
+	if (!letters) return "";
+	const fresh = [...letters].filter((c) => c !== prev);
+	return fresh.length ? fresh[fresh.length - 1] : letters[letters.length - 1];
+}
+
 // 貼り付けた文字から行列を作る。行の区切りは「 / 」（前後に空白）・「;」・改行。空白のない「1/2」は分数として残す
 export function parseMatrixPaste(src: string, max = 5): string[][] {
 	return String(src ?? "")

@@ -18,6 +18,7 @@ import {
 	nextMatrixName,
 	normalizeCell,
 	parseMatrixPaste,
+	pickMatrixName,
 	pickAuxFig,
 	protectMath,
 	refAsCitation,
@@ -376,4 +377,13 @@ test("inlineMatrixMath: 入力欄で書けない形のマス（& や \\）は数
 		inlineMatrixMath("[[−1, 2a],[θ, 0.5]]"),
 		"$\\begin{pmatrix}-1 & 2a \\\\ θ & 0.5\\end{pmatrix}$",
 	);
+});
+
+test("pickMatrixName: 新しく打った大文字 1 文字を名前にする", () => {
+	assert.equal(pickMatrixName("AB", "A"), "B"); // 後ろに打った
+	assert.equal(pickMatrixName("BA", "A"), "B"); // 前に打った
+	assert.equal(pickMatrixName("b", ""), "B");
+	assert.equal(pickMatrixName("AA", "A"), "A");
+	assert.equal(pickMatrixName("1", "A"), "");
+	assert.equal(pickMatrixName("", "A"), "");
 });

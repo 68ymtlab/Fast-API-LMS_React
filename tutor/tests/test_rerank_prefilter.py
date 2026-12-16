@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -43,11 +44,22 @@ class PrefilterTests(unittest.TestCase):
         self.calls = []
 
     def tearDown(self):
+        self.join_builds()
         units.set_data(None)
         units._VEC.clear()
         units._DOWN["until"] = 0.0
         self.env.stop()
         self.tmp.cleanup()
+
+    @staticmethod
+    def join_builds():
+        for t in threading.enumerate():
+            if t.name == "unit-vectors":
+                t.join(5)
+
+    @staticmethod
+    def ready():
+        units.unit_vectors(units.data(), fake_embed)  # 起動時の用意（warm）が済んだところ
 
     def rerank(self, q, docs):
         self.calls.append((q, list(docs)))
@@ -84,6 +96,7 @@ class PrefilterTests(unittest.TestCase):
         self.assertEqual(n["calls"], 1)
 
     def test_prefilter_reranks_only_nearest(self):
+        self.ready()
         with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
             hit = units.UnitSearcher(rerank=self.rerank, embed=fake_embed).search("q1", top_k=2)
         docs = self.calls[0][1]
@@ -99,6 +112,7 @@ class PrefilterTests(unittest.TestCase):
         self.assertEqual(r["V0003"], 0.5)
 
     def test_not_reranked_units_score_zero(self):
+        self.ready()
         with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "1"}):
             hit = units.UnitSearcher(rerank=self.rerank, embed=fake_embed).search("q2", top_k=5)
         r = {x["uid"]: x["rerank_score"] for x in hit["results"]}
@@ -111,6 +125,7 @@ class PrefilterTests(unittest.TestCase):
         def broken(texts):
             n["calls"] += 1
             raise RuntimeError("down")
+        self.ready()
         with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
             s = units.UnitSearcher(rerank=self.rerank, embed=broken)
             s.search("q1", top_k=2)
@@ -135,11 +150,35 @@ class PrefilterTests(unittest.TestCase):
         def counting(texts):
             n["calls"] += 1
             return fake_embed(texts)
-        Path(units._vectors_path()).write_bytes(b"not a zip file")
+        Path(units._vectors_path()).write_bytes(b"PK\x03\x04 broken zip")  # zip の頭で中身が壊れている（BadZipFile）
         v = units.unit_vectors(units.data(), counting)
         self.assertEqual((n["calls"], v.shape[0]), (1, 5))
 
+    def test_search_never_builds_vectors_itself(self):
+        # 保存も用意も無いときの検索：その場では作らず全塊に戻し、別のスレッドで 1 回だけ作る
+        n = {"calls": 0}
+        gate = threading.Event()
+
+        def slow(texts):
+            if len(texts) > 2:  # 塊の埋め込み（検索語ではない）
+                n["calls"] += 1
+                gate.wait(5)
+            return fake_embed(texts)
+        with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
+            s = units.UnitSearcher(rerank=self.rerank, embed=slow)
+            first = s.search("q1", top_k=2)
+            second = s.search("q1", top_k=2)  # 作っている途中：もう 1 つは作り始めない
+            self.assertIn("VectorsNotReady", first["prefilter"]["fallback"])
+            self.assertIn("VectorsNotReady", second["prefilter"]["fallback"])
+            gate.set()
+            self.join_builds()
+            third = s.search("q1", top_k=2)
+        self.assertEqual(n["calls"], 1)
+        self.assertNotIn("fallback", third["prefilter"])
+        self.assertEqual(len(self.calls[-1][1]), 3)
+
     def test_each_query_has_its_own_candidates(self):
+        self.ready()
         with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "1"}):
             hit = units.UnitSearcher(rerank=self.rerank, embed=fake_embed).search("q1", extra_queries=["q2"], top_k=3)
         by_q = {q: d for q, d in self.calls}
@@ -151,6 +190,7 @@ class PrefilterTests(unittest.TestCase):
     def test_embed_failure_falls_back_to_all(self):
         def broken(texts):
             raise RuntimeError("down")
+        self.ready()
         with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
             hit = units.UnitSearcher(rerank=self.rerank, embed=broken).search("q1", top_k=2)
         self.assertEqual(len(self.calls[0][1]), 5)

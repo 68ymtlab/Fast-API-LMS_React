@@ -109,6 +109,14 @@ class VerifiedConfigReadingTests(unittest.TestCase):
             with self.subTest(bad):
                 self.assertTrue(VC.differences(model, {**self.OK, **bad, "TUTOR_UNITS_FILE": __file__}))
 
+    def test_empty_value_is_shown_as_empty_not_as_the_default(self):
+        model = VC.VERIFIED_MODEL
+        empty = VC.differences(model, {**self.OK, "TUTOR_THINK_ANSWER": "", "TUTOR_UNITS_FILE": __file__})
+        self.assertEqual(empty, ["TUTOR_THINK_ANSWER=（空）（監査したときは all）"])
+        unset = {k: v for k, v in self.OK.items() if k != "TUTOR_THINK_ANSWER"}
+        self.assertEqual(VC.differences(model, {**unset, "TUTOR_UNITS_FILE": __file__}),
+                         ["TUTOR_THINK_ANSWER=nonfull（監査したときは all）"])
+
 
 class PingTests(unittest.TestCase):
     def test_bad_values(self):
@@ -129,12 +137,44 @@ class ConfirmMatrixFixTests(unittest.TestCase):
             resp, _ = T.handle_turn(state, {"text": "A = [[2,1],[1,1]]、"}, deps(FakeLLM()))
         self.assertIn("-1", resp.get("text_md") or "")  # [[2,1],[1,1]] の逆行列 [[1,-1],[-1,2]]
 
+    def test_matrix_only_text_does_not_rebuild_a_problem_with_several_parts(self):
+        # A と b に分かれた連立方程式などを行列 1 つで作り直すと右辺などが消えるので、新しい質問として扱う
+        A = [["1", "2"], ["3", "4"]]
+        cases = [("solve", {"matrices": {"A": [["1", "1"], ["1", "-1"]], "b": [["3"], ["1"]]}}),
+                 ("det", {"matrices": {"A": A}, "vectors": {"v": ["1", "2"]}}),
+                 ("power", {"matrices": {"A": A}, "params": {"n": "3"}}),
+                 ("det", {"matrices": {"A": A}, "method_hint": "sarrus"})]
+        for op, prob in cases:
+            state = {"pending": {"type": "confirm_matrix", "operation": op, "problem": {"operation": op, **prob}}}
+            with self.subTest(prob), mock.patch.object(T.CF, "from_grid", side_effect=AssertionError("rebuilt")), \
+                    mock.patch.object(T, "_route_text", return_value={"kind": "answer", "text_md": "new"}) as route:
+                resp, _ = T.handle_turn(state, {"text": "A = [[2,1],[1,1]]、"}, deps(FakeLLM()))
+            self.assertTrue(route.called)
+            self.assertEqual(resp.get("text_md"), "new")
+
+
+class OfftopicRescuePairTests(unittest.TestCase):
+    class PairSearcher:
+        """例題（点が低い）と解答（点が高い）の組を返す。top_k で切る（本物の検索と同じ）。"""
+        def search(self, query, top_k=None, generate_answer=False, **kw):
+            pair = [{"entity_id": "ex", "type": "例題", "section": "1.1", "content": "例題", "rerank_score": 0.3},
+                    {"entity_id": "sol", "type": "解答", "section": "1.1", "content": "解答", "rerank_score": 0.8}]
+            return {"results": pair[:top_k or 5], "context": ""}
+
+    def test_solution_score_of_the_pair_is_seen(self):
+        from test_v2_turn import classify_json
+        llm = FakeLLM(classify=classify_json(is_linear_algebra=False, goal="reason"))
+        resp, _ = T.handle_turn({}, {"text": "a+b=b+a ってなんで成り立つの？"}, deps(llm, self.PairSearcher()))
+        self.assertEqual(resp["debug"].get("offtopic_rescued"), 0.8)
 
 class GridIntoTextGuardTests(unittest.TestCase):
     def test_guards(self):
         from v2 import calc_flow as CF
         m = {"name": "A", "rows": [["1", "0"], ["0", "1"], ["1", "1"]], "operation": None}
-        self.assertIsNone(CF.grid_into_text(m, "A = [[1,2],[3,4]] で (2,3,5) に移る点は？"))   # 文にもう行列がある
+        self.assertIsNone(CF.grid_into_text(m, "A = [[1,2],[3,4]] で (2,3,5) に移る点は？"))   # 文に同じ名前の行列がある
+        self.assertIsNone(CF.grid_into_text(m, "[[1,2],[3,4]] で (2,3,5) に移る点は？"))       # 名前の無い行列は A
+        self.assertEqual(CF.grid_into_text({**m, "name": "B"}, "A = [[1,2],[3,4]] として AB は？"),
+                         "B = [[1,0],[0,1],[1,1]] とする。A = [[1,2],[3,4]] として AB は？")  # 別の名前なら書き込む
         self.assertIsNone(CF.grid_into_text({**m, "rows": [["1", "0"], ["1"]]}, "A で (2,3) に移る点は？"))  # 行の長さ
         self.assertIsNone(CF.grid_into_text({**m, "name": "AB"}, "AB で (2,3,5) に移る点は？"))
         self.assertEqual(CF.grid_into_text({**m, "rows": [[None, "1"], ["1", "1"]]}, "A で (2,3) に移る点は？"),
@@ -147,6 +187,14 @@ class MorePreimageTests(unittest.TestCase):
         judge = PreimageRuleAmbiguityTests._Judge([{"asked": ask, "calc": 0, "skipped": False, "same": False, "part": False}])
         done = [PreimageRuleAmbiguityTests.calc([[1, 0], [0, 1], [1, 1]])]
         self.assertEqual(PL.match(judge, ask, [{"text": ask, "kind": "compute"}], done)["answers"], [0])
+
+    def test_more_ways_of_saying_a_second_move(self):
+        for ask in ("A = [[1,0],[0,1],[1,1]] で移したあとの点が (2,3,5) になる点",
+                    "A = [[1,0],[0,1],[1,1]] で移し、続けて B で移すと (2,3,5) になる点",
+                    "A = [[1,0],[0,1],[1,1]] で移してさらに B をかけると (2,3,5) になる点"):
+            with self.subTest(ask):
+                self.assertTrue(PL._MORE_MOVES.search(PL._flat(ask)))
+        self.assertFalse(PL._MORE_MOVES.search(PL._flat("A = [[1,0],[0,1],[1,1]] で (2,3,5) に移る点を最後まで求めて")))
 
     def test_symbolic_rectangular_preimage_is_not_decided(self):
         from v2 import calc_tools as CTL
