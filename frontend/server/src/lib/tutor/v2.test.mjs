@@ -328,7 +328,15 @@ test("教科書の原文の引用は、教科書ページと同じく数式の M
 // ---- 行列を質問の文に書き込む（入力欄の「質問に入れる」）
 test("matrixText: 入力欄の行列を文に書く形にする", () => {
 	assert.equal(
-		matrixText({ name: "A", rows: [["1", "0"], ["0", "1"], ["1", "1"]], operation: null }),
+		matrixText({
+			name: "A",
+			rows: [
+				["1", "0"],
+				["0", "1"],
+				["1", "1"],
+			],
+			operation: null,
+		}),
 		"A = [[1,0],[0,1],[1,1]]",
 	);
 });
@@ -356,4 +364,16 @@ test("nextMatrixName: 文で使っていない名前", () => {
 	assert.equal(nextMatrixName(""), "A");
 	assert.equal(nextMatrixName("A = [[1,2],[3,4]]、"), "B");
 	assert.equal(nextMatrixName("A = [[1]]、B = [[2]]、"), "C");
+});
+
+test("inlineMatrixMath: 入力欄で書けない形のマス（& や \\）は数式にしない", () => {
+	assert.equal(inlineMatrixMath("[[1&2,3],[4,5]]"), "[[1&2,3],[4,5]]");
+	assert.equal(
+		inlineMatrixMath("[[\\href{x}{y},1],[2,3]]"),
+		"[[\\href{x}{y},1],[2,3]]",
+	);
+	assert.equal(
+		inlineMatrixMath("[[−1, 2a],[θ, 0.5]]"),
+		"$\\begin{pmatrix}-1 & 2a \\\\ θ & 0.5\\end{pmatrix}$",
+	);
 });

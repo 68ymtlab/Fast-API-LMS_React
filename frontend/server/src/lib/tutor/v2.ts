@@ -397,7 +397,8 @@ function cellTex(x: string): string {
 }
 
 // 表示用：文の中の [[...]] を行列の数式 $A = \begin{pmatrix}…\end{pmatrix}$ にする（送る文は変えない）。
-// 文にもともと $ があるときは変えない（数式の中に数式を入れない）
+// 文にもともと $ があるときは変えない（数式の中に数式を入れない）。マスが入力欄で書ける形（数・分数・文字）でない
+// 行列もそのまま（& や \ がそのまま数式に入って、列が増えたり別の命令になったりした：push 前の Codex のレビュー）
 export function inlineMatrixMath(text: string): string {
 	const src = String(text ?? "");
 	if (src.includes("$")) return src;
@@ -405,7 +406,12 @@ export function inlineMatrixMath(text: string): string {
 		const rows = [
 			...whole.slice(whole.indexOf("[")).matchAll(/\[([^[\]]*)\]/g),
 		].map((r) => r[1].split(","));
-		if (!rows.length || rows.some((r) => r.some((x) => !x.trim())))
+		if (
+			!rows.length ||
+			rows.some((r) =>
+				r.some((x) => !x.trim() || !MATRIX_CELL_RE.test(normalizeCell(x))),
+			)
+		)
 			return whole;
 		const body = rows.map((r) => r.map(cellTex).join(" & ")).join(" \\\\ ");
 		return `$${name ? `${name} = ` : ""}\\begin{pmatrix}${body}\\end{pmatrix}$`;

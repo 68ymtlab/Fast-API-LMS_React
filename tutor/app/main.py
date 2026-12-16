@@ -791,7 +791,15 @@ def _stream_error(exc: BaseException) -> dict:
     return {"type": "error", "status": 500, "detail": "内部でエラーが起きました。もう一度お試しください。"}
 
 
-STREAM_PING_SEC = float(os.environ.get("TUTOR_STREAM_PING_SEC", "15"))
+def _ping_sec() -> float:
+    """流している途中の生きている知らせの間隔（秒）。空・読めない値は既定 15、小さすぎる値は 1 秒にする（0 だと送り続けた）。"""
+    try:
+        return max(1.0, float(os.environ.get("TUTOR_STREAM_PING_SEC", "") or 15))
+    except ValueError:
+        return 15.0
+
+
+STREAM_PING_SEC = _ping_sec()
 
 
 @app.post("/session/message_stream")
@@ -855,15 +863,17 @@ def post_reflect(body: ReflectRequest, student_id: str = Depends(_auth)):
     sid = _to_int(student_id)
     with manager.session(student_id) as entry:
         profile = store.load_profile(sid) if sid is not None else None
+        limit = {"current": 60, "previous": 80}.get(body.scope, 120)
         if body.scope == "current":
-            turns = store.load_turns(entry.conversation_id, 60, student_id=sid) if entry.conversation_id else []
+            turns = store.load_turns(entry.conversation_id, limit, student_id=sid) if entry.conversation_id else []
         elif body.scope == "previous":
             prev_id = store.previous_conversation_id(sid, entry.conversation_id) if sid is not None else None
-            turns = store.load_recent_turns(sid, days=365, limit=80, only_conversation_id=prev_id) if prev_id else []
+            turns = store.load_recent_turns(sid, days=365, limit=limit, only_conversation_id=prev_id) if prev_id else []
         else:
-            turns = store.load_recent_turns(sid, days=body.days, limit=120) if sid is not None else []
+            turns = store.load_recent_turns(sid, days=body.days, limit=limit) if sid is not None else []
         if getattr(entry.session, "engine", "") == "v2":
-            out = {"summary": entry.session.summarize_weak_points(turns=turns, scope=body.scope), "structured": None, "facts": {},
+            out = {"summary": entry.session.summarize_weak_points(turns=turns, scope=body.scope, truncated=len(turns) >= limit),
+                   "structured": None, "facts": {},
                    "source": "v2_template", "scope": body.scope}
         else:
             out = reflect(entry.session, turns=turns, exercise=body.exercise, profile=profile, scope=body.scope, days=body.days)

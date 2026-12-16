@@ -429,12 +429,17 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
     # 移したあとの点として計算し直した計算（point_as_preimage：行列の形と「〜に移る点」の言い回しの両方で決めた）は、問いに
     # その点の座標と言い回しがあれば答えとして使う（判定が、自分で「像が (2, 3, 5) になる元の点」と書きながら
     # 「(2,3,5) に移る点」と別の量とした：2026-12-16、「A = [[…]]、A の表す 1 次変換で (2,3,5) に移る点は？」の 8 回中 6 回）
+    # 同じ座標の計算が 2 つ以上ある（別の行列で同じ点に移る点を求めた）ときは、どちらの問いか座標だけでは決まらないので使わない。
+    # 判定がその計算を「求めた変換をしていない」（skipped）としたときも使わない（push 前の Codex のレビュー）
     for k, a in enumerate(comp):
         if ans[k] == 0:
-            j = next((j for j, d in enumerate(done) if d.get("point_as_preimage") and asks_preimage_of(a["text"], d)), None)
-            if j is not None:
-                ans[k] = j + 1
-                checks[k] = {**checks[k], "preimage_rule": True}
+            js = [j for j, d in enumerate(done) if d.get("point_as_preimage") and asks_preimage_of(a["text"], d)
+                  # 問いが回転・対称などの変換も言っているのに、計算が行列だけ（変換の列が空）なら別の量（Opus のレビュー）
+                  and not (_MORE_MOVES.search(_flat(a["text"])) and not (d.get("args") or {}).get("sequence"))]
+            c = checks[k] if k < len(checks) else {}
+            if len(js) == 1 and not (c.get("calc") == js[0] + 1 and c.get("skipped") is True) and js[0] + 1 not in ans:
+                ans[k] = js[0] + 1
+                checks[k] = {**c, "preimage_rule": True}
     # 問いが求めた変換・操作をしていない計算（回転したあとの式を聞かれて、回転前の式の標準形）。説明の問いがあっても出さない
     skipped = sorted({int(c["calc"]) for c in checks if c.get("skipped") is True and isinstance(c.get("calc"), int)
                       and int(c["calc"]) not in ans})
@@ -445,6 +450,9 @@ def match(llm, question: str, asks: list[dict], done: list[dict]) -> dict | None
                     and c.get("same") is not True and c.get("part") is not True and c.get("skipped") is not True}
                    - set(ans) - set(skipped))
     return {"answers": ans, "checks": checks, "skipped": skipped, "other": other}
+
+
+_MORE_MOVES = re.compile(r"回転|対称|反転|折り返|拡大(?!係数)|縮小|射影|せん断|ずら|合成|のあと|の後|してから")
 
 
 def asks_preimage_of(ask: str, d: dict) -> bool:

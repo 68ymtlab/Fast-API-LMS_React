@@ -190,14 +190,15 @@ class V2Session:
                 "phase": "idle" if not pend else str(pend.get("type")), "last_kind": st.get("last_kind"),
                 "focus_concept": None, "learner_state": {}}
 
-    def summarize_weak_points(self, turns: list[dict] | None = None, scope: str = "current") -> str:
+    def summarize_weak_points(self, turns: list[dict] | None = None, scope: str = "current", truncated: bool = False) -> str:
         """短い振り返り（LLM は使わない）。教科書で見つからなかった質問を挙げる。
 
         turns（保存した会話の記録）を渡せば、それから数える（前回・全会話を選んでも、いまの会話の状態だけで
         数えていた：Codex のレビュー）。渡さなければ、いまの会話の状態から。
         """
-        if turns is not None:
-            return _summary_from_turns(turns, scope)
+        # いまの会話で記録が読めない（DB を使わない設定など）ときは、会話の状態から数える（「まだ質問がありません」と言わない）
+        if turns is not None and (turns or scope != "current"):
+            return _summary_from_turns(turns, scope, truncated)
         st = self.v2_state or {}
         gaps = [g.get("question") for g in (st.get("gaps") or []) if g.get("question")]
         n = int(st.get("turn", 0) or 0)
@@ -210,7 +211,7 @@ class V2Session:
 
 
 # 開いているページの中の 1 つを指す言い方（どれのことかは質問からは決まらない）
-_PAGE_ITEM = re.compile(r"(?:この|その|上の|下の)\s*(式|数式|定理|例題|例|図|問題|証明|定義|記号|部分|行|変形)|ここ(?:の|で|に|は|って)")
+_PAGE_ITEM = re.compile(r"(?:この|その|上の|下の)\s*(式|数式|定理|例題|例|図|問題|証明|定義|記号|部分(?!空間)|行(?!列)|変形)|ここ(?:の|で(?!(?:いう|言う))|に|は|って)")
 # ページ全体を指す言い方
 _PAGE_WHOLE = re.compile(r"この\s*(?:ページ|節|章|単元|セクション)")
 _QUOTED = re.compile(r"^「[\s\S]+?」について")       # 本文から選んで引用した質問（画面が付ける形）
@@ -228,7 +229,8 @@ def page_reference(text: str, page: dict | None, *, first_turn: bool) -> tuple[s
     if not title or not first_turn or _QUOTED.match(text) or _HAS_DATA.search(text):
         return text, None
     if _PAGE_WHOLE.search(text):
-        return _PAGE_WHOLE.sub(f"教科書の「{title}」", text, count=1), None
+        # 置き換えの文は関数で渡す（題に \mathbb などの \ があると、文字列のままでは re.error になった）
+        return _PAGE_WHOLE.sub(lambda _m: f"教科書の「{title}」", text, count=1), None
     m = _PAGE_ITEM.search(text)
     if m:
         what = m.group(1) or "部分"
@@ -243,7 +245,7 @@ def page_reference(text: str, page: dict | None, *, first_turn: bool) -> tuple[s
 _SCOPE_JA = {"current": "この会話", "previous": "前回の会話", "all": "これまでの会話"}
 
 
-def _summary_from_turns(turns: list[dict], scope: str) -> str:
+def _summary_from_turns(turns: list[dict], scope: str, truncated: bool = False) -> str:
     """保存した記録（学生とチューターが交互）から。教科書に答えが無かった・一部だけの回答の前の質問を挙げる。"""
     rows = [dict(t) for t in turns or []]
     asked = [r for r in rows if r.get("role") == "student" and str(r.get("text") or "").strip()]
@@ -257,7 +259,8 @@ def _summary_from_turns(turns: list[dict], scope: str) -> str:
             last_q = str(r.get("text") or "").strip()
         elif last_q and r.get("knowledge_mode") in ("general", "partial") and last_q not in gaps:
             gaps.append(last_q)
-    lines = [f"{where}では {len(asked)} 回質問しました。"]
+    # truncated：読み込んだ記録が上限に達した（それより前の質問は数えていない）
+    lines = [f"{where}では、直近の記録で {len(asked)} 回質問しました。" if truncated else f"{where}では {len(asked)} 回質問しました。"]
     if gaps:
         lines.append("教科書で答えが見つからなかった（一部だけだった）質問：")
         lines += [f"- {q[:80]}" for q in gaps[-5:]]

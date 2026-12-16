@@ -260,6 +260,8 @@ class UnitSearcher:
     def __init__(self, rerank=None, embed=None):
         self._rerank = rerank or _vllm_rerank
         self._embed = embed or _vllm_embed
+        # 検索のたびの検索語の埋め込みは短い時間で諦める（埋め込みの API が詰まっても、答えを長く待たせない）
+        self._embed_q = embed or (lambda texts: _vllm_embed(texts, timeout=QUERY_EMBED_TIMEOUT_SEC))
         data()
 
     def warm(self) -> None:
@@ -268,19 +270,35 @@ class UnitSearcher:
         if not prefilter_n():
             return
         try:
-            unit_vectors(data(), self._embed)
+            unit_vectors(data(), self._embed, wait=True)
         except Exception as exc:  # noqa: BLE001
             print(f"  [units] 塊の埋め込みを用意できませんでした（検索は全塊の並べ替えに戻ります）: {type(exc).__name__}: {exc}"[:300], flush=True)
 
     def _candidates(self, d: dict, queries: list[str], n: int) -> tuple[list[list[int]], list[list[float]]]:
-        """検索語ごとに、bge-m3 の近さで上位 n 塊の位置（d["order"] の添字）と、全塊との近さを返す。"""
+        """検索語ごとに、bge-m3 の近さで上位 n 塊の位置（d["order"] の添字）と、全塊との近さを返す。
+        候補には、例題と解答の組の相方も入れる（組にしたとき、並べ替えていない相方が点 0 のまま先頭に来て、
+        点で決める判断（分野外の救済など）を外していた：push 前の Codex のレビュー）。
+        塊の埋め込みが用意できていない（作っている途中・少し前に失敗した）ときは待たずに例外にする（呼び出し側で全塊に戻る）。"""
         import numpy as np
 
-        uv = unit_vectors(d, self._embed)
-        qv = np.asarray(self._embed(queries), dtype=np.float32)
+        _embed_ok()
+        uv = unit_vectors(d, self._embed, wait=False)
+        try:
+            qv = np.asarray(self._embed_q(queries), dtype=np.float32)
+        except Exception:
+            _embed_failed()
+            raise
+        if qv.ndim != 2 or qv.shape[0] != len(queries) or qv.shape[1] != uv.shape[1]:
+            raise RuntimeError(f"query embeddings shape {qv.shape}")
         qv /= np.maximum(np.linalg.norm(qv, axis=1, keepdims=True), 1e-9)
         sims = qv @ uv.T
-        cands = [sorted(int(i) for i in np.argsort(-s, kind="stable")[:n]) for s in sims]
+        pos = {u: i for i, u in enumerate(d["order"])}
+        mates = {pos[a]: pos[b] for a, b in d["partner"].items()}
+        mates.update({b: a for a, b in mates.items()})
+        cands = []
+        for s in sims:
+            top = {int(i) for i in np.argsort(-s, kind="stable")[:n]}
+            cands.append(sorted(top | {mates[i] for i in top if i in mates}))
         return cands, [[float(x) for x in s] for s in sims]
 
     def search(self, query: str, top_k: int = 5, generate_answer: bool = False,
@@ -401,45 +419,92 @@ _VEC_LOCK = threading.Lock()
 _VEC: dict = {}
 
 
+def _float_env(name: str, default: float, low: float) -> float:
+    try:
+        return max(low, float(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+QUERY_EMBED_TIMEOUT_SEC = _float_env("TUTOR_PREFILTER_QUERY_TIMEOUT_SEC", 5.0, 0.5)
+# 埋め込みに失敗したら、この秒数のあいだは絞り込みを使わず、すぐ全塊に戻す（検索のたびに失敗を待たない）
+EMBED_COOLDOWN_SEC = _float_env("TUTOR_PREFILTER_COOLDOWN_SEC", 60.0, 0.0)
+_DOWN: dict = {"until": 0.0}
+
+
+def _embed_failed() -> None:
+    import time
+
+    _DOWN["until"] = time.monotonic() + EMBED_COOLDOWN_SEC
+
+
+def _embed_ok() -> None:
+    import time
+
+    if time.monotonic() < _DOWN["until"]:
+        raise RuntimeError("embeddings recently failed (cooldown)")
+
+
+class VectorsNotReady(RuntimeError):
+    """塊の埋め込みを別のスレッドが作っている途中（待たずに全塊に戻すため）。"""
+
+
 def _vectors_path() -> Path:
     slug = re.sub(r"[^A-Za-z0-9]+", "_", EMBED_MODEL).strip("_").lower()
     return units_path().with_name(f"unit_vectors_{slug}.npz")
 
 
-def unit_vectors(d: dict, embed=None):
+def unit_vectors(d: dict, embed=None, wait: bool = True):
     """全塊の埋め込み（正規化済み、d["order"] の順）。並べ替えに渡す文（_doc_text）を埋め込む。
-    塊の文が変わったら作り直す（文の SHA-256 で見分ける）。units_v2.json の隣に保存し、次からは読むだけにする。"""
+    塊の文が変わったら作り直す（文の SHA-256 で見分ける）。units_v2.json の隣に保存し、次からは読むだけにする。
+    wait=False（検索から）：別のスレッドが作っている途中なら VectorsNotReady、少し前に作るのに失敗していれば例外にして、
+    待たずに全塊の並べ替えに戻れるようにする（起動時の用意 warm は wait=True）。"""
     import hashlib
 
     import numpy as np
 
     docs = [_doc_text(d, u) for u in d["order"]]
     sha = hashlib.sha256(("\x1e".join([EMBED_MODEL, *docs])).encode("utf-8")).hexdigest()
-    with _VEC_LOCK:
+    if _VEC.get("sha") == sha:
+        return _VEC["v"]
+    if not _VEC_LOCK.acquire(blocking=wait):
+        raise VectorsNotReady("unit vectors are being built")
+    try:
         if _VEC.get("sha") == sha:
             return _VEC["v"]
         p = _vectors_path()
         v = None
         try:
             z = np.load(p)
-            if str(z["sha"]) == sha:
+            if str(z["sha"]) == sha and z["v"].shape == (len(docs), z["v"].shape[1]):
                 v = z["v"]
-        except (OSError, KeyError, ValueError):
+        except Exception:  # noqa: BLE001  無い・壊れた保存（BadZipFile なども）は作り直す
             v = None
         if v is None:
-            v = np.asarray((embed or _vllm_embed)(docs), dtype=np.float32)
+            if not wait:
+                _embed_ok()
+            try:
+                v = np.asarray((embed or _vllm_embed)(docs), dtype=np.float32)
+            except Exception:
+                _embed_failed()
+                raise
+            if v.ndim != 2 or v.shape[0] != len(docs):
+                _embed_failed()
+                raise RuntimeError(f"unit embeddings shape {v.shape}")
             v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
             try:
                 tmp = p.with_name(p.stem + ".tmp.npz")
                 np.savez(tmp, sha=np.array(sha), v=v)
                 os.replace(tmp, p)
             except OSError:
-                pass  # 保存できなくても、この起動中はメモリのものを使う
+                pass  # 保存できなくても（/app/data は読むだけ）、この起動中はメモリのものを使う
         _VEC.update(sha=sha, v=v)
         return v
+    finally:
+        _VEC_LOCK.release()
 
 
-def _vllm_embed(texts: list[str]) -> list[list[float]]:
+def _vllm_embed(texts: list[str], timeout: float | None = None) -> list[list[float]]:
     """本番の DeepRAGSearcher・関連問題と同じ経路（LiteLLM の /v1/embeddings）で埋め込む。"""
     import deeprag_search as DS
 
@@ -447,7 +512,7 @@ def _vllm_embed(texts: list[str]) -> list[list[float]]:
     for i in range(0, len(texts), 32):
         res = DS._http_json_post(f"{DS.LLM_BASE_URL.rstrip('/')}/v1/embeddings",
                                  {"model": EMBED_MODEL, "input": texts[i:i + 32], "encoding_format": "float"},
-                                 headers={"Authorization": f"Bearer {DS.LLM_API_KEY}"}, timeout=DS.EMBED_TIMEOUT_SEC)
+                                 headers={"Authorization": f"Bearer {DS.LLM_API_KEY}"}, timeout=timeout or DS.EMBED_TIMEOUT_SEC)
         out += [x["embedding"] for x in sorted(res["data"], key=lambda x: x.get("index", 0))]
     if len(out) != len(texts):
         raise RuntimeError(f"embeddings: {len(out)} != {len(texts)}")

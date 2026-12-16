@@ -66,7 +66,15 @@ export function MatrixGrid({
 			<div className="flex items-center gap-1">
 				<input
 					value={name}
-					onChange={(e) => setName(e.target.value.slice(0, 3))}
+					// チューターが文の中で名前として読むのは大文字 1 文字だけ（「AB」は B と読まれた）。最後に打った字を使う
+					onChange={(e) =>
+						setName(
+							e.target.value
+								.toUpperCase()
+								.replace(/[^A-Z]/g, "")
+								.slice(-1),
+						)
+					}
 					aria-label="行列の名前"
 					className="h-7 w-6 rounded bg-transparent text-right font-serif text-base italic outline-none hover:bg-muted focus:bg-muted"
 				/>

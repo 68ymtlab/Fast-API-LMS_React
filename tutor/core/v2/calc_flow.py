@@ -158,12 +158,30 @@ def grid_into_text(matrix: dict, text: str, pending: dict | None = None) -> str 
     flat = re.sub(r"\s+", "", text)
     if len(detect_operations(text)) == 1 and len(flat) <= 20 and not re.search(r"[0-9０-９(（\[]", flat):
         return None
-    rows = _grid_rows(matrix.get("rows") or [])
-    if not rows or not rows[0]:
+    if scan(text).matrices:
+        return None   # 文にもう行列がある（同じ名前が 2 つになる）
+    rows = _grid_rows([["" if x is None else x for x in r] for r in (matrix.get("rows") or [])])
+    if not rows or not rows[0] or len({len(r) for r in rows}) != 1:
         return None
     name = (matrix.get("name") or "A").strip() or "A"
+    if not re.fullmatch(r"[A-Z]", name):
+        return None   # チューターが文の中で名前として読むのは大文字 1 文字だけ
     body = ",".join("[" + ",".join(x or "0" for x in r) + "]" for r in rows)  # 空のマスは 0（画面と同じ）
     return f"{name} = [{body}] とする。{text}"
+
+
+_ONLY_MATRIX = re.compile(r"^\s*(?:([A-Z])\s*=\s*)?\[\s*\[[^\[\]]*\](?:\s*,\s*\[[^\[\]]*\])*\s*\]\s*[、，,。]?\s*$")
+
+
+def only_matrix(text: str) -> dict | None:
+    """文が行列 1 つだけ（「A = [[1,2],[3,4]]、」）なら、入力欄の行列と同じ形 {name, rows, operation}。ほかに言葉があれば None。"""
+    m = _ONLY_MATRIX.match(text or "")
+    if not m:
+        return None
+    sc = scan(text)
+    if len(sc.matrices) != 1:
+        return None
+    return {"name": m.group(1) or "A", "rows": [[str(x) for x in r] for r in sc.matrices[0].matrix], "operation": None}
 
 
 def from_grid(ctx, matrix: dict, text: str) -> dict:
@@ -196,6 +214,8 @@ def from_pending_text(ctx, text: str) -> dict | None:
     """入力待ち（request_input / choose_operation）のときの自由入力。行列が読めなければ None（新しい質問へ）。"""
     pend = ctx.state.get("pending") or {}
     if pend.get("type") == "choose_operation":
+        if scan(text).matrices:
+            return None   # 新しい行列が書いてある（入力欄の行列を付けて送った）→ 前の行列は使わず、ふつうの経路で
         op = detect_operation(text)
         if op:
             p = ExtractedProblem(operation=op, matrices={pend.get("name") or "A": pend["matrix"]})

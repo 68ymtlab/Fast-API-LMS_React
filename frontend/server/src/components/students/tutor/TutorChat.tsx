@@ -863,12 +863,14 @@ export function TutorChat({
 			const q = quote;
 			setQuote(null);
 			// 引用は質問の前に「」で付けて送る（チューターはそのまま文として読む）
+			// 吹き出しにも付けた行列を見せる（文だけ見せると、行列を付けて送ったことが分からなかった）
+			const shown = `${head}${text || "この部分について教えて"}`;
 			await send(
 				{
 					text: `${head}「${q}」${text ? `について。${text}` : "について教えて"}`,
 				},
-				text || "この部分について教えて",
-				{ quote: q },
+				head ? inlineMatrixMath(shown) : shown,
+				head ? { quote: q, math: true } : { quote: q },
 			);
 			return;
 		}
@@ -1137,7 +1139,9 @@ export function TutorChat({
 				<MatrixGrid
 					key={editing?.name ?? "new"}
 					initial={editing ?? undefined}
-					defaultName={nextMatrixName(mats.map(matrixText).join("、"))}
+					defaultName={nextMatrixName(
+						[...mats.map(matrixText), input].join("、"),
+					)}
 					onInsert={attachMatrix}
 					onClose={() => {
 						setGridOpen(false);

@@ -21,11 +21,28 @@ VERIFIED_ENV = {
 VERIFIED_MODEL = "RedHatAI/Qwen3.8-Flash-Next-NVFP4"
 # 何も書かないときの値（コードの既定）。食い違いの説明に使う
 _DEFAULT = {"TUTOR_FLOW": "（qa でない流れ）", "TUTOR_THINK_ANSWER": "nonfull", "TUTOR_REASONING_EFFORT": "（指定なし）"}
+# 実装と同じ読み方で、監査した値として動くか（キー → 読み方）。読み方がずれると、別の動きなのに「監査したとき」と出たり、
+# その逆になったりする（push 前の Codex のレビュー：空白付きの all を監査済みとしていた）
+_READ = {
+    "TUTOR_FLOW": lambda v: (v or "").strip().lower(),             # core/v2/qa_flow.py
+    "TUTOR_THINK_ANSWER": lambda v: "nonfull" if v is None else v,  # core/v2/generate.py（空白も大文字もそのまま）
+    "TUTOR_REASONING_EFFORT": lambda v: (v or "").strip(),          # core/v2/llm.py
+}
 # 書かなければ監査した動きになるが、書くと別の動きになる切り替え（キー → (実装の読み方で読んだ値, 監査した値)）
 _SWITCHES = {
     "TUTOR_ENGINE": (lambda v: (v or "v2").strip().lower() != "legacy", "v2"),          # app/v2_adapter.py
-    "TUTOR_V2_RETRIEVER": (lambda v: (v or "units") == "units", "units"),               # core/v2/retrieval.py
+    "TUTOR_V2_RETRIEVER": (lambda v: ("units" if v is None else v) == "units", "units"),  # core/v2/retrieval.py
+    "TUTOR_RERANK_PREFILTER": (lambda v: _prefilter(v) == 100, "100"),                      # core/v2/units.py prefilter_n
 }
+
+
+def _prefilter(v: str | None) -> int:
+    if v is None or not v.strip():
+        return 100
+    try:
+        return max(0, int(v))
+    except ValueError:
+        return 0
 
 
 def missing_data(env: Mapping[str, str]) -> list[str]:
@@ -42,9 +59,9 @@ def differences(model: str, env: Mapping[str, str] | None = None) -> list[str]:
     env = os.environ if env is None else env
     out = []
     for key, want in VERIFIED_ENV.items():
-        got = (env.get(key) or "").strip()
-        if got != want:  # 実装は小文字の値だけを読む（ALL は all と見なされない）
-            out.append(f"{key}={got or _DEFAULT[key]}（監査したときは {want}）")
+        raw = env.get(key)
+        if _READ[key](raw) != want:
+            out.append(f"{key}={raw if raw else _DEFAULT[key]}（監査したときは {want}）")
     for key, (ok, want) in _SWITCHES.items():
         if not ok(env.get(key)):
             out.append(f"{key}={env.get(key)}（監査したときは {want}）")

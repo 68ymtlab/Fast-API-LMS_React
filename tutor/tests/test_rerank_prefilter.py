@@ -39,11 +39,13 @@ class PrefilterTests(unittest.TestCase):
         self.env.start()
         units.set_data(U)
         units._VEC.clear()
+        units._DOWN["until"] = 0.0
         self.calls = []
 
     def tearDown(self):
         units.set_data(None)
         units._VEC.clear()
+        units._DOWN["until"] = 0.0
         self.env.stop()
         self.tmp.cleanup()
 
@@ -85,14 +87,57 @@ class PrefilterTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
             hit = units.UnitSearcher(rerank=self.rerank, embed=fake_embed).search("q1", top_k=2)
         docs = self.calls[0][1]
-        self.assertEqual(len(docs), 2)
-        self.assertTrue(any("AAA" in d for d in docs) and any("BBB" in d for d in docs))
-        # 並べ替えた塊（V0002 0.9 > V0001 0.2）が先、落ちた塊は bge-m3 の近さの順でその下。例題には解答が組で付く
+        # 近い 2 塊（AAA・BBB）と、例題 BBB の組の相方の解答 CCC も並べ替える
+        self.assertEqual(len(docs), 3)
+        self.assertTrue(all(any(k in d for d in docs) for k in ("AAA", "BBB", "CCC")))
+        # 並べ替えた塊（V0002 0.9 > V0003 0.5 > V0001 0.2）が先、落ちた塊は bge-m3 の近さの順でその下
         self.assertEqual(hit["ranking"][:3], ["V0002", "V0003", "V0001"])
-        self.assertEqual(hit["prefilter"], {"n": 2, "reranked": [2]})
-        # 並べ替えていない塊の点は 0（しきい値の判断で高く見せない）
+        self.assertEqual(hit["ranking"][3:], ["V0004", "V0005"])
+        self.assertEqual(hit["prefilter"], {"n": 2, "reranked": [3]})
+        # 組の相方は自分の点を持つ（点 0 のまま先頭に来ない）
         r = {x["uid"]: x["rerank_score"] for x in hit["results"]}
-        self.assertEqual(r["V0003"], 0.0)
+        self.assertEqual(r["V0003"], 0.5)
+
+    def test_not_reranked_units_score_zero(self):
+        with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "1"}):
+            hit = units.UnitSearcher(rerank=self.rerank, embed=fake_embed).search("q2", top_k=5)
+        r = {x["uid"]: x["rerank_score"] for x in hit["results"]}
+        self.assertEqual(r["V0005"], 0.6)
+        self.assertEqual(r["V0001"], 0.0)  # しきい値の判断で高く見せない
+
+    def test_failure_starts_a_cooldown_without_waiting_again(self):
+        n = {"calls": 0}
+
+        def broken(texts):
+            n["calls"] += 1
+            raise RuntimeError("down")
+        with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
+            s = units.UnitSearcher(rerank=self.rerank, embed=broken)
+            s.search("q1", top_k=2)
+            hit = s.search("q1", top_k=2)
+        self.assertEqual(n["calls"], 1)  # 2 回目は埋め込みを呼ばずに全塊へ
+        self.assertIn("cooldown", hit["prefilter"]["fallback"])
+        self.assertEqual(len(self.calls[-1][1]), 5)
+
+    def test_does_not_wait_while_vectors_are_being_built(self):
+        with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "2"}):
+            units._VEC_LOCK.acquire()  # 別のスレッドが作っている途中
+            try:
+                hit = units.UnitSearcher(rerank=self.rerank, embed=fake_embed).search("q1", top_k=2)
+            finally:
+                units._VEC_LOCK.release()
+        self.assertIn("VectorsNotReady", hit["prefilter"]["fallback"])
+        self.assertEqual(len(self.calls[0][1]), 5)
+
+    def test_corrupt_saved_vectors_are_rebuilt(self):
+        n = {"calls": 0}
+
+        def counting(texts):
+            n["calls"] += 1
+            return fake_embed(texts)
+        Path(units._vectors_path()).write_bytes(b"not a zip file")
+        v = units.unit_vectors(units.data(), counting)
+        self.assertEqual((n["calls"], v.shape[0]), (1, 5))
 
     def test_each_query_has_its_own_candidates(self):
         with mock.patch.dict(os.environ, {"TUTOR_RERANK_PREFILTER": "1"}):

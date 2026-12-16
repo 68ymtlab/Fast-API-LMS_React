@@ -447,8 +447,8 @@ class TutorStore:
                       SELECT t.id, t.conversation_id, c.title AS conversation_title, c.page_title, t.seq, t.role, t.text, t.choice_id,
                              t.turn_class, t.focus_concept, t.understanding_level, t.knowledge_mode, t.clarify, t.created_at
                       FROM tutor.turns t JOIN tutor.conversations c ON c.id = t.conversation_id
-                      WHERE {' AND '.join(where)} ORDER BY t.created_at DESC LIMIT %s) s
-                    ORDER BY created_at ASC""",
+                      WHERE {' AND '.join(where)} ORDER BY t.created_at DESC, t.conversation_id DESC, t.seq DESC LIMIT %s) s
+                    ORDER BY created_at ASC, conversation_id ASC, seq ASC""",
                 args,
             ).fetchall()
         return list(rows)

@@ -801,6 +801,9 @@ def _preimage_rect(A, q, N, comp) -> Tool:
     """正方でない表現行列 A で、像が q になる点 p（A p = q の解）。解が 1 つ・無い・無数、を分けて答える。"""
     if len(q) != A.rows:
         raise ValueError(f"像の点の成分の数（{len(q)}）が、表現行列の行の数（{A.rows}）と合いません")
+    if A.free_symbols or any(getattr(c, "free_symbols", None) for c in q):
+        # 文字の値で、点があるか・無いかが変わる（a=1 なら有る、など）。文字を定数として解くと「無い」と言い切った
+        raise ValueError("文字を含む正方でない表現行列の逆像は、文字の値で場合が分かれるので計算しません")
     xs = sp.symbols(f"x1:{A.cols + 1}")
     sol = sp.linsolve((A, q), *xs)
     eq = _step(f"{N}p = q を連立 1 次方程式として解く（{N} は {A.rows}×{A.cols} で正方でないので、逆行列は使えない）",

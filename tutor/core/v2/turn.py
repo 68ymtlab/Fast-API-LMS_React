@@ -224,9 +224,13 @@ class Ctx:
     def retrieve(self, query: str, *, top_k: int = 5, decompose: bool = False, extra_queries: list[str] | None = None) -> dict:
         with self.timer("retrieval"):
             hit = search(self.deps.searcher, query, top_k=top_k, decompose=decompose, extra_queries=extra_queries)
-        self.debug["retrieval"].append({"query": query, "top_k": top_k,
-                                        "sections": [r.get("section", "") for r in hit["results"]],
-                                        "scores": [round(float(r.get("rerank_score") or 0), 3) for r in hit["results"]]})
+        rec = {"query": query, "top_k": top_k, "sections": [r.get("section", "") for r in hit["results"]],
+               "scores": [round(float(r.get("rerank_score") or 0), 3) for r in hit["results"]]}
+        fb = (hit.get("prefilter") or {}).get("fallback")
+        if fb:  # 絞り込みが使えず全塊を並べ替えた（埋め込みの API の故障・混雑に気づけるように）
+            rec["prefilter_fallback"] = fb
+            print(f"  [retrieval] 絞り込みを使わず全塊を並べ替えました: {fb}"[:300], flush=True)
+        self.debug["retrieval"].append(rec)
         return hit
 
     def retrieve_many(self, queries: list[str], **kw) -> list:
@@ -380,6 +384,11 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         return _consent_choice(ctx, not _CONSENT_NO.match(normalize(text)))
     if ptype == "confirm_matrix" and YES_RE.match(normalize(text)) and len(text) <= 12:
         return CF.confirm(ctx, True)
+    if ptype == "confirm_matrix":
+        # 入力欄で直した行列だけを送ってきた（画面は行列を「A = [[…]]、」の文で送る）：求める操作はそのまま、行列だけ直す
+        only = CF.only_matrix(text)
+        if only:
+            return CF.from_grid(ctx, only, "")
     if ptype in ("request_input", "choose_operation"):
         r = CF.from_pending_text(ctx, text)
         if r is not None:
@@ -556,9 +565,11 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         # 「a + b = b + a ってなんで？」を線形代数ではないと断っていた（新しい 60 問）。教科書に近い塊があれば答える
         # 質問そのままより、判定が作った検索語（「ベクトルの和 交換法則」など）のほうが教科書と結びつく
         top = ctx.retrieve(tj.get("search_query") or text, top_k=1)["results"]
-        if not top or float(top[0].get("rerank_score") or 0) < OFFTOPIC_RESCUE_SCORE:
+        # 例題と解答は組で返る（先頭が例題）。組のどちらかが高ければよい（先頭だけ見ると、点の低い例題で救済を外した）
+        best = max((float(r.get("rerank_score") or 0) for r in top), default=0.0)
+        if best < OFFTOPIC_RESCUE_SCORE:
             return ctx.short(MSG_OFFTOPIC, "off_topic")
-        ctx.debug["offtopic_rescued"] = round(float(top[0].get("rerank_score") or 0), 3)
+        ctx.debug["offtopic_rescued"] = round(best, 3)
         tj["is_linear_algebra"] = True
     if tj.get("goal") == "check_work" and not tj.get("has_concrete_object"):
         if re.search(r"答え|途中|解いた|計算した|やってみた|出た|になった|合ってる|あってる", text) and not (

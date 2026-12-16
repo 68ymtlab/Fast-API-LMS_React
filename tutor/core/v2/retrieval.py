@@ -41,7 +41,9 @@ def search(searcher, query: str, *, top_k: int = 5, decompose: bool = False, ext
     return {"query": query, "results": results, "context": res.get("context") or "",
             "knowledge_mode": res.get("knowledge_mode"),
             # 検索器が返す全体の並び（塊の番号）。qa の流れが、最初の検索の上位の塊を答えの材料に必ず入れるのに使う
-            "ranking": list(res.get("ranking") or [])}
+            "ranking": list(res.get("ranking") or []),
+            # 並べ替えの前の絞り込み（units）。埋め込みが使えず全塊に戻ったら fallback に理由が入る
+            "prefilter": res.get("prefilter")}
 
 
 def build_context(hit: dict, max_chars: int = 9000, per_item: int = 1800) -> str:
