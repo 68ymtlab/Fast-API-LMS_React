@@ -194,18 +194,39 @@ class RewriteTests(unittest.TestCase):
         # 数の無い問いは、伏せて残す
         q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=_h(("A=[[2,7],[1,8]] の行列式は何ですか？", "…")))
         self.assertEqual(q, _j("A=[[6,1],[5,3]] だったら？", "A=（決め直す前の行列） の行列式は何ですか？"))
-        # 確かめの問題への答えにつないだ形は、必ず学生の答えを含む
+        # 言い回しに関係なく、伏せた所の外に数・名前の無い行列・ベクトルが残れば外す。主張の言い回しも外す（r25）
+        for said in ("A=[[2,7],[1,8]] の逆行列は [[8,-7],[-1,2]]/9 かな？", "A=[[2,7],[1,8]] の固有ベクトルは (7,-1)？",
+                     "A=[[2,7],[1,8]] の行列式、9 だよね？", "A=[[2,7],[1,8]] の det、9 だった", "A=[[2,7],[1,8]] の固有値は 1 と 9？",
+                     "A=[[2,7],[1,8]] は正則じゃないと思うけど合ってる？", "A=[[2,7],[1,8]] に掛けてみたら単位行列"):
+            q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=_h((said, "…")))
+            self.assertIsNone(q, said)
+        # 確かめの問題への答えにつないだ発言は、確かめの問題の文だけがつながる（学生の古い答えは入らない）
         joined = "9 で合ってる？" + FU.SEP_CQ + "A = [[2,7],[1,8]] の行列式を求めてください。"
         hist = [{"role": "user", "text": "9 で合ってる？", "asked": joined}, {"role": "assistant", "text": "…"}]
         q, _, _ = self._rw({"use": [1]}, text="A=[[6,1],[5,3]] だったら？", hist=hist)
-        self.assertIsNone(q)
+        self.assertEqual(q, _j("A=[[6,1],[5,3]] だったら？", FU.CQ_PART + "A = （決め直す前の行列） の行列式を求めてください。"))
 
-    def test_answer_with_check_question_and_others_goes_to_check_question(self):
-        # 答えに見える発言で [0] とほかの番号が一緒に返ったら、確かめの問題だけにつなぐ（r24）
+    def test_answer_like_message_with_check_question_and_others_is_not_joined(self):
+        # 答えに見える言葉のある発言で [0] とほかの番号が一緒に返ったら、つながない。確かめの問題だけにすると「何ですか」の
+        # 問いが確かめの問題の行列で答えられ（r25）、元の問題だけにすると答えが元の問題で判定される（r24）
         cq = "B = [[0,2],[3,0]] は正則か答えてください。"
-        q, info, _ = self._rw({"use": [0, 1]}, text="正則だと思うけど正しい？", check_q=cq)
-        self.assertEqual(q, "正則だと思うけど正しい？" + FU.SEP_CQ + cq)
-        self.assertEqual(info["use"], [0])
+        for text in ("正則だと思うけど正しい？", "固有ベクトルは何ですか"):
+            q, info, _ = self._rw({"use": [0, 1]}, text=text, check_q=cq)
+            self.assertIsNone(q, text)
+            self.assertEqual(info["rejected"], "check_and_others")
+
+    def test_subscripted_names_are_compared_as_a_whole(self):
+        # scan は a_1・a_2 を同じ「a」と読む。同じ名前のものは並びごと比べ、1 つでも違えば伏せる（r25）
+        hist = _h(("a_1=(4,9), a_2=(7,6) をグラム・シュミットで直交化して", "…"))
+        q, _, _ = self._rw({"use": [1]}, text="じゃあ a_1=(8,6), a_2=(7,6) なら？", hist=hist)
+        self.assertNotIn("(4,9)", q)
+        q, _, _ = self._rw({"use": [1]}, text="a_1=(4,9), a_2=(7,6) の長さは？", hist=hist)  # 同じなら伏せない
+        self.assertIn("(4,9)", q)
+
+    def test_vec1_mask_keeps_the_name(self):
+        hist = _h(("A=[[2,7],[1,8]], b=[4,9] のとき Ax=b を解いて", "…"))
+        q, _, _ = self._rw({"use": [1]}, text="b=(7,6) だったら？", hist=hist)
+        self.assertIn("b=（決め直す前の行列）", q)
 
     def test_other_notations_are_masked_too(self):
         # 後ろの段が行列として読む書き方（スラッシュ・MATLAB 風）で決め直しても伏せる（r23）
@@ -227,13 +248,15 @@ class RewriteTests(unittest.TestCase):
         _, items = FU._listing(hist)
         self.assertEqual(items, ["A = [[1,2],[3,4]] の行列式は？"])
 
-    def test_check_question_join_is_offered_as_joined(self):
-        # 確かめの問題につないだ発言は、つないだ形で候補に出す（「5 で合ってる？」が元の問題への答えに読まれない：r23）
+    def test_check_question_join_is_offered_as_the_check_question(self):
+        # 確かめの問題への答えにつないだ発言は、続きとしては確かめの問題の文をつなぐ。学生の古い答えはつながない（r23・r25）。
+        # モデルにもその問題を見せる
         joined = "5 で合ってる？" + FU.SEP_CQ + "B = [[3,1],[1,2]] の行列式を求めてください。"
         hist = _h(("A = [[1,2],[3,4]] の行列式は？", "-2")) + [{"role": "user", "text": "5 で合ってる？", "asked": joined},
                                                             {"role": "assistant", "text": "はい"}]
-        _, items = FU._listing(hist)
-        self.assertEqual(items[1], joined)
+        listing, items = FU._listing(hist)
+        self.assertEqual(items[1], FU.CQ_PART + "B = [[3,1],[1,2]] の行列式を求めてください。")
+        self.assertIn("[2] 学生: 5 で合ってる？（チューターが出した確かめの問題への答え。その問題: B = [[3,1],[1,2]]", listing)
 
     def test_too_long(self):
         hist = _h(("A = " + "[[1,2],[3,4]] " * 15 + "の逆行列", "…"), ("B = " + "[[5,6],[7,8]] " * 15 + "の逆行列", "…"),
@@ -273,6 +296,8 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(FU.strip_lead("答えは 3 です。"), "答えは 3 です。")
         long = _j("なんで？", "x" * 110 + " $A=[[1,2],[3,4]]$ の行列式")
         self.assertEqual(FU.lead_line(long).count("$") % 2, 0)  # 数式の途中で切らない
+        long2 = _j("なんで？", "x" * 100 + " $$A=\\begin{pmatrix}2&1\\\\0&3\\end{pmatrix}$$ の行列式")
+        self.assertEqual(FU.lead_line(long2).count("$$") % 2, 0)  # $$…$$ の途中でも切らない
 
 
     def test_only_check_question_only_joins_are_offered_as_joined(self):
@@ -283,7 +308,7 @@ class ListingTests(unittest.TestCase):
         hist = [{"role": "user", "text": "9 で合ってる？", "asked": cq_join}, {"role": "assistant", "text": "…"},
                 {"role": "user", "text": "逆行列は？", "asked": nested}, {"role": "assistant", "text": "…"}]
         _, items = FU._listing(hist)
-        self.assertEqual(items, [cq_join, "逆行列は？"])
+        self.assertEqual(items, [FU.CQ_PART + "A = [[2,7],[1,8]] の行列式を求めてください。", "逆行列は？"])
 
     def test_lead_for_follow_up_of_a_check_answer(self):
         # 確かめの問題への答えにつないだ発言の続きは、ふつうの続きの 1 行（r24）

@@ -46,6 +46,7 @@ SCHEMA = {"type": "object", "properties": {"use": {"type": "array", "items": {"t
 # つないだ質問の形：今の発言を先に置き（後ろの段の「最初の問い」「先頭の主張」が今の発言になるように：r21）、そのあとに前の発言
 SEP = "\n（この質問は、学生が前に送った次の発言の続き）\n"
 SEP_CQ = "\n（この質問は、チューターが出した次の確かめの問題への答え）\n"
+CQ_PART = "チューターが出した確かめの問題: "  # 確かめの問題への答えにつないだ発言の、続きとしてつなぐ形
 MAX_USE = 3
 MAX_OUT = 1200  # 前の発言は 1 つ 300 字まで
 
@@ -87,13 +88,16 @@ def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tupl
             if not said or said == "[matrix]" or _CHOICE_ID.fullmatch(said):  # 選択肢の id（more_detail、op:det …）
                 continue
             asked = str(h.get("asked") or "")
-            # 確かめの問題につないだ発言は、つないだ形で（「5 で合ってる？」が元の問題への答えに読まれないように：r23）。
-            # 確かめの問題の文はコードが作ったもので、古い行列の心配は無い
-            # [0] だけでつないだもの（SEP を含まない）に限る。学生の発言にもつないだ形を出すと、次の回にその形ごとつながり、
-            # 入れ子が毎回深くなる（r24）
-            cq_only = SEP_CQ in asked and SEP not in asked
-            items.append(asked.strip() if cq_only else str(h.get("text")).strip())
-            lines.append(f"[{len(items)}] 学生: {said}")
+            # 確かめの問題への答えにつないだ発言（[0] だけでつないだもの。SEP を含まない）は、続きとしては確かめの問題の文を
+            # つなぎ、学生の古い答えはつながない（「5 で合ってる？」が元の問題や次の問いへの主張に読まれない：r23・r25）。
+            # モデルにもその問題を見せる（見せる文とつなぐ文をそろえる：r25）。学生の発言にもつないだ形は学生の文で出す（入れ子：r24）
+            if SEP_CQ in asked and SEP not in asked:
+                cq = asked.split(SEP_CQ, 1)[1].strip()
+                items.append(CQ_PART + cq)
+                lines.append(f"[{len(items)}] 学生: {said}（チューターが出した確かめの問題への答え。その問題: {_one(cq)[:200]}）")
+            else:
+                items.append(str(h.get("text")).strip())
+                lines.append(f"[{len(items)}] 学生: {said}")
         else:
             body = _one(h.get("text"))[:300]
             if body:
@@ -125,9 +129,11 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         info["use"] = use
         if not use:
             return None
-    elif 0 in use and len(use) > 1:  # 答えに見える発言で [0] とほかの番号が一緒なら、確かめの問題だけ（元の問題で答えを判定しない：r24）
-        use = [0]
-        info["use"] = use
+    elif 0 in use and len(use) > 1:
+        # 答えに見える言葉のある発言で [0] とほかの番号が一緒なら、つながない。確かめの問題だけにすると「固有ベクトルは何ですか」
+        # が確かめの問題の行列で答えられ（r25）、元の問題だけにすると確かめの問題への答えが元の問題で判定される（r24）
+        info["rejected"] = "check_and_others"
+        return None
     if use == [0]:  # 確かめの問題への答え：確かめの問題だけにつなぐ（答えの書き方の例・呼びかけの文は外す：r21・r22）
         q = text.strip() + SEP_CQ + _cq_body(check_q)
         return q if len(q) <= MAX_OUT else None
@@ -159,22 +165,23 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
 _EXAMPLE = re.compile(r"[（(][^（）()\n]*例\s*[:：][^\n]*?[）)](?=。|\n|$)|例\s*[:：][^。\n]*")
 _CALL = re.compile(r"^[^\n。]*ましょう。\s*")  # 「同じ手順で解いてみましょう。」（「解いて」で振り分けが連立方程式になる：r22）
 _ANSWERISH = re.compile(r"合って|あって|正し|ですか|でしょうか|でいい|で大丈夫|でOK|かな|答えは|になった|になりました")
-_WORK = re.compile(r"(?:に|と)(?:なった|なりました)|(?:計算し|求め|解い|出し|やっ)(?:たら|た結果|たところ)|(?:が|と)出た|でした")
+_WORK = re.compile(r"(?:に|と)(?:なった|なりました)|(?:計算し|求め|解い|出し|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ)"
+                   r"|(?:が|と)出た|が出ました|でした|だった")  # plan._DID と同じ範囲
+_CLAIM = re.compile(r"思|合って|あって|正し|だよね|でいい|で大丈夫|でOK")
 _CHOICE_ID = re.compile(r"[a-z][a-z0-9]*(?:[_:][\w.\-]+)+")  # more_detail・op:det など（「_」か「:」を含む）
 
 
 def _claims(part: str) -> bool:
-    """学生の結果・答えが入っていそうな発言か（伏せたあとに残すと、その結果が新しい行列についてのものに読める：r23・r24）。
-    確かめの問題への答えにつないだ形は、必ず学生の答えを含む。「5 ですか」「-2 で合ってる？」「5 だと思う」は、行列の外に数が
-    あって答えを確かめる言い方のとき。外しすぎても前の発言がつながらないだけで、値は誤らない。"""
-    if SEP_CQ in part or _WORK.search(part):
+    """伏せた発言に、学生の結果・答えが入っていそうか（伏せたあとに残すと、その結果が新しい行列についてのものに読める：
+    r23・r24・r25）。結果・主張の言い回しがあるか、伏せた所の外に数・名前の無い行列・ベクトルが 1 つでも残っていれば外す。
+    外しすぎても前の発言がつながらないだけで、値は誤らない。"""
+    if SEP_CQ in part or _WORK.search(part) or _CLAIM.search(part):
         return True
-    if not (_ANSWERISH.search(part) or "思" in part):
-        return False
     try:
         from calc.parse_text import scan
 
-        return bool(scan(part).leftover_numbers)
+        sc = scan(part)
+        return bool(sc.leftover_numbers) or any(not m.name for m in sc.matrices) or any(not v.name for v in sc.vectors)
     except Exception:  # noqa: BLE001 - 読めなければ、外す側に倒す
         return True
 
@@ -210,7 +217,7 @@ def _found(text: str) -> list[tuple[str, str, int, int]]:
         out = []
     for m in _VEC1.finditer(norm):
         if not any(a < m.end() and m.start() < b for _, _, a, b in out):
-            out.append((m.group(1), _key([m.group(2).split(",")]), m.start(1), m.end()))
+            out.append((m.group(1), _key([m.group(2).split(",")]), m.start() + m.group(0).index("["), m.end()))
     return out
 
 
@@ -218,9 +225,13 @@ def _key(rows) -> str:
     return "|".join(",".join(re.sub(r"\s+", "", str(x)).replace("−", "-") for x in r) for r in rows)
 
 
-def _named(text: str) -> dict[str, str]:
-    """発言の中の名前つきの行列・ベクトル（名前 → 中身）。"""
-    return {n: k for n, k, _, _ in _found(text)}
+def _named(text: str) -> dict[str, tuple[str, ...]]:
+    """発言の中の名前つきの行列・ベクトル（名前 → 中身の並び）。scan は a_1・a_2 を同じ「a」と読むので、同じ名前のものは
+    並びごと比べる（1 つでも違えば決め直し：r25）。"""
+    out: dict[str, tuple[str, ...]] = {}
+    for n, k, _, _ in _found(text):
+        out[n] = out.get(n, ()) + (k,)
+    return out
 
 
 _OLD = "（決め直す前の行列）"
@@ -258,7 +269,9 @@ def lead_line(question: str, check: bool = False) -> str:
     prev = " ／ ".join(_one(x) for x in prev.split("\n") if x.strip())
     if len(prev) > 120:
         prev = prev[:120]
-        if prev.count("$") % 2:  # 数式の途中で切らない
+        if prev.count("$$") % 2:  # 数式の途中で切らない（$$…$$ も）
+            prev = prev[:prev.rfind("$$")]
+        if prev.count("$") % 2:
             prev = prev[:prev.rfind("$")]
         prev = prev.rstrip() + "…"
     return f"（前の「{prev}」の続きとして答えます）"
