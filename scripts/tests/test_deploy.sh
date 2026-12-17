@@ -157,13 +157,13 @@ run_case "ALLOW_FRESH_UPLOADS=1 なら警告つきで空のアップロードボ
 assert_eq "アップロードのボリュームだけ作る" 1 "$LAST_VOLCREATE"
 
 # ---- ノート機能のボリューム（external）----
-run_case "ノート機能を初めて入れる（note コンテナもボリュームも無い）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（$N）を作成しました" \
+run_case "ノート機能を初めて入れる（note コンテナもボリュームも無い）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（${N}）を作成しました" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
 assert_eq "ノート機能のボリュームだけ作る" 1 "$LAST_VOLCREATE"
-run_case "note コンテナはあるのにボリュームが無い → 中止（消えた可能性。空で作らない）" 1 0 "ノート機能のボリューム（$N）がありません" \
+run_case "note コンテナはあるのにボリュームが無い → 中止（消えた可能性。空で作らない）" 1 0 "ノート機能のボリューム（${N}）がありません" \
     FAKE_CONTAINER=1 FAKE_NOTE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
 assert_eq "勝手に作らない" 0 "$LAST_VOLCREATE"
-run_case "上と同じでも ALLOW_FRESH_NOTE=1 なら、空のボリュームを作って進む" 0 1 "ノート機能のボリューム（$N）を作成しました" \
+run_case "上と同じでも ALLOW_FRESH_NOTE=1 なら、空のボリュームを作って進む" 0 1 "ノート機能のボリューム（${N}）を作成しました" \
     FAKE_CONTAINER=1 FAKE_NOTE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" ALLOW_FRESH_NOTE=1
 assert_eq "ノート機能のボリュームだけ作る" 1 "$LAST_VOLCREATE"
 run_case "note コンテナは無いが、DB にノートの記録がある → 中止（compose down のあとにボリュームが消えた）" 1 0 "DB にノートの記録が 5 件ある" \
@@ -177,7 +177,7 @@ run_case "ノートの記録の数を確かめられない（psql 失敗）→ �
 run_case "記録があっても ALLOW_FRESH_NOTE=1 なら、警告つきで空のボリュームを作って進む" 0 1 "ALLOW_FRESH_NOTE=1: 使っていた跡があります" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" FAKE_NOTE_RECORDS=5 ALLOW_FRESH_NOTE=1
 assert_eq "ノート機能のボリュームだけ作る" 1 "$LAST_VOLCREATE"
-run_case "ノートの記録が 0 件で、バックアップも無い（テーブルだけ先に作った）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（$N）を作成しました" \
+run_case "ノートの記録が 0 件で、バックアップも無い（テーブルだけ先に作った）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（${N}）を作成しました" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" FAKE_NOTE_RECORDS=0
 run_case "ノート機能のボリューム名も compose の設定から取る" 0 1 "[OK]    other-note-vol" \
     FAKE_NOTE_VOLUME_NAME=other-note-vol FAKE_CONTAINER=1 FAKE_NOTE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U other-note-vol"
