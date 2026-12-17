@@ -593,6 +593,8 @@ export function TutorChat({
 		focus?: string;
 	} | null>(null);
 	const sourceSeqRef = useRef(0);
+	// 教科書パネル（memo）を入力のたびに描き直さないよう、閉じる関数は作り直さない
+	const closeSource = useCallback(() => setSource(null), []);
 	const openSource = useCallback(
 		async (citation: V2Citation, turnId?: number | null) => {
 			const seq = ++sourceSeqRef.current;
@@ -1502,7 +1504,7 @@ export function TutorChat({
 					variant="embedded"
 					citation={source.citation}
 					turnId={source.turnId}
-					onClose={() => setSource(null)}
+					onClose={closeSource}
 				/>
 			</div>
 		);
@@ -1632,14 +1634,14 @@ export function TutorChat({
 				<TextbookPageView
 					page={source.page}
 					focus={source.focus ?? ""}
-					onClose={() => setSource(null)}
+					onClose={closeSource}
 				/>
 			) : !compact && source && !source.resolving ? (
 				<TutorSourcePanel
 					variant="side"
 					citation={source.citation}
 					turnId={source.turnId}
-					onClose={() => setSource(null)}
+					onClose={closeSource}
 				/>
 			) : null}
 		</div>

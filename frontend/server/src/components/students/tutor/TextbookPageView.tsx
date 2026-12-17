@@ -12,7 +12,7 @@ import {
 	Loader2,
 	X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { MathJax, MathJaxSetup } from "@/components/shared/MathJax";
 import { useTextbookLayoutHints } from "@/components/shared/useTextbookLayoutHints";
 import axios from "@/lib/axios";
@@ -29,7 +29,10 @@ type LessonPage = {
 const iconBtn =
 	"inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35";
 
-export function TextbookPageView({
+// 会話の入力欄に1文字打つたびに親（TutorChat）が描き直される。教科書の本文は MathJax（dynamic）で、
+// 描き直されるたびにページ全体の数式を組み直すため、入力が重くなった（2026-12-17 の模擬実験）。
+// 中身（page・focus）が変わらない限り描き直さない。
+export const TextbookPageView = memo(function TextbookPageView({
 	page,
 	focus,
 	onClose,
@@ -72,6 +75,15 @@ export function TextbookPageView({
 	const content =
 		current?.rendered_content_body || current?.raw_content_body || "";
 	useTextbookLayoutHints(bodyRef, content);
+	// 本文はページが変わったときだけ作り直す（ボタンの有効・無効などで描き直されても、数式は組み直さない）
+	const body = useMemo(
+		() => (
+			<MathJaxSetup>
+				<MathJax text={content} />
+			</MathJaxSetup>
+		),
+		[content],
+	);
 
 	// ページを変えたら先頭へ。根拠のページなら、数式の描画を待ってから根拠の段落を光らせる
 	useEffect(() => {
@@ -164,9 +176,7 @@ export function TextbookPageView({
 						<div className="textbook">
 							{current?.title ? <h1>{current.title}</h1> : null}
 							<div ref={bodyRef} className="textbook-body">
-								<MathJaxSetup>
-									<MathJax text={content} />
-								</MathJaxSetup>
+								{body}
 							</div>
 						</div>
 					</div>
@@ -174,4 +184,4 @@ export function TextbookPageView({
 			</div>
 		</aside>
 	);
-}
+});
