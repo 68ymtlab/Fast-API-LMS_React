@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -7,6 +8,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 CORE_DIR = Path(__file__).resolve().parents[1] / "core"
+os.environ.setdefault("TUTOR_CLAIM_CHECK", "0")  # 偽の LLM では文の確かめは動かさない（claim_check は専用のテスト）
+os.environ.setdefault("TUTOR_THINK_ANSWER", "0")  # 偽の LLM は考えさせる呼び出しに対応しない（切り替えは専用のテスト）
 sys.path.insert(0, str(CORE_DIR))
 
 from pedagogical_planner import (  # noqa: E402

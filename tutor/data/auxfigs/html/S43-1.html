@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>x − x₀ で右へ動く</title>
+<style>
+  *{box-sizing:border-box;}
+  body{margin:0;padding:10px;background:#fff;color:#111;
+       font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;}
+  h1{font-size:17px;margin:0 0 4px;}
+  .pt{font-size:13px;margin:0 0 8px;}
+  .eq{font-size:16px;display:flex;align-items:center;flex-wrap:wrap;gap:2px;
+      padding:6px 0;border-top:1px solid #111;border-bottom:1px solid #111;}
+  .fr{display:inline-flex;flex-direction:column;align-items:stretch;text-align:center;
+      vertical-align:middle;margin:0 2px;}
+  .fr .num{padding:0 3px 1px;border-bottom:1.5px solid #111;white-space:nowrap;}
+  .fr .den{padding:1px 3px 0;}
+  .ex{font-size:13px;color:#d32f2f;margin:6px 0 0;min-height:18px;}
+  .note{font-size:12px;margin:6px 0 4px;}
+  .ctl{margin-top:6px;}
+  .row{display:flex;align-items:center;height:44px;gap:8px;}
+  .row span{font-size:14px;width:84px;flex:none;white-space:nowrap;}
+  input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:44px;margin:0;
+      background:transparent;}
+  input[type=range]::-webkit-slider-runnable-track{height:4px;background:#888;border-radius:2px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:36px;height:36px;
+      border-radius:50%;background:#fff;border:2px solid #d32f2f;margin-top:-16px;}
+  input[type=range]::-moz-range-track{height:4px;background:#888;}
+  input[type=range]::-moz-range-thumb{width:36px;height:36px;border-radius:50%;
+      background:#fff;border:2px solid #d32f2f;}
+  svg{display:block;width:100%;height:auto;}
+  .mv{transition:transform .25s ease-out;}
+</style>
+</head>
+<body>
+<h1>x − x₀ で右へ動く</h1>
+<p class="pt">見るポイント：(x + 1)² は左へ1、(y − 2)² は上へ2 動いたことを表す</p>
+
+<div class="eq" id="eq"></div>
+<p class="ex" id="ex"></p>
+<p class="note">右に x₀ 動かすと式は x − x₀（符号が反転して見える）</p>
+
+<svg id="fig" viewBox="0 0 340 340" role="img" aria-label="平行移動した楕円"></svg>
+
+<div class="ctl">
+  <div class="row"><span>x₀ = <b id="vx">−1</b></span>
+    <input id="sx" type="range" min="-3" max="3" step="0.5" value="-1" aria-label="x0"></div>
+  <div class="row"><span>y₀ = <b id="vy">2</b></span>
+    <input id="sy" type="range" min="-3" max="3" step="0.5" value="2" aria-label="y0"></div>
+</div>
+
+<script>
+var S=26, OX=14, OY=14, VBW=340, VBH=340;
+var XMIN=-6, XMAX=6, YMIN=-5, YMAX=7;      // 楕円が y0=−3 でもはみ出さない範囲
+function px(x){return OX+(x-XMIN)*S;}
+function py(y){return OY+(YMAX-y)*S;}
+var A=Math.sqrt(2), B=Math.sqrt(3);          // X²/2 + Y²/3 = 1
+
+var svg=document.getElementById('fig');
+var NS='http://www.w3.org/2000/svg';
+function el(n,at){var e=document.createElementNS(NS,n);for(var k in at)e.setAttribute(k,at[k]);return e;}
+function txt(s,col,sz){var t=el('text',{fill:col||'#111','font-size':sz||13});t.textContent=s;return t;}
+function fmt(v){return String(Math.round(v*10)/10).replace('-','−');}
+
+// ---- ラベル配置（線・点・他のラベルと重ならない候補を選ぶ）----
+function Placer(){this.obs=[];this.boxes=[];}
+Placer.prototype.line=function(pts){
+  for(var i=1;i<pts.length;i++){var a=pts[i-1],b=pts[i],dx=b[0]-a[0],dy=b[1]-a[1],
+    n=Math.max(1,Math.ceil(Math.sqrt(dx*dx+dy*dy)/2));
+    for(var k=0;k<=n;k++)this.obs.push([a[0]+dx*k/n,a[1]+dy*k/n]);}
+};
+Placer.prototype.dot=function(x,y,r){this.boxes.push({x:x-r,y:y-r,w:2*r,h:2*r});};
+Placer.prototype.score=function(r){
+  var s=0;
+  if(r.x<px(XMIN)||r.y<py(YMAX)||r.x+r.w>px(XMAX)||r.y+r.h>py(YMIN))s+=1e4;
+  for(var i=0;i<this.boxes.length;i++){var q=this.boxes[i];
+    if(r.x<q.x+q.w&&q.x<r.x+r.w&&r.y<q.y+q.h&&q.y<r.y+r.h)s+=1e3;}
+  for(var j=0;j<this.obs.length;j++){var o=this.obs[j];
+    if(o[0]>r.x&&o[0]<r.x+r.w&&o[1]>r.y&&o[1]<r.y+r.h)s+=1;}
+  return s;
+};
+function setPos(t,c){t.setAttribute('x',c[0]);t.setAttribute('y',c[1]);t.setAttribute('text-anchor',c[2]||'start');}
+function rectOf(t,pad){var b=t.getBBox();return {x:b.x-pad,y:b.y-pad,w:b.width+2*pad,h:b.height+2*pad};}
+Placer.prototype.put=function(t,cands){
+  var best=cands[0],bs=1e9,br=null;
+  for(var i=0;i<cands.length;i++){setPos(t,cands[i]);var r=rectOf(t,2),s=this.score(r);
+    if(s<bs){bs=s;best=cands[i];br=r;} if(s===0)break;}
+  setPos(t,best);this.boxes.push(br);
+};
+Placer.prototype.maybe=function(t,c){setPos(t,c);var r=rectOf(t,1);
+  if(this.score(r)>0){t.parentNode.removeChild(t);return;} this.boxes.push(r);};
+
+function ellPts(cx,cy){var p=[];for(var i=0;i<=120;i++){var t=2*Math.PI*i/120;p.push([px(cx+A*Math.cos(t)),py(cy+B*Math.sin(t))]);}return p;}
+
+/* 方眼 */
+var g=el('g',{stroke:'#cfcfcf','stroke-width':'1'});
+for(var i=XMIN;i<=XMAX;i++) g.appendChild(el('line',{x1:px(i),y1:py(YMAX),x2:px(i),y2:py(YMIN)}));
+for(var j=YMIN;j<=YMAX;j++) g.appendChild(el('line',{x1:px(XMIN),y1:py(j),x2:px(XMAX),y2:py(j)}));
+svg.appendChild(g);
+
+/* 軸 */
+var ax=el('g',{stroke:'#111','stroke-width':'1.6'});
+ax.appendChild(el('line',{x1:px(XMIN),y1:py(0),x2:px(XMAX),y2:py(0)}));
+ax.appendChild(el('line',{x1:px(0),y1:py(YMAX),x2:px(0),y2:py(YMIN)}));
+svg.appendChild(ax);
+
+/* もとの楕円（中心が原点） */
+svg.appendChild(el('ellipse',{cx:px(0),cy:py(0),rx:A*S,ry:B*S,
+  fill:'none',stroke:'#888','stroke-width':'2','stroke-dasharray':'6 4'}));
+
+/* 移動矢印 */
+var defs=el('defs',{});
+var mk=el('marker',{id:'ar',viewBox:'0 0 10 10',refX:'9',refY:'5',
+  markerWidth:'6',markerHeight:'6',orient:'auto-start-reverse'});
+mk.appendChild(el('path',{d:'M0,1 L10,5 L0,9 z',fill:'#d32f2f'}));
+defs.appendChild(mk); svg.appendChild(defs);
+var arrow=el('line',{stroke:'#d32f2f','stroke-width':'2','stroke-dasharray':'4 3','marker-end':'url(#ar)'});
+svg.appendChild(arrow);
+
+/* 移動後の楕円 */
+var gm=el('g',{'class':'mv'});
+gm.appendChild(el('ellipse',{cx:px(0),cy:py(0),rx:A*S,ry:B*S,fill:'none',stroke:'#d32f2f','stroke-width':'2.4'}));
+gm.appendChild(el('line',{x1:px(0)-6,y1:py(0),x2:px(0)+6,y2:py(0),stroke:'#d32f2f','stroke-width':'2.4'}));
+gm.appendChild(el('line',{x1:px(0),y1:py(0)-6,x2:px(0),y2:py(0)+6,stroke:'#d32f2f','stroke-width':'2.4'}));
+svg.appendChild(gm);
+var gL=el('g',{}); svg.appendChild(gL);
+
+/* 式 */
+function term(v,name){
+  if(Math.abs(v)<1e-9) return name+'²';
+  return '('+name+' '+(v>0?'−':'+')+' '+fmt(Math.abs(v))+')²';
+}
+function frac(num,den){
+  return '<span class="fr"><span class="num">'+num+'</span><span class="den">'+den+'</span></span>';
+}
+var eq=document.getElementById('eq'), ex=document.getElementById('ex');
+var sx=document.getElementById('sx'), sy=document.getElementById('sy');
+var vx=document.getElementById('vx'), vy=document.getElementById('vy');
+
+function draw(){
+  var x0=parseFloat(sx.value), y0=parseFloat(sy.value);
+  vx.textContent=fmt(x0); vy.textContent=fmt(y0);
+  eq.innerHTML=frac(term(x0,'x'),'2')+'&nbsp;+&nbsp;'+frac(term(y0,'y'),'3')+'&nbsp;=&nbsp;1';
+  ex.textContent=(x0===-1&&y0===2)?'これが 3x² + 2y² + 6x − 8y + 5 = 0':'';
+
+  gm.setAttribute('transform','translate('+(x0*S)+','+(-y0*S)+')');
+  arrow.setAttribute('x1',px(0)); arrow.setAttribute('y1',py(0));
+  arrow.setAttribute('x2',px(x0)); arrow.setAttribute('y2',py(y0));
+  var moved=Math.sqrt(x0*x0+y0*y0)>0.2;
+  arrow.setAttribute('visibility', moved?'visible':'hidden');
+
+  // ラベル
+  while(gL.firstChild)gL.removeChild(gL.firstChild);
+  var pl=new Placer(), C=[px(x0),py(y0)];
+  pl.line(ellPts(0,0)); pl.line(ellPts(x0,y0));
+  pl.line([[px(XMIN),py(0)],[px(XMAX),py(0)]]); pl.line([[px(0),py(YMAX)],[px(0),py(YMIN)]]);
+  if(moved) pl.line([[px(0),py(0)],C]);
+  pl.dot(C[0],C[1],7);
+
+  var tc=txt('中心 ('+fmt(x0)+', '+fmt(y0)+')','#d32f2f',13); gL.appendChild(tc);
+  var cc=[], L=x0<=0;     // 左側にいるときは左へ、右側にいるときは右へ出す
+  [[-1,0],[-1,-1],[-1,1],[0,-1],[0,1],[1,0],[1,-1],[1,1]].forEach(function(d){
+    var dx=L?d[0]:-d[0], dy=d[1];
+    [0.45,1.0].forEach(function(f){
+      var ox=dx*(A*S*f+8), oy=dy*(B*S*f+8);
+      cc.push([C[0]+ox,C[1]+oy+5,dx>0?'start':(dx<0?'end':'middle')]);
+    });
+  });
+  [[C[0]-A*S-8,C[1]+5,'end'],[C[0]+A*S+8,C[1]+5,'start'],[C[0],C[1]-B*S-8,'middle'],[C[0],C[1]+B*S+18,'middle']]
+    .forEach(function(c){cc.push(c);});
+  pl.put(tc,cc);
+
+  var to=txt('もとの楕円','#777',13); gL.appendChild(to);
+  pl.put(to,[[px(A)+4,py(-B)+4,'start'],[px(A)+4,py(B)-2,'start'],[px(-A)-4,py(-B)+4,'end'],[px(-A)-4,py(B)-2,'end'],
+             [px(0)+4,py(-B)+16,'start'],[px(0)-4,py(-B)+16,'end'],[px(A)+6,py(-1),'start'],[px(-A)-6,py(-1),'end']]);
+
+  // 目盛り（重なるものは出さない）
+  for(var i=-6;i<=6;i+=2){ if(i===0) continue;
+    var t1=txt(fmt(i)); gL.appendChild(t1); pl.maybe(t1,[px(i),py(0)+15,'middle']); }
+  for(var j=-4;j<=6;j+=2){ if(j===0) continue;
+    var t2=txt(fmt(j)); gL.appendChild(t2); pl.maybe(t2,[px(0)-5,py(j)+5,'end']); }
+  var tx=txt('x'); gL.appendChild(tx); pl.maybe(tx,[px(XMAX)-3,py(0)-6,'end']);
+  var ty=txt('y'); gL.appendChild(ty); pl.maybe(ty,[px(0)+6,py(YMAX)+13,'start']);
+}
+sx.addEventListener('input',draw);
+sy.addEventListener('input',draw);
+draw();
+</script>
+</body>
+</html>

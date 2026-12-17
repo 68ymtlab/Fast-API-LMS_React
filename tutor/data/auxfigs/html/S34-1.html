@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>2枚の平面が交わると直線</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN",sans-serif;}
+  .wrap{max-width:560px;margin:0 auto;padding:10px 10px 18px;box-sizing:border-box;overflow-x:hidden;}
+  h1{font-size:17px;margin:4px 0 6px;}
+  .pt{font-size:13px;margin:0 0 6px;}
+  svg{display:block;width:100%;height:auto;touch-action:none;}
+  .hint{font-size:13px;color:#333;margin:2px 0 4px;}
+  .btns{display:flex;gap:8px;margin:6px 0;}
+  button{flex:1;min-height:44px;font-size:14px;font-family:inherit;border-radius:6px;padding:0 4px;}
+  #bB{background:#1543c8;color:#fff;border:2px solid #1543c8;}
+  #bR{background:#c01818;color:#fff;border:2px solid #c01818;}
+  #bB[aria-pressed="false"]{background:#fff;color:#1543c8;border-style:dashed;}
+  #bR[aria-pressed="false"]{background:#fff;color:#c01818;border-style:dashed;}
+  .sl{display:flex;align-items:center;gap:10px;margin:2px 0 6px;}
+  .sl label{font-size:15px;min-width:74px;}
+  input[type=range]{flex:1;min-width:0;height:44px;-webkit-appearance:none;background:transparent;}
+  input[type=range]::-webkit-slider-runnable-track{height:4px;background:#111;}
+  input[type=range]::-moz-range-track{height:4px;background:#111;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:40px;height:40px;border-radius:50%;
+    background:#fff;border:3px solid #111;margin-top:-18px;}
+  input[type=range]::-moz-range-thumb{width:36px;height:36px;border-radius:50%;background:#fff;border:3px solid #111;}
+  .info{font-size:14px;line-height:1.8;}
+  .sw{display:inline-block;width:26px;height:0;border-top-width:3px;vertical-align:middle;margin-right:6px;}
+  .b{border-top-style:solid;border-top-color:#1543c8;}
+  .r{border-top-style:dashed;border-top-color:#c01818;}
+  .k{border-top-style:solid;border-top-color:#111;border-top-width:4px;}
+  .chk{color:#444;font-size:13px;margin-left:6px;}
+  svg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+</style>
+<div class="wrap">
+  <h1>2枚の平面が交わると直線</h1>
+  <p class="pt">見るポイント：2枚の平面の交わりが、ちょうど1本の直線になる</p>
+
+  <svg id="v" viewBox="0 0 360 330" role="img" aria-label="2平面とその交線"></svg>
+  <p class="hint">図はドラッグで回せます</p>
+
+  <div class="btns">
+    <button id="bB" aria-pressed="true">青の平面 ON</button>
+    <button id="bR" aria-pressed="true">赤の平面 ON</button>
+  </div>
+  <div class="sl">
+    <label for="t">t = <span id="tv">0.0</span></label>
+    <input id="t" type="range" min="-2" max="2" step="0.1" value="0">
+  </div>
+
+  <div class="info">
+    <span class="sw b"></span>x + y + z = 6<span class="chk" id="c1"></span><br>
+    <span class="sw r"></span>x − y + 5z = 4<span class="chk" id="c2"></span><br>
+    <span class="sw k"></span>(x, y, z) = (5, 1, 0) + t(−3, 2, 1)<br>
+    P(5 − 3t, 1 + 2t, t) = <span id="pv"></span>
+  </div>
+</div>
+<script>
+(function(){
+var NS="http://www.w3.org/2000/svg";
+var svg=document.getElementById("v");
+var VW=360, VH=330;
+var N1=[1,1,1], D1=6, N2=[1,-1,5], D2=4;   /* 例題1.13 */
+var P0=[5,1,0], DIR=[-3,2,1];
+var TMIN=-2, TMAX=2;                         /* スライダーの範囲 */
+var TP=2.5, W=4.2;                           /* 板：交線に沿って t∈[−2.5, 2.5]、幅 ±4.2 */
+var AXLO=-3, AXHI=8;
+
+function add(a,b){return [a[0]+b[0],a[1]+b[1],a[2]+b[2]];}
+function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
+function mul(a,k){return [a[0]*k,a[1]*k,a[2]*k];}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+function unit(a){var l=Math.sqrt(dot(a,a));return mul(a,1/l);}
+function L(t){return add(P0,mul(DIR,t));}     /* (5−3t, 1+2t, t) */
+
+/* 視点：両方の平面が斜めに見え（法線と視線の cos 0.74 / 0.51）、2枚の板の向きが画面上で約40°ずれる向き（node で確認） */
+var yaw=0.0, pit=0.35, C=[3,1,1], S=1, CX=0, CY=0;
+var B;
+function basis(){
+  var sa=Math.sin(yaw),ca=Math.cos(yaw),sb=Math.sin(pit),cb=Math.cos(pit);
+  B={ex:[-sa,ca,0], ey:[-ca*sb,-sa*sb,cb], ez:[ca*cb,sa*cb,sb]};
+}
+function proj(p){var q=sub(p,C);return [CX+S*dot(q,B.ex), CY-S*dot(q,B.ey)];}
+function depth(p){return dot(p,B.ez);}
+
+/* 各平面の板：交線をはさんで2つの半分（交わる平面どうしの前後を正しく描くため） */
+function halves(nv){
+  var w=unit(cross(nv,DIR)), a=L(-TP), b=L(TP);
+  return [1,-1].map(function(s){
+    var o=mul(w,s*W);
+    return [a,b,add(b,o),add(a,o)];
+  });
+}
+var HB=halves(N1), HR=halves(N2);
+
+/* 最初の視点で全体が収まるように縮尺を決める */
+(function fit(){
+  basis(); S=1; CX=0; CY=0;
+  var pts=[].concat(HB[0],HB[1],HR[0],HR[1],[[AXHI,0,0],[0,AXHI,0],[0,0,AXHI],[AXLO,0,0],[0,AXLO,0],[0,0,AXLO]]);
+  var xs=pts.map(function(p){return proj(p)[0];}), ys=pts.map(function(p){return proj(p)[1];});
+  var x0=Math.min.apply(null,xs),x1=Math.max.apply(null,xs),y0=Math.min.apply(null,ys),y1=Math.max.apply(null,ys);
+  S=Math.min((VW-40)/(x1-x0),(VH-36)/(y1-y0));
+  CX=VW/2-S*(x0+x1)/2; CY=VH/2-S*(y0+y1)/2;
+})();
+
+var showB=true, showR=true, tval=0;
+
+function el(name,at){var e=document.createElementNS(NS,name);for(var k in at) e.setAttribute(k,at[k]);return e;}
+function txt(x,y,s,at){
+  var o={x:x,y:y,"font-size":15,fill:"#111","text-anchor":"middle",stroke:"#fff","stroke-width":4,
+    "paint-order":"stroke","stroke-linejoin":"round"};
+  for(var k in at) o[k]=at[k];
+  var e=el("text",o); e.textContent=s; svg.appendChild(e); return e;
+}
+function seg(p,q,at){var a=proj(p),b=proj(q),o={x1:a[0],y1:a[1],x2:b[0],y2:b[1]};for(var k in at)o[k]=at[k];svg.appendChild(el("line",o));}
+
+function draw(){
+  basis();
+  while(svg.firstChild) svg.removeChild(svg.firstChild);
+
+  /* 座標軸（薄く） */
+  var O=proj([0,0,0]);
+  [[[AXLO,0,0],[AXHI,0,0],"x"],[[0,AXLO,0],[0,AXHI,0],"y"],[[0,0,AXLO],[0,0,AXHI],"z"]].forEach(function(a){
+    seg(a[0],a[1],{stroke:"#888","stroke-width":1.2});
+    var e=proj(a[1]),dx=e[0]-O[0],dy=e[1]-O[1],l=Math.hypot(dx,dy)||1;
+    txt(e[0]+dx/l*12,e[1]+dy/l*12+5,a[2],{fill:"#555"});
+  });
+  txt(O[0]-14,O[1]+16,"O",{fill:"#555"});
+
+  /* 平面（4つの半分を奥から順に） */
+  var items=[];
+  HB.forEach(function(P){items.push({P:P,col:"#1543c8",dash:"none",on:showB});});
+  HR.forEach(function(P){items.push({P:P,col:"#c01818",dash:"7 5",on:showR});});
+  items.forEach(function(it){var s=0;it.P.forEach(function(p){s+=depth(p);});it.z=s/4;});
+  items.sort(function(a,b){return a.z-b.z;});
+  items.forEach(function(it){
+    if(!it.on) return;
+    var pts=it.P.map(function(p){var q=proj(p);return q[0].toFixed(1)+","+q[1].toFixed(1);}).join(" ");
+    svg.appendChild(el("polygon",{points:pts,fill:it.col,"fill-opacity":0.2,stroke:it.col,
+      "stroke-width":1.6,"stroke-dasharray":it.dash,"stroke-linejoin":"round"}));
+  });
+
+  /* 交線：板の範囲だけ。2枚とも表示中なら太い黒、そうでなければ薄い灰色 */
+  var both=showB&&showR;
+  var a=proj(L(-TP)), b=proj(L(TP));
+  svg.appendChild(el("line",{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:both?"#111":"#bbb",
+    "stroke-width":both?4.5:3,"stroke-linecap":"round","stroke-dasharray":both?"none":"8 6"}));
+
+  /* 画面上の交線の向きと、それに垂直な向き */
+  var ux=b[0]-a[0], uy=b[1]-a[1], ul=Math.hypot(ux,uy)||1; ux/=ul; uy/=ul;
+  var nx=-uy, ny=ux; if(ny>0){nx=-nx;ny=-ny;}      /* n：画面で上側 */
+  /* 「交線」ラベル：t が大きい側の端のさらに先 */
+  var endT=proj(L(TP)), endB=proj(L(-TP)), tipFar=(endT[0]>endB[0])?endT:endB, sgn=(endT[0]>endB[0])?1:-1;
+  txt(tipFar[0]-sgn*ux*0-nx*20, tipFar[1]-ny*20+5, "交線", {"font-size":15,fill:both?"#111":"#888"});
+
+  /* 方向ベクトル (−3, 2, 1)：(5,1,0) から、交線の上側に平行にずらして描く */
+  var s0=proj(L(0)), s1=proj(L(1)), off=16;
+  var p1=[s0[0]+nx*off,s0[1]+ny*off], p2=[s1[0]+nx*off,s1[1]+ny*off];
+  var dx=p2[0]-p1[0], dy=p2[1]-p1[1], ln=Math.hypot(dx,dy)||1; dx/=ln; dy/=ln;
+  var h=11, hw=5;
+  svg.appendChild(el("line",{x1:p1[0],y1:p1[1],x2:p2[0]-dx*h,y2:p2[1]-dy*h,stroke:"#111","stroke-width":2.2}));
+  svg.appendChild(el("polygon",{fill:"#111",points:p2[0]+","+p2[1]+" "+(p2[0]-h*dx-hw*dy)+","+(p2[1]-h*dy+hw*dx)+" "+(p2[0]-h*dx+hw*dy)+","+(p2[1]-h*dy-hw*dx)}));
+  txt((p1[0]+p2[0])/2+nx*24-10,(p1[1]+p2[1])/2+ny*24+5,"(−3, 2, 1)",{"font-size":14});
+
+  /* 始点 (5,1,0) の印（P より先に描く） */
+  svg.appendChild(el("circle",{cx:s0[0],cy:s0[1],r:4.5,fill:"#fff",stroke:"#111","stroke-width":2}));
+  var anc=(-nx>0.3)?"start":((-nx<-0.3)?"end":"middle");
+  if(Math.abs(tval)>0.35) txt(s0[0]-nx*16,s0[1]-ny*16+8,"(5, 1, 0)",{"font-size":14,"text-anchor":anc});
+
+  /* 点 P（最後に描く） */
+  var P=L(tval), pp=proj(P);
+  svg.appendChild(el("circle",{cx:pp[0],cy:pp[1],r:6.5,fill:"#111",stroke:"#fff","stroke-width":2}));
+  txt(pp[0]-nx*16,pp[1]-ny*16+8,Math.abs(tval)<1e-9?"P(5, 1, 0)":"P",{"font-size":16,"font-weight":"600","text-anchor":anc});
+
+  /* 表示（すべて P の座標から計算） */
+  var f=function(x){var r=Math.round(x*10)/10;return (r===0?0:r).toFixed(1).replace("-","−");};
+  document.getElementById("pv").textContent="("+f(P[0])+", "+f(P[1])+", "+f(P[2])+")";
+  document.getElementById("tv").textContent=f(tval);
+  document.getElementById("c1").textContent="P では "+f(dot(N1,P));
+  document.getElementById("c2").textContent="P では "+f(dot(N2,P));
+}
+
+/* 操作 */
+var bB=document.getElementById("bB"), bR=document.getElementById("bR");
+bB.onclick=function(){showB=!showB;bB.setAttribute("aria-pressed",showB);bB.textContent="青の平面 "+(showB?"ON":"OFF");draw();};
+bR.onclick=function(){showR=!showR;bR.setAttribute("aria-pressed",showR);bR.textContent="赤の平面 "+(showR?"ON":"OFF");draw();};
+document.getElementById("t").oninput=function(){tval=parseFloat(this.value);draw();};
+
+var drag=false,lx=0,ly=0;
+svg.addEventListener("pointerdown",function(e){drag=true;lx=e.clientX;ly=e.clientY;svg.setPointerCapture(e.pointerId);});
+svg.addEventListener("pointermove",function(e){
+  if(!drag) return;
+  yaw-=(e.clientX-lx)*0.012; pit+=(e.clientY-ly)*0.010;
+  if(pit>1.3)pit=1.3; if(pit<-1.3)pit=-1.3;
+  lx=e.clientX; ly=e.clientY; draw();
+});
+svg.addEventListener("pointerup",function(){drag=false;});
+svg.addEventListener("pointercancel",function(){drag=false;});
+
+draw();
+})();
+</script>
+</html>

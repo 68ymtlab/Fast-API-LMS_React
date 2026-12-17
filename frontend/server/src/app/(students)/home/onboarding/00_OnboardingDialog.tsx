@@ -3,7 +3,12 @@
 import { useCallback, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+	Dialog,
+	DialogContent,
+	DialogHeader,
+	DialogTitle,
+} from "@/components/ui/dialog";
 import PageIntroduction from "./01_PageIntroduction";
 import InitialPasswordChange from "./02_InitialPasswordChange";
 import SystemOverview from "./03_SystemOverview";
@@ -11,9 +16,12 @@ import SystemOverview from "./03_SystemOverview";
 const onboardingDialog = ({
 	open_dialog,
 	setOpenDialog,
+	onComplete,
 }: {
 	open_dialog: boolean;
 	setOpenDialog: (open: boolean) => void;
+	/** 最後まで進んで「完了」を押したときだけ呼ばれる（途中で閉じた場合は次回また表示する） */
+	onComplete: () => void;
 }) => {
 	const [step, setStep] = useState(0);
 
@@ -55,7 +63,10 @@ const onboardingDialog = ({
 
 	return (
 		<Dialog open={open_dialog} onOpenChange={setOpenDialog}>
-			<DialogContent aria-describedby={undefined} className="!max-w-none w-[90vw] max-h-[95vh] overflow-y-auto rounded-xl bg-gradient-to-br from-slate-50 to-white shadow-2xl p-8 border border-slate-200">
+			<DialogContent
+				aria-describedby={undefined}
+				className="!max-w-none w-[94vw] sm:w-[90vw] max-h-[95vh] overflow-y-auto rounded-xl bg-white shadow-2xl p-4 pb-0 sm:p-8 sm:pb-0 border border-slate-200"
+			>
 				<DialogHeader>
 					{/* アクセシビリティ用のタイトル（画面上では非表示） */}
 					<DialogTitle className="sr-only">
@@ -63,7 +74,7 @@ const onboardingDialog = ({
 					</DialogTitle>
 				</DialogHeader>
 				{/* ステップインジケーター */}
-				<div className="flex items-center justify-between mb-8 relative">
+				<div className="flex items-center justify-between mb-4 sm:mb-8 relative">
 					{steps.map((s, index) => (
 						<div
 							key={s.id}
@@ -100,11 +111,11 @@ const onboardingDialog = ({
 
 				{/* 本文 */}
 				<Card className="bg-white/80 border border-gray-200 backdrop-blur-md shadow-lg rounded-lg">
-					<div className="p-10">{steps[step].content}</div>
+					<div className="p-4 sm:p-10">{steps[step].content}</div>
 				</Card>
 
-				{/* フッターボタン */}
-				<div className="flex justify-between mt-8">
+				{/* フッターボタン: スマホでも常に見えるよう下端に固定する */}
+				<div className="sticky bottom-0 z-10 -mx-4 mt-4 flex items-center justify-between gap-2 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-8 sm:mt-8 sm:px-8 sm:py-4">
 					{step > 0 ? (
 						<Button
 							variant="ghost"
@@ -117,11 +128,20 @@ const onboardingDialog = ({
 						<div />
 					)}
 
+					{steps[step].hideNextButton && (
+						<Button
+							variant="link"
+							onClick={handleNext}
+							className="text-gray-600"
+						>
+							すでに変更済みの方はスキップ
+						</Button>
+					)}
 					{!steps[step].hideNextButton && (
 						<Button
 							onClick={() => {
 								if (step === steps.length - 1) {
-									setOpenDialog(false);
+									onComplete();
 								} else {
 									handleNext();
 								}

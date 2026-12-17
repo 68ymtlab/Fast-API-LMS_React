@@ -5,6 +5,13 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
+	/* 学習画面の色（デザイン方針「計算用紙と赤ペン」）。利用者が選べるテーマ（--primary 等）とは別名 */
+	--color-ink: #1b2a41; /* 本文の文字（インク） */
+	--color-paper: #f5f7f8; /* 用紙 */
+	--color-grid: #d6e0e6; /* 罫線 */
+	--color-pencil: #1d5fa8; /* 青鉛筆（現在地・入力中） */
+	--color-pass: #1e7a4f; /* 正解 */
+	--color-redpen: #b3261e; /* 赤ペン（不正解） */
 	--radius-sm: calc(var(--radius) - 4px);
 	--radius-md: calc(var(--radius) - 2px);
 	--radius-lg: var(--radius);
@@ -275,5 +282,56 @@ html[data-theme="theme9"] {
 	50% {
 		opacity: 1;
 		transform: scale(1.1) rotate(10deg);
+	}
+}
+
+/* ===== 学習者画面の改善で追加した規則 ===== */
+
+/* 書体の切り替え（TextSizeMenu で学習者が選ぶ。未選択時は従来の書体のまま） */
+html[data-font="ud"] body {
+	font-family: var(--font-biz-ud), "BIZ UDPGothic", "BIZ UDPゴシック", sans-serif;
+}
+
+/* 問題文は「# Q1 …」のように見出しで書かれていることが多いので、問題欄の中では本文の大きさに揃える */
+.question-body :is(h1, h2, h3, h4) {
+	font-size: 1.0625rem;
+	font-weight: 600;
+	line-height: 1.9;
+	margin: 0;
+}
+/* 長い数式で画面幅を超えても、ページ全体を広げずにその数式（だけ）を横スクロールさせる。
+   ページが横に広がるとスマホでも PC 用の表示に切り替わり、下部の操作バーが消えてしまう */
+.question-body mjx-container[display="true"] {
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+.question-body {
+	min-width: 0;
+	max-width: 100%;
+	overflow-x: auto;
+	overflow-wrap: anywhere;
+	color: var(--color-ink);
+	font-size: 1.0625rem;
+	line-height: 1.9;
+}
+
+/* スマホ: 上のヘッダーと下の操作バーで隠れないよう、スクロール位置の基準に余白を取る
+   （入力欄へのフォーカスや scrollIntoView で、要素がバーの裏に入らないようにする） */
+@media (max-width: 767px) {
+	html {
+		scroll-padding-top: 56px;
+		scroll-padding-bottom: 88px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		/* biome-ignore lint/complexity/noImportantStyles: 視差効果を減らす設定は、他のアニメーション指定より必ず優先させる */
+		animation-duration: 0.01ms !important;
+		/* biome-ignore lint/complexity/noImportantStyles: 同上 */
+		transition-duration: 0.01ms !important;
 	}
 }

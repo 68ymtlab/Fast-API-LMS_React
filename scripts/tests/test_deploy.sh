@@ -30,6 +30,7 @@ run_case() {
     printf '%s\n' "${CASE_BACKEND_TOKEN_LINE:-AI_SERVER_TOKEN=abc}" >> "$T/backend/.env"
     printf '%s\n' "${CASE_NOTE_ENV:-AI_SERVER_TOKEN=abc}" > "$T/note/.env"
     printf 'TUTOR_SERVICE_TOKEN=abc\nTUTOR_DATABASE_URL=postgresql://x\n' > "$T/tutor/.env"
+    [ -n "${CASE_NO_UNITS:-}" ] || { mkdir -p "$T/tutor/data/units"; : > "$T/tutor/data/units/units_v2.json"; }
     : > "$T/tutor/data/stage4/embeddings.json"; : > "$T/tutor/data/stage4/knowledge_graph.json"
     FAKE_LOG="$T/log"; : > "$FAKE_LOG"
     out="$(env "$@" BACKUP_CHECK_WAIT=0 FAKE_LOG="$FAKE_LOG" PATH="$HERE/fakebin:$PATH" sh "$T/scripts/deploy.sh" 2>&1)"; rc=$?
@@ -50,7 +51,7 @@ run_case() {
     LAST_BACKUPDIR_PERM="$(ls -ld "$T/db/backups" 2>/dev/null | cut -c1-10)"
     rm -rf "$T"
     # 関数呼び出しの前に付けた CASE_* は、sh（dash）では呼び出し後も残る。次のケースに影響しないよう必ず消す
-    unset CASE_BACKEND_ENV CASE_LEGACY_IMAGE CASE_PRECREATE_BACKUP_DIR CASE_ROOT_ENV CASE_PERIODIC CASE_NOTE_ENV CASE_BACKEND_TOKEN_LINE CASE_NOTE_BACKUP
+    unset CASE_BACKEND_ENV CASE_LEGACY_IMAGE CASE_PRECREATE_BACKUP_DIR CASE_ROOT_ENV CASE_PERIODIC CASE_NO_UNITS CASE_NOTE_ENV CASE_BACKEND_TOKEN_LINE CASE_NOTE_BACKUP
 }
 
 run_case "正常: 既存データがあればバックアップして進む" 0 1 "[OK] DB バックアップ" \
@@ -61,6 +62,8 @@ assert_contains "up に --renew-anon-volumes が付く（古い .venv の匿名�
 assert_not_contains "名前付きボリュームを消す -v は付かない" "$LAST_UP" " down"
 assert_contains "up --build に frontend/server/.env が --env-file で渡る（NEXT_PUBLIC_* をビルドに渡すため）" "$LAST_UP" "--env-file frontend/server/.env"
 
+CASE_NO_UNITS=1 run_case "教科書の本文のデータが無い → 中止（説明の質問に答えられないまま公開しない）" 1 0 "units_v2.json" \
+    FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
 run_case "psql が失敗 → 空と誤認せず中止" 1 0 "DB の状態を確認できませんでした" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" FAKE_PSQL=fail
 run_case "psql の出力が不正 → 中止" 1 0 "出力が不正です" \
@@ -154,13 +157,13 @@ run_case "ALLOW_FRESH_UPLOADS=1 なら警告つきで空のアップロードボ
 assert_eq "アップロードのボリュームだけ作る" 1 "$LAST_VOLCREATE"
 
 # ---- ノート機能のボリューム（external）----
-run_case "ノート機能を初めて入れる（note コンテナもボリュームも無い）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（$N）を作成しました" \
+run_case "ノート機能を初めて入れる（note コンテナもボリュームも無い）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（${N}）を作成しました" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
 assert_eq "ノート機能のボリュームだけ作る" 1 "$LAST_VOLCREATE"
-run_case "note コンテナはあるのにボリュームが無い → 中止（消えた可能性。空で作らない）" 1 0 "ノート機能のボリューム（$N）がありません" \
+run_case "note コンテナはあるのにボリュームが無い → 中止（消えた可能性。空で作らない）" 1 0 "ノート機能のボリューム（${N}）がありません" \
     FAKE_CONTAINER=1 FAKE_NOTE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U"
 assert_eq "勝手に作らない" 0 "$LAST_VOLCREATE"
-run_case "上と同じでも ALLOW_FRESH_NOTE=1 なら、空のボリュームを作って進む" 0 1 "ノート機能のボリューム（$N）を作成しました" \
+run_case "上と同じでも ALLOW_FRESH_NOTE=1 なら、空のボリュームを作って進む" 0 1 "ノート機能のボリューム（${N}）を作成しました" \
     FAKE_CONTAINER=1 FAKE_NOTE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" ALLOW_FRESH_NOTE=1
 assert_eq "ノート機能のボリュームだけ作る" 1 "$LAST_VOLCREATE"
 run_case "note コンテナは無いが、DB にノートの記録がある → 中止（compose down のあとにボリュームが消えた）" 1 0 "DB にノートの記録が 5 件ある" \
@@ -174,7 +177,7 @@ run_case "ノートの記録の数を確かめられない（psql 失敗）→ �
 run_case "記録があっても ALLOW_FRESH_NOTE=1 なら、警告つきで空のボリュームを作って進む" 0 1 "ALLOW_FRESH_NOTE=1: 使っていた跡があります" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" FAKE_NOTE_RECORDS=5 ALLOW_FRESH_NOTE=1
 assert_eq "ノート機能のボリュームだけ作る" 1 "$LAST_VOLCREATE"
-run_case "ノートの記録が 0 件で、バックアップも無い（テーブルだけ先に作った）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（$N）を作成しました" \
+run_case "ノートの記録が 0 件で、バックアップも無い（テーブルだけ先に作った）→ ボリュームを作って進む" 0 1 "ノート機能のボリューム（${N}）を作成しました" \
     FAKE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U" FAKE_NOTE_RECORDS=0
 run_case "ノート機能のボリューム名も compose の設定から取る" 0 1 "[OK]    other-note-vol" \
     FAKE_NOTE_VOLUME_NAME=other-note-vol FAKE_CONTAINER=1 FAKE_NOTE_CONTAINER=1 FAKE_MOUNT=$V FAKE_VOLUMES="$V $U other-note-vol"

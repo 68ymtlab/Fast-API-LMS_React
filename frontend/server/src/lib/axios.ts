@@ -135,4 +135,7 @@ axiosInstance.interceptors.response.use(
 	},
 );
 
+// fetch で読む API（チューターの NDJSON ストリームなど）でも、同じトークンを使う
+export { getAccessTokenCached };
+
 export default axiosInstance;

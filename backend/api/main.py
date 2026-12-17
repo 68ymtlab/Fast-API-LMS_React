@@ -21,6 +21,7 @@ from api.routers.progress_router import progress_router
 from api.routers.assignments_router import assignments_router
 from api.routers.announcements_router import announcements_router
 from api.routers.tutor_router import tutor_router
+from api.routers.tutor_source_page_router import tutor_source_page_router
 from api.core.tutor_errors import register_tutor_error_handler
 from api.routers.notes_router import notes_router
 
@@ -81,6 +82,7 @@ app.include_router(progress_router, prefix="/api")
 app.include_router(assignments_router, prefix="/api")
 app.include_router(announcements_router, prefix="/api")
 app.include_router(tutor_router, prefix="/api")
+app.include_router(tutor_source_page_router, prefix="/api")
 app.include_router(notes_router, prefix="/api")
 
 # --- ノートの処理待ちの列 ---

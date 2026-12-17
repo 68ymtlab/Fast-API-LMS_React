@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>なす角で内積の符号が変わる</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;}
+  .wrap{max-width:340px;margin:0 auto;padding:8px 10px 16px;}
+  h1{font-size:17px;margin:4px 0 4px;}
+  .point{font-size:13px;margin:0 0 8px;line-height:1.4;}
+  .val{font-size:14px;margin:2px 0;line-height:1.5;white-space:nowrap;}
+  .ortho{font-size:15px;margin:4px 0 2px;min-height:22px;font-weight:bold;}
+  .bb{font-family:"STIX Two Math","Cambria Math","Noto Sans Math","Apple Symbols",serif;font-size:1.2em;line-height:1;}
+  svg{width:100%;height:auto;display:block;touch-action:none;}
+  .ctrl{margin-top:10px;font-size:13px;}
+  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:44px;background:transparent;}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#ccc;border-radius:3px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:44px;border-radius:22px;
+    background:#c62828;margin-top:-19px;border:none;}
+  input[type=range]::-moz-range-track{height:6px;background:#ccc;border-radius:3px;}
+  input[type=range]::-moz-range-thumb{width:44px;height:44px;border-radius:22px;background:#c62828;border:none;}
+</style>
+<div class="wrap">
+  <h1>なす角で内積の符号が変わる</h1>
+  <p class="point">見るポイント：θ が 90° を超えると内積が負になる（90° でちょうど 0）</p>
+  <p class="val"><span class="bb">𝕒</span> = (3, 0)，<span class="bb">𝕓</span> = (<span id="b1"></span>, <span id="b2"></span>)，‖<span class="bb">𝕒</span>‖ = 3，‖<span class="bb">𝕓</span>‖ = 4</p>
+  <p class="val">‖<span class="bb">𝕒</span>‖‖<span class="bb">𝕓</span>‖cosθ = 3×4×cos<span id="thd"></span> = <span id="v1"></span></p>
+  <p class="val">a<sub>1</sub>b<sub>1</sub> + a<sub>2</sub>b<sub>2</sub> = <span id="v2"></span></p>
+  <p class="ortho" id="ortho"></p>
+
+  <svg id="fig" viewBox="0 0 340 340" role="img" aria-label="内積と なす角の図">
+    <defs>
+      <marker id="mA" markerWidth="9" markerHeight="9" refX="7.5" refY="3.2" orient="auto">
+        <path d="M0,0 L8,3.2 L0,6.4 Z" fill="#1a4fd0"/>
+      </marker>
+      <marker id="mB" markerWidth="9" markerHeight="9" refX="7.5" refY="3.2" orient="auto">
+        <path d="M0,0 L8,3.2 L0,6.4 Z" fill="#c62828"/>
+      </marker>
+    </defs>
+    <g id="grid" stroke="#dcdcdc" stroke-width="1"></g>
+    <circle id="circ" cx="170" cy="170" r="120" fill="none" stroke="#bbbbbb" stroke-width="1" stroke-dasharray="4 4"/>
+    <line x1="20" y1="170" x2="320" y2="170" stroke="#777" stroke-width="1.2"/>
+    <line x1="170" y1="20" x2="170" y2="320" stroke="#777" stroke-width="1.2"/>
+    <text x="334" y="188" font-size="13" fill="#555" text-anchor="end">x</text>
+    <text x="176" y="15" font-size="13" fill="#555">y</text>
+    <text x="156" y="188" font-size="13" fill="#555">O</text>
+
+    <path id="sector" d="" fill="#c62828" fill-opacity="0.22" stroke="none"/>
+    <path id="arc" d="" fill="none" stroke="#c62828" stroke-width="1.6"/>
+
+    <line id="va" x1="170" y1="170" x2="260" y2="170" stroke="#1a4fd0" stroke-width="3.5" marker-end="url(#mA)"/>
+    <text id="la" class="bb" x="0" y="0" font-size="17" fill="#1a4fd0">𝕒</text>
+
+    <line id="vb" x1="170" y1="170" x2="170" y2="170" stroke="#c62828" stroke-width="3.5"
+          stroke-dasharray="7 4" marker-end="url(#mB)"/>
+    <circle id="pb" cx="170" cy="170" r="11" fill="#c62828"/>
+    <text id="lb" x="0" y="0" font-size="14" fill="#c62828" font-weight="bold">B</text>
+    <text id="lbv" class="bb" x="0" y="0" font-size="17" fill="#c62828" text-anchor="middle"
+          stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">𝕓</text>
+
+    <text id="lth" x="0" y="0" font-size="14" fill="#111" stroke="#fff" stroke-width="4"
+          stroke-linejoin="round" paint-order="stroke"></text>
+  </svg>
+
+  <div class="ctrl">
+    <label for="sl">θ（ドラッグでも動かせます）</label>
+    <input id="sl" type="range" min="0" max="180" step="1" value="45">
+  </div>
+</div>
+<script>
+(function(){
+  var S=30, OX=170, OY=170;              // 1単位=30px, 原点
+  var A=[3,0];                            // a=(3,0), ||a||=3
+  var RB=4;                               // ||b||=4
+  var deg=45, sgn=1;                      // 初期 θ=45°（上側）
+
+  function X(u){return OX+S*u;}
+  function Y(v){return OY-S*v;}
+
+  // 格子
+  var g=document.getElementById('grid'), d='';
+  for(var k=-5;k<=5;k++){
+    d+='M'+X(k)+' '+Y(-5)+'L'+X(k)+' '+Y(5);
+    d+='M'+X(-5)+' '+Y(k)+'L'+X(5)+' '+Y(k);
+  }
+  g.innerHTML='<path d="'+d+'" fill="none" stroke="#dcdcdc"/>';
+  document.getElementById('circ').setAttribute('r', S*RB);
+
+  var va=document.getElementById('va'), la=document.getElementById('la');
+  va.setAttribute('x2',X(A[0])); va.setAttribute('y2',Y(A[1]));
+  la.setAttribute('x',X(A[0])-6); la.setAttribute('y',Y(A[1])+22);
+
+  function fmt(v){ if(Math.abs(v)<0.005) v=0; var s=v.toFixed(2); if(s==='-0.00') s='0.00';
+    return s.replace('-','\u2212'); }
+  // 特別な角での正確な値（3×4×cosθ）。教科書の例 45° → 6√2
+  var EXACT={0:'12',30:'6\u221a3',45:'6\u221a2',60:'6',90:'0',120:'\u22126',135:'\u22126\u221a2',150:'\u22126\u221a3',180:'\u221212'};
+
+  function update(){
+    var th=deg*Math.PI/180, ph=sgn*th;
+    var b1=RB*Math.cos(ph), b2=RB*Math.sin(ph);
+
+    // 内積（2通りの計算）
+    var dot1=3*RB*Math.cos(th);          // ‖a‖‖b‖cosθ
+    var dot2=A[0]*b1+A[1]*b2;            // a1b1+a2b2
+    var ex=(deg===Math.round(deg))?EXACT[deg]:undefined;
+    document.getElementById('thd').textContent=deg+'\u00b0';
+    document.getElementById('v1').textContent=(ex!==undefined && ex!=='0' && ex.indexOf('\u221a')>=0)
+        ? ex+' \u2252 '+fmt(dot1) : fmt(dot1);
+    document.getElementById('v2').textContent=fmt(dot2);
+    document.getElementById('b1').textContent=fmt(b1);
+    document.getElementById('b2').textContent=fmt(b2);
+    var o=document.getElementById('ortho');
+    if(deg===90){ o.textContent='内積 = 0：直交'; o.style.color='#111'; }
+    else if(dot1>0){ o.textContent='内積は 正（θ < 90°）'; o.style.color='#c62828'; }
+    else { o.textContent='内積は 負（θ > 90°）'; o.style.color='#1a4fd0'; }
+
+    // b の矢印と点
+    var vb=document.getElementById('vb'), pb=document.getElementById('pb'), lb=document.getElementById('lb');
+    vb.setAttribute('x2',X(b1)); vb.setAttribute('y2',Y(b2));
+    pb.setAttribute('cx',X(b1)); pb.setAttribute('cy',Y(b2));
+    var ux=b1/RB, uy=b2/RB;
+    lb.setAttribute('x',X(b1)+20*ux-5); lb.setAttribute('y',Y(b2)-20*uy+5);
+    // 矢印 𝕓 のラベル：矢印の中ほど、𝕒 と反対の側に離す
+    var nx=(sgn>0)?-uy:uy, ny=(sgn>0)?ux:-ux;
+    var lbv=document.getElementById('lbv');
+    lbv.setAttribute('x',X(2.1*ux)+16*nx); lbv.setAttribute('y',Y(2.1*uy)-16*ny+6);
+
+    // 扇形（a の向きから b の向きへ）
+    var r=58, warm=(dot1>0);
+    var col=warm?'#c62828':'#1a4fd0';
+    var ex=OX+r*Math.cos(ph), ey=OY-r*Math.sin(ph);
+    var sweep=(ph>0)?0:1;
+    var sec=document.getElementById('sector'), arc=document.getElementById('arc');
+    if(deg<0.5){ sec.setAttribute('d',''); arc.setAttribute('d',''); }
+    else{
+      sec.setAttribute('d','M'+OX+' '+OY+'L'+(OX+r)+' '+OY+'A'+r+' '+r+' 0 0 '+sweep+' '+ex+' '+ey+'Z');
+      arc.setAttribute('d','M'+(OX+r)+' '+OY+'A'+r+' '+r+' 0 0 '+sweep+' '+ex+' '+ey);
+    }
+    sec.setAttribute('fill',col); arc.setAttribute('stroke',col);
+    sec.setAttribute('fill-opacity',(deg===90)?'0.10':'0.22');
+
+    // θ の値（扇形の外側に置く）
+    // 角が小さいときは矢印に重ならないよう、b の外側に置く
+    var mid=(deg<35)? ph+sgn*25*Math.PI/180 : ph/2, R=r+26;
+    var lt=document.getElementById('lth');
+    var outside=(deg<35);
+    lt.setAttribute('x',OX+R*Math.cos(mid)+(outside?0:8));
+    lt.setAttribute('text-anchor',outside?'end':'start');
+    lt.setAttribute('y',OY-R*Math.sin(mid)+5);
+    lt.textContent='θ = '+deg.toFixed(0)+'°';
+
+    document.getElementById('sl').value=deg;
+  }
+
+  function setFromPoint(cx,cy){
+    var ph=Math.atan2(OY-cy, cx-OX);
+    var t=Math.abs(ph)*180/Math.PI;
+    if(Math.abs(t-90)<2.5) t=90;          // 90° に合わせやすくする
+    deg=Math.round(t);                   // スライダーと同じ 1° 刻み
+    sgn=(ph<0)?-1:1;
+    update();
+  }
+
+  var svg=document.getElementById('fig'), dragging=false;
+  function toView(e){
+    var r=svg.getBoundingClientRect();
+    return [(e.clientX-r.left)*340/r.width, (e.clientY-r.top)*340/r.height];
+  }
+  svg.addEventListener('pointerdown',function(e){
+    dragging=true; svg.setPointerCapture(e.pointerId);
+    var p=toView(e); setFromPoint(p[0],p[1]); e.preventDefault();
+  });
+  svg.addEventListener('pointermove',function(e){
+    if(!dragging) return; var p=toView(e); setFromPoint(p[0],p[1]); e.preventDefault();
+  });
+  svg.addEventListener('pointerup',function(){dragging=false;});
+  svg.addEventListener('pointercancel',function(){dragging=false;});
+
+  document.getElementById('sl').addEventListener('input',function(){
+    deg=parseFloat(this.value); update();
+  });
+
+  update();
+})();
+</script>
+</html>

@@ -1,0 +1,221 @@
+{
+ "figures": {
+  "S01-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "df2967617932037696cd7cf1e3a015e17423acb4590908cf420449c51c5c9052",
+   "tests": 8
+  },
+  "S02-1": {
+   "mutations": 11,
+   "mutations_survived": 0,
+   "sha256": "303cb4a4cf73ae51f6671afb64cdcac07772bf982764630a1ef1a1fef2b372b2",
+   "tests": 7
+  },
+  "S04-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "d38e5f53bcbbf32a23fcf1360583464fc2b4f7779dfc903863fa4720bca5db77",
+   "tests": 6
+  },
+  "S05-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "207dffa5e98c7b6dc75db74efd0fdf6e399ba28e68624e8e8ad5f0628ed5f524",
+   "tests": 6
+  },
+  "S06-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "2915e0423fc07540b2480612e0875806166d80ddab868bb658b9fb7bc0770b9e",
+   "tests": 8
+  },
+  "S09-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "71d616008baf448ebc1bc819647b2d29a983012228e04f1011dc87bc2b47ac67",
+   "tests": 5
+  },
+  "S10-1": {
+   "mutations": 9,
+   "mutations_survived": 0,
+   "sha256": "83a8c9ff6b84b07d7fd40755fe9868e33ea181dcd73fa809d9e22f9cd5e0915d",
+   "tests": 6
+  },
+  "S11-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "40b3410999b3c85ee3965534b2761efe8ee432e0716cb15caf32ddd8cab27f60",
+   "tests": 8
+  },
+  "S12-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "012ce387463f915751e9616a2877654bb1424a33d35a86d26263420d0e0e2865",
+   "tests": 6
+  },
+  "S13-1": {
+   "mutations": 9,
+   "mutations_survived": 0,
+   "sha256": "b7ea627634fb94ba72763959f3d992cf5bd92732b3cf7dbd17ddf81a2e8161dc",
+   "tests": 7
+  },
+  "S14-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "ef8750dde32b161e2f6cf10615824a6f38281cbd56d480661ffa6dd3aa5ea604",
+   "tests": 6
+  },
+  "S15-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "6356d252a90e42ff7c062fb7dd3b55a3f881315ca78449864fdc0bb0b6cf5c34",
+   "tests": 8
+  },
+  "S16-1": {
+   "mutations": 9,
+   "mutations_survived": 0,
+   "sha256": "0b18bc0fef8364d001a1d4fc990cff6d2c2c9edb9917b00213390be9b6e92b49",
+   "tests": 5
+  },
+  "S17-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "6a77169abaf8da34a60b67cfcde033ecfa921c1619736b9928c6750b53bad279",
+   "tests": 4
+  },
+  "S19-1": {
+   "mutations": 11,
+   "mutations_survived": 0,
+   "sha256": "725efbe0cca9badeddede568d1d2f57d24cf3e20dd9750f51186c1b99694167d",
+   "tests": 6
+  },
+  "S20-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "9ea6978cd8cb130c2564013e8acbb92c311f2dedb24e56f524f31df93dc43009",
+   "tests": 6
+  },
+  "S21-1": {
+   "mutations": 9,
+   "mutations_survived": 0,
+   "sha256": "bde758c4162549d28e778b14d39ae2ebe866d505b19f6ad0635b2398dc89d7d5",
+   "tests": 8
+  },
+  "S24-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "a5a5670330d13519436fcc20c8428c06aa08a60e5e6148241c1c55814197c45d",
+   "tests": 7
+  },
+  "S25-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "d13cca748cb691c5372d694bd27b55dbc6044cfa89edca2defc868c347bd56ba",
+   "tests": 8
+  },
+  "S26-1": {
+   "mutations": 7,
+   "mutations_survived": 0,
+   "sha256": "4db09b0fe200f340879f9cba9f13f43b44b99c8b09bfeaeaea867039602985eb",
+   "tests": 7
+  },
+  "S27-1": {
+   "mutations": 11,
+   "mutations_survived": 0,
+   "sha256": "a2307705e5136af25de379f504330339ad3feffc0d9daf72bb9d3d3687c59575",
+   "tests": 8
+  },
+  "S28-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "3d299b85395b37839e021e0a120e620d216fb25581f600d8e64db6b314d75ed8",
+   "tests": 8
+  },
+  "S30-1": {
+   "mutations": 9,
+   "mutations_survived": 0,
+   "sha256": "b7871638814afb2b77b27d10dd1bfc6884433be77e602fd40916a65cd231ca7e",
+   "tests": 8
+  },
+  "S31-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "bb9c5f33e118e379df336efceb9f11df714c79e28a6b65920f31bafde9edb6e3",
+   "tests": 7
+  },
+  "S32-1": {
+   "mutations": 13,
+   "mutations_survived": 0,
+   "sha256": "2f0bbab29c468710abbd222f421ba0131fcc1af176b4ca26ef12522ba3546411",
+   "tests": 9
+  },
+  "S33-1": {
+   "mutations": 14,
+   "mutations_survived": 0,
+   "sha256": "439f37079cdedd60447011794e2ac4662728f1a6fa0bd0f052a0cfbac688f05b",
+   "tests": 6
+  },
+  "S34-1": {
+   "mutations": 9,
+   "mutations_survived": 0,
+   "sha256": "e7592a2d7e614da49f2305fee15bc350db9d990f0f90f2e31bb1c3991289d56e",
+   "tests": 6
+  },
+  "S37-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "34ecfb50d91d5373e130b0b279a46d2c349011357ea22792aa8b5497e98477a3",
+   "tests": 10
+  },
+  "S38-1": {
+   "mutations": 8,
+   "mutations_survived": 0,
+   "sha256": "bf4707ad385767fa27defbcd5a9661c21987efa2d5f830f23561a268f30d5e2d",
+   "tests": 6
+  },
+  "S39-1": {
+   "mutations": 12,
+   "mutations_survived": 0,
+   "sha256": "a5602c5c89bce50e391ddddba9283756554e4e13d35efbfd2c0e5f27d5f647b5",
+   "tests": 11
+  },
+  "S40-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "e571f7f0054ce159af4eabdc1e037edd5e7ff9cfc1a616d48c76a7917818bbd4",
+   "tests": 7
+  },
+  "S41-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "5514dc7ced60850d41922e946f3a37692798526851aed8701ec186da5b1da91f",
+   "tests": 10
+  },
+  "S42-1": {
+   "mutations": 11,
+   "mutations_survived": 0,
+   "sha256": "dbd12988fa708554a772cc61c1470ea0339079e74b2a3216efcda32924a766f3",
+   "tests": 10
+  },
+  "S43-1": {
+   "mutations": 11,
+   "mutations_survived": 0,
+   "sha256": "3714fbfd8525c174fc8913d74c45032821bd1dfa73103fa9b916fc4b8a627632",
+   "tests": 6
+  },
+  "S44-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "d63f9ce078aba2fc9e507149fb9cab0d2fff6af880559bf346c6e5a741e208e9",
+   "tests": 8
+  },
+  "S45-1": {
+   "mutations": 10,
+   "mutations_survived": 0,
+   "sha256": "684d29df4c3317db6ac34b46d1c345ffaac056f06dda5bb3ac9fed2ead62aef9",
+   "tests": 7
+  }
+ },
+ "note": "数値の検査（tests_auxfigs）に通った図と、その HTML の sha256。チューターは一致する図だけを出す。手で書きかえない。"
+}

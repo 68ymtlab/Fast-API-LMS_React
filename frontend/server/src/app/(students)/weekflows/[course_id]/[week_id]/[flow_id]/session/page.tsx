@@ -115,6 +115,7 @@ function FlowSessionPage() {
 	};
 
 	// Initialize or resume flow session
+	// biome-ignore lint/correctness/useExhaustiveDependencies: flow_id が変わったときだけセッションを初期化する（補助関数は flow_id しか参照しない）
 	useEffect(() => {
 		const initializeSession = async () => {
 			try {
@@ -162,6 +163,7 @@ function FlowSessionPage() {
 				saveSessionState(newSessionData, 1);
 			} catch (err) {
 				setError("セッションの開始に失敗しました");
+				setLoading(false);
 				console.error(err);
 			}
 		};
@@ -171,45 +173,18 @@ function FlowSessionPage() {
 		}
 	}, [flow_id]);
 
-	// Check answer status for all pages when session starts
+	// セッション開始時、まだ状況のないページだけを「未解答」で埋める。
+	// 以前は全ページの解答を API で 1 ページずつ取得したうえで結果に関係なく「未解答」にしており、
+	// 取得中に学習者が解答すると、その結果を上書きしていた
 	useEffect(() => {
-		const checkAllAnswerStatus = async () => {
-			if (!flowSession) return;
-
-			const statusMap: Record<number, AnswerStatus> = {};
-
+		if (!flowSession) return;
+		setPageAnswerStatus((prev) => {
+			const next = { ...prev };
 			for (let page = 1; page <= flowSession.total_pages; page++) {
-				try {
-					const answerResponse = await axios.get(
-						`/get_blank_answer/${flowSession.flow_session_id}/${page}`,
-					);
-
-					if (answerResponse.data && answerResponse.data.length > 0) {
-						// Check if there are answers for this page
-						const hasAnswers = answerResponse.data.some(
-							(answer: any) => answer.answer,
-						);
-						if (hasAnswers) {
-							// For now, we'll check the correct status when the user visits the page
-							// This could be enhanced to check correctness immediately
-							statusMap[page] = "unanswered"; // Will be updated when user visits the page
-						} else {
-							statusMap[page] = "unanswered";
-						}
-					} else {
-						statusMap[page] = "unanswered";
-					}
-				} catch (err) {
-					statusMap[page] = "unanswered";
-				}
+				if (!next[page]) next[page] = "unanswered";
 			}
-
-			setPageAnswerStatus(statusMap);
-		};
-
-		if (flowSession && Object.keys(pageAnswerStatus).length === 0) {
-			checkAllAnswerStatus();
-		}
+			return next;
+		});
 	}, [flowSession]);
 
 	// Fetch page data when session is ready or page changes
@@ -373,6 +348,7 @@ function FlowSessionPage() {
 	};
 
 	// ダイアログopen時に取得
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ヒントを開いたとき・ページが変わったときだけ取得する（取得関数は依存に含めた値しか使わない）
 	useEffect(() => {
 		if (hintOpen && flowSession?.flow_session_id && currentPage) {
 			getHint();
@@ -426,6 +402,7 @@ function FlowSessionPage() {
 		setIsDragging(false);
 	};
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ドラッグ中だけリスナーを登録し、dragOffset が変わったら登録し直す
 	useEffect(() => {
 		if (isDragging) {
 			document.addEventListener("mousemove", handleMouseMove);
@@ -438,6 +415,7 @@ function FlowSessionPage() {
 	}, [isDragging, dragOffset]);
 
 	// ページ切り替え時にタイマー開始
+	// biome-ignore lint/correctness/useExhaustiveDependencies: ページ・セッションが切り替わったときだけヒントのタイマーを始め直す
 	useEffect(() => {
 		setShowHintTooltip(false);
 		setHintTooltipClosed(false);
@@ -447,7 +425,7 @@ function FlowSessionPage() {
 		};
 	}, [currentPage, flowSession?.flow_session_id]);
 
-	if (loading) {
+	if (loading && !error) {
 		return (
 			<MathJaxSetup>
 				<div className="flex items-center justify-center min-h-screen">
@@ -460,8 +438,22 @@ function FlowSessionPage() {
 	if (error) {
 		return (
 			<MathJaxSetup>
-				<div className="flex items-center justify-center min-h-screen">
+				<div
+					className="flex flex-col items-center justify-center gap-4 min-h-screen"
+					role="alert"
+				>
 					<div className="text-red-600">{error}</div>
+					<div className="flex gap-3">
+						<Button variant="outline" onClick={() => window.location.reload()}>
+							もう一度試す
+						</Button>
+						<Button
+							variant="outline"
+							onClick={() => router.push(`/weekflows/${course_id}/${week_id}`)}
+						>
+							演習問題一覧に戻る
+						</Button>
+					</div>
 				</div>
 			</MathJaxSetup>
 		);
@@ -487,6 +479,7 @@ function FlowSessionPage() {
 
 							return (
 								<button
+									type="button"
 									key={pageNum}
 									onClick={() => handleJumpToPage(pageNum)}
 									className={`
@@ -538,6 +531,7 @@ function FlowSessionPage() {
 						<DialogPrimitive.Root open={hintOpen} onOpenChange={setHintOpen}>
 							<DialogPrimitive.Trigger asChild>
 								<button
+									type="button"
 									style={{
 										backgroundColor: "#FFD600",
 										color: "#111",
@@ -598,6 +592,7 @@ function FlowSessionPage() {
 								>
 									<span>⏱️ ヒントがありますよ！</span>
 									<button
+										type="button"
 										onClick={() => {
 											setHintTooltipClosed(true);
 											setShowHintTooltip(false);
@@ -636,9 +631,11 @@ function FlowSessionPage() {
 										ref={hintRef}
 										style={{
 											position: "fixed",
-											left: hintPosition.x || "calc(100vw - 520px)",
-											top: hintPosition.y || "calc(100vh - 22rem)",
-											width: "480px",
+											left:
+												hintPosition.x || "max(0.75rem, calc(100vw - 520px))",
+											top:
+												hintPosition.y || "max(0.75rem, calc(100vh - 22rem))",
+											width: "min(480px, calc(100vw - 1.5rem))",
 											minHeight: "220px",
 											maxHeight: "80vh",
 											zIndex: 200,
@@ -653,6 +650,7 @@ function FlowSessionPage() {
 										}}
 										className="custom-scrollbar"
 									>
+										{/* biome-ignore lint/a11y/noStaticElementInteractions: ヒントの枠をマウスで動かすための領域（閉じるボタンはキーボードで操作できる） */}
 										<div
 											style={{
 												position: "relative",

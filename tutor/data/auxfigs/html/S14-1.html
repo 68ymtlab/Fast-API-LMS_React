@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>x 軸のまわりの回転</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 10px;
+    background: #fff; color: #111;
+    font-family: "Hiragino Sans", "Yu Gothic", sans-serif;
+    font-size: 14px; line-height: 1.5;
+    max-width: 520px; margin-left: auto; margin-right: auto;
+    overflow-x: hidden;
+  }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  .point { font-size: 13px; margin: 0 0 8px; }
+  #stage { width: 100%; touch-action: none; display: block; border: 1px solid #bbb; }
+  .ctrl { margin-top: 10px; }
+  .ctrl label { display: block; font-size: 14px; margin-bottom: 2px; }
+  input[type=range] {
+    width: 100%; height: 44px; margin: 0; background: transparent;
+    -webkit-appearance: none; appearance: none;
+  }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; background: #ccc; border-radius: 3px; }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 40px; height: 40px; border-radius: 50%;
+    background: #fff; border: 3px solid #111; margin-top: -17px;
+  }
+  input[type=range]::-moz-range-track { height: 6px; background: #ccc; border-radius: 3px; }
+  input[type=range]::-moz-range-thumb { width: 40px; height: 40px; border-radius: 50%; background: #fff; border: 3px solid #111; }
+  button {
+    min-height: 44px; min-width: 44px; padding: 0 14px;
+    font-size: 14px; font-family: inherit;
+    background: #fff; color: #111; border: 1px solid #111; border-radius: 6px;
+  }
+  .info { margin-top: 8px; font-size: 14px; }
+  .par { display: inline-flex; align-items: stretch; }
+  .par .pl, .par .pr { width: 6px; border: 0 solid #111; }
+  .par .pl { border-left-width: 2px; border-radius: 10px 0 0 10px / 50% 0 0 50%; }
+  .par .pr { border-right-width: 2px; border-radius: 0 10px 10px 0 / 0 50% 50% 0; }
+  table.mat { border-collapse: collapse; }
+  table.mat td { padding: 0 4px; text-align: right; font-size: 14px; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .red { color: #c0272d; }
+  .note { font-size: 14px; margin-top: 6px; font-weight: bold; }
+  .mono { font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<h1>x 軸のまわりの回転</h1>
+<p class="point">見るポイント：x は変わらず、y, z だけが R<sub>θ</sub> で混ざる（右ネジの向きが正）</p>
+
+<svg id="stage" viewBox="0 0 360 330" role="img" aria-label="x軸のまわりの回転"></svg>
+
+<div style="font-size:14px;color:#1a56a8;margin-top:4px">青い矢印：正の回転の向き（右ネジ）</div>
+<div class="ctrl">
+  <label for="th">θ = <span id="thlab" class="mono">90°</span>（スライダー）</label>
+  <input id="th" type="range" min="0" max="180" step="1" value="90">
+</div>
+<div class="ctrl"><button id="reset">視点をもどす</button></div>
+
+<div class="info">
+  <div class="row">
+    <span class="par"><span class="pl"></span><table class="mat"><tr><td>u</td></tr><tr><td>v</td></tr><tr><td>w</td></tr></table><span class="pr"></span></span>
+    <span>=</span>
+    <span class="par"><span class="pl"></span><table class="mat">
+      <tr><td>1</td><td>0</td><td>0</td></tr>
+      <tr><td>0</td><td>cos θ</td><td>−sin θ</td></tr>
+      <tr><td>0</td><td>sin θ</td><td>cos θ</td></tr>
+    </table><span class="pr"></span></span>
+    <span class="par"><span class="pl"></span><table class="mat"><tr><td>x</td></tr><tr><td>y</td></tr><tr><td>z</td></tr></table><span class="pr"></span></span>
+  </div>
+  <div class="row">
+    <span>θ = <span id="th3" class="mono">90°</span> では</span>
+    <span class="par"><span class="pl"></span><table class="mat" id="mat">
+      <tr><td>1</td><td>0</td><td>0</td></tr>
+      <tr><td>0</td><td id="m11">0.00</td><td id="m12">−1.00</td></tr>
+      <tr><td>0</td><td id="m21">1.00</td><td id="m22">0.00</td></tr>
+    </table><span class="pr"></span></span>
+  </div>
+  <div style="margin-top:6px">P(x, y, z) = (2, 2, 1)</div>
+  <div><span class="red">Q(u, v, w) = <span id="uvw" class="mono">(2.00, −1.00, 2.00)</span></span></div>
+  <div class="note">u = x のまま</div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var svg = document.getElementById("stage");
+  var W = 360, H = 330, CX = 184, CY = 168, SC = 50;
+
+  // 視点：方位角 az（z軸まわり）、仰角 el
+  // 初期視点：x が左下手前、y が右、z が上（教科書の座標軸の向き）。
+  // P と Q が軸の線から離れて見え、円（x=2 の平面）がつぶれない向き。
+  var AZ0 = 0.45, EL0 = 0.6, SCREW_X = 1.2;
+  var az = AZ0, el = EL0;
+
+  // 投影：手前 x、右 y、上 z
+  function proj(p){
+    var ca = Math.cos(az), sa = Math.sin(az);
+    var ce = Math.cos(el), se = Math.sin(el);
+    // 画面右方向 e1, 画面上方向 e2（z が上になるよう構成）
+    var ex = p[0], ey = p[1], ez = p[2];
+    var sx = ex*(-sa) + ey*(ca);
+    var depth = ex*(ca*ce) + ey*(sa*ce) + ez*(se); // 視線方向成分（大きいほど手前）
+    var sy = ex*(-ca*se) + ey*(-sa*se) + ez*(ce);
+    return [CX + SC*sx, CY - SC*sy, depth];
+  }
+  function sp(p){ var q = proj(p); return q[0].toFixed(2) + "," + q[1].toFixed(2); }
+
+  function el2(tag, attrs){
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+  function text(p, s, dx, dy, cls, anchor, size){
+    var q = proj(p);
+    var t = el2("text", {x:(q[0]+dx), y:(q[1]+dy), "font-size":(size||13),
+      "text-anchor":(anchor||"middle"), fill:(cls||"#111"),
+      "font-family":"Hiragino Sans, Yu Gothic, sans-serif",
+      stroke:"#fff", "stroke-width":3, "paint-order":"stroke", "stroke-linejoin":"round"});
+    t.textContent = s;
+    return t;
+  }
+
+  var P = [2,2,1];
+  var R = Math.sqrt(P[1]*P[1] + P[2]*P[2]); // = sqrt5
+  var theta = 90 * Math.PI/180;
+
+  function image(th){
+    var c = Math.cos(th), s = Math.sin(th);
+    return [P[0], P[1]*c - P[2]*s, P[1]*s + P[2]*c];
+  }
+
+  function draw(){
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var g = el2("g", {});
+    svg.appendChild(g);
+
+    var Q = image(theta);
+
+    // ---- 軸（-3〜3）
+    var axes = [
+      {v:[1,0,0], name:"x", lp:[3.45,0,0]},
+      {v:[0,1,0], name:"y", lp:[0,3.4,0]},
+      {v:[0,0,1], name:"z", lp:[0,0,3.35]}
+    ];
+    axes.forEach(function(a){
+      var A = [-3*a.v[0], -3*a.v[1], -3*a.v[2]];
+      var B = [3*a.v[0], 3*a.v[1], 3*a.v[2]];
+      var pa = proj(A), pb = proj(B);
+      g.appendChild(el2("line", {x1:pa[0], y1:pa[1], x2:pb[0], y2:pb[1],
+        stroke:"#111", "stroke-width":(a.name==="x"?1.8:1.1),
+        "stroke-dasharray": (a.name==="x" ? "none" : "none"), opacity: (a.name==="x"?1:0.75)}));
+      // 目盛
+      for (var k=-3;k<=3;k++){
+        if (k===0) continue;
+        var tp = proj([k*a.v[0], k*a.v[1], k*a.v[2]]);
+        g.appendChild(el2("circle", {cx:tp[0], cy:tp[1], r:1.5, fill:"#111", opacity:0.55}));
+      }
+      g.appendChild(text(a.lp, a.name, 0, 5, "#111", "middle", 14));
+    });
+
+    // 軸の正方向の矢（小）
+    axes.forEach(function(a){
+      var b = proj([3*a.v[0],3*a.v[1],3*a.v[2]]);
+      var m = proj([2.6*a.v[0],2.6*a.v[1],2.6*a.v[2]]);
+      var dx = b[0]-m[0], dy = b[1]-m[1], L = Math.hypot(dx,dy) || 1;
+      dx/=L; dy/=L;
+      var nx = -dy, ny = dx;
+      g.appendChild(el2("polygon", {points:
+        (b[0])+","+(b[1])+" "+(b[0]-7*dx+3.5*nx)+","+(b[1]-7*dy+3.5*ny)+" "+
+        (b[0]-7*dx-3.5*nx)+","+(b[1]-7*dy-3.5*ny), fill:"#111", opacity:0.8}));
+    });
+
+    // ---- Q が動く円（x=2 の平面、半径 R）
+    var pts = [];
+    for (var i=0;i<=180;i++){
+      var t = i/180*2*Math.PI;
+      // 円：中心(2,0,0)、y=R cos t, z=R sin t（x軸に垂直）
+      pts.push(sp([P[0], R*Math.cos(t), R*Math.sin(t)]));
+    }
+    g.appendChild(el2("polygon", {points: pts.join(" "), fill:"#c0272d",
+      "fill-opacity":0.07, stroke:"#c0272d", "stroke-width":1,
+      "stroke-dasharray":"4 3", opacity:0.75}));
+
+    // 円の中心（x軸上の点 (2,0,0)）と半径の補助線
+    var cen = proj([P[0],0,0]);
+    g.appendChild(el2("circle", {cx:cen[0], cy:cen[1], r:2.2, fill:"#111"}));
+    var pp = proj(P), pq = proj(Q);
+    g.appendChild(el2("line", {x1:cen[0], y1:cen[1], x2:pp[0], y2:pp[1],
+      stroke:"#111", "stroke-width":0.9, "stroke-dasharray":"2 3", opacity:0.6}));
+    g.appendChild(el2("line", {x1:cen[0], y1:cen[1], x2:pq[0], y2:pq[1],
+      stroke:"#c0272d", "stroke-width":0.9, "stroke-dasharray":"2 3", opacity:0.7}));
+
+    // ---- 原点から P への細い矢印
+    function arrow(from, to, color, wdt, head){
+      var a = proj(from), b = proj(to);
+      var dx = b[0]-a[0], dy = b[1]-a[1], L = Math.hypot(dx,dy) || 1;
+      var ux = dx/L, uy = dy/L;
+      var tipx = b[0], tipy = b[1];
+      var bx = tipx - head*ux, by = tipy - head*uy;
+      g.appendChild(el2("line", {x1:a[0], y1:a[1], x2:bx, y2:by, stroke:color, "stroke-width":wdt}));
+      var nx = -uy, ny = ux, hw = head*0.42;
+      g.appendChild(el2("polygon", {points:
+        tipx+","+tipy+" "+(bx+hw*nx)+","+(by+hw*ny)+" "+(bx-hw*nx)+","+(by-hw*ny), fill:color}));
+    }
+    arrow([0,0,0], P, "#111", 1.1, 9);
+    arrow([0,0,0], Q, "#c0272d", 2.0, 11);
+
+    // ---- 回転の軌跡（P から Q まで、正の向き）
+    var arc = [];
+    var steps = Math.max(2, Math.round(Math.abs(theta)/Math.PI*90)+2);
+    for (var j=0;j<=steps;j++){
+      var tt = theta*j/steps;
+      arc.push(sp(image(tt)));
+    }
+    g.appendChild(el2("polyline", {points: arc.join(" "), fill:"none",
+      stroke:"#c0272d", "stroke-width":2.2, opacity:0.55}));
+
+    // ---- 右ネジの回転向きを示す小さな矢印（x軸上、x=-1.2 付近の小円弧）
+    var ox = SCREW_X, rr = 0.4, arcPts = [], a0 = -1.1, a1 = 2.6;
+    for (var m2=0;m2<=24;m2++){
+      var aa = a0 + (a1-a0)*m2/24;
+      arcPts.push(sp([ox, rr*Math.cos(aa), rr*Math.sin(aa)]));
+    }
+    g.appendChild(el2("polyline", {points: arcPts.join(" "), fill:"none",
+      stroke:"#1a56a8", "stroke-width":1.8}));
+    // 矢の先（正の向き = y→z 方向に進む）
+    var e1 = proj([ox, rr*Math.cos(a1), rr*Math.sin(a1)]);
+    var e0 = proj([ox, rr*Math.cos(a1-0.26), rr*Math.sin(a1-0.26)]);
+    var ddx = e1[0]-e0[0], ddy = e1[1]-e0[1], dL = Math.hypot(ddx,ddy)||1;
+    ddx/=dL; ddy/=dL;
+    g.appendChild(el2("polygon", {points:
+      e1[0]+","+e1[1]+" "+(e1[0]-8*ddx+3.6*(-ddy))+","+(e1[1]-8*ddy+3.6*ddx)+" "+
+      (e1[0]-8*ddx-3.6*(-ddy))+","+(e1[1]-8*ddy-3.6*ddx), fill:"#1a56a8"}));
+
+
+    // ---- 点 P, Q
+    g.appendChild(el2("circle", {cx:pp[0], cy:pp[1], r:4.5, fill:"#111"}));
+    g.appendChild(el2("circle", {cx:pq[0], cy:pq[1], r:5.5, fill:"#c0272d"}));
+
+    // ラベル（重なり回避：P は上側、Q は外向きにずらす）
+    g.appendChild(text(P, "P", 0, -10, "#111", "middle", 14));
+    var cq = proj([P[0],0,0]);
+    var vx = pq[0]-cq[0], vy = pq[1]-cq[1], vL = Math.hypot(vx,vy)||1;
+    g.appendChild(text(Q, "Q", 16*vx/vL, 16*vy/vL + 5, "#c0272d", "middle", 14));
+
+    g.appendChild(text([0,0,0], "O", 8, 19, "#111", "start", 14));
+
+    // 操作ヒント
+    var h = el2("text", {x:8, y:H-8, "font-size":13, fill:"#555",
+      "font-family":"Hiragino Sans, Yu Gothic, sans-serif"});
+    h.textContent = "ドラッグで視点を回す";
+    svg.appendChild(h);
+  }
+
+  function fmt(x){ var v = (Math.abs(x) < 5e-3) ? 0 : x; return v.toFixed(2).replace("-", "−"); }
+
+  function updateInfo(){
+    var deg = Math.round(theta*180/Math.PI);
+    var c = Math.cos(theta), s = Math.sin(theta);
+    document.getElementById("m11").textContent = fmt(c);
+    document.getElementById("m12").textContent = fmt(-s);
+    document.getElementById("m21").textContent = fmt(s);
+    document.getElementById("m22").textContent = fmt(c);
+    document.getElementById("thlab").textContent = deg + "°";
+    document.getElementById("th3").textContent = deg + "°";
+    var Q = image(theta);
+    document.getElementById("uvw").textContent =
+      "(" + fmt(Q[0]) + ", " + fmt(Q[1]) + ", " + fmt(Q[2]) + ")";
+  }
+
+  // スライダー
+  var slider = document.getElementById("th");
+  slider.addEventListener("input", function(){
+    theta = Number(slider.value) * Math.PI/180;
+    updateInfo(); draw();
+  });
+
+  // ドラッグで視点
+  var dragging = false, lx = 0, ly = 0;
+  svg.addEventListener("pointerdown", function(e){
+    dragging = true; lx = e.clientX; ly = e.clientY;
+    if (svg.setPointerCapture) svg.setPointerCapture(e.pointerId);
+  });
+  svg.addEventListener("pointermove", function(e){
+    if (!dragging) return;
+    az -= (e.clientX - lx) * 0.009;
+    el += (e.clientY - ly) * 0.009;
+    if (el > 1.35) el = 1.35;
+    if (el < -1.35) el = -1.35;
+    lx = e.clientX; ly = e.clientY;
+    draw();
+  });
+  function endDrag(){ dragging = false; }
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+  svg.addEventListener("pointerleave", endDrag);
+
+  document.getElementById("reset").addEventListener("click", function(){
+    az = AZ0; el = EL0; draw();
+  });
+
+  updateInfo();
+  draw();
+})();
+</script>
+</body>
+</html>

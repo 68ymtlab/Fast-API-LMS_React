@@ -35,10 +35,10 @@ interface Lesson {
 }
 
 interface LessonItem {
-    id: number;
-    lesson_id: number;
-    title: string;
-    display_order: number;
+	id: number;
+	lesson_id: number;
+	title: string;
+	display_order: number;
 }
 
 interface Content {
@@ -48,32 +48,41 @@ interface Content {
 	order: number;
 }
 
-// カスタムスイッチコンポーネント
-const CustomSwitch = ({
-	checked,
-	onCheckedChange,
+/**
+ * 回の内容の表示。タイトルが「第N回」だけだと中身が分からないため、教材名も並べる。
+ */
+const LessonSummary = ({
+	title,
+	lessonNum,
+	contents,
 }: {
-	checked: boolean;
-	onCheckedChange: (checked: boolean) => void;
-}) => (
-	<label className="relative inline-flex items-center cursor-pointer">
-		<input
-			type="checkbox"
-			checked={checked}
-			onChange={(e) => onCheckedChange(e.target.checked)}
-			className="sr-only"
-		/>
-		<div
-			className={`w-11 h-6 rounded-full transition-colors ${checked ? "bg-blue-600" : "bg-gray-300"}`}
-		>
-			<div
-				className={`w-5 h-5 bg-white rounded-full shadow-md transform transition-transform ${
-					checked ? "translate-x-5" : "translate-x-0"
-				} mt-0.5 ml-0.5`}
-			/>
+	title: string;
+	lessonNum: number;
+	contents: Content[];
+}) => {
+	const showTitle = title && title !== `第${lessonNum}回`;
+	const names = [...contents]
+		.sort((a, b) => a.order - b.order)
+		.map((c) => c.content_name);
+	return (
+		<div className="space-y-1">
+			{(showTitle || names.length === 0) && (
+				<p className="text-base font-medium text-gray-700">{title}</p>
+			)}
+			{names.length > 0 && (
+				<p
+					className={
+						showTitle
+							? "text-sm text-gray-600"
+							: "text-base font-medium text-gray-700"
+					}
+				>
+					{names.join("／")}
+				</p>
+			)}
 		</div>
-	</label>
-);
+	);
+};
 
 // レッスン選択カードコンポーネント
 const LessonSelectCard = ({
@@ -97,7 +106,6 @@ const LessonSelectCard = ({
 		<CardContent className="p-6">
 			<h3 className="text-lg font-semibold mb-2">第{lesson.lesson_number}回</h3>
 			<p className="text-gray-600 mb-4 text-sm">{lesson.title}</p>
-
 
 			<div className="flex space-x-2 mt-4">
 				<Button
@@ -180,7 +188,7 @@ const LessonActionButton = ({
 		<Button
 			variant={kind === "lesson" ? "default" : "outline"}
 			size="sm"
-			className={className}
+			className={`${className ?? ""} max-md:h-11`}
 			disabled={isLoading}
 			onClick={async (e) => {
 				e.stopPropagation();
@@ -256,10 +264,11 @@ const LessonSelectTable = ({
 				<tbody className="bg-white divide-y divide-gray-200">
 					{Object.entries(groupedLessons)
 						.sort(
-							([numA], [numB]) => Number.parseInt(numA) - Number.parseInt(numB),
+							([numA], [numB]) =>
+								Number.parseInt(numA, 10) - Number.parseInt(numB, 10),
 						)
 						.map(([lessonNumStr, lessonsInGroup]) => {
-							const lessonNum = Number.parseInt(lessonNumStr);
+							const lessonNum = Number.parseInt(lessonNumStr, 10);
 							const isGroupExpanded = expandedLessonNumbers.has(lessonNum);
 
 							return (
@@ -302,8 +311,7 @@ const LessonSelectTable = ({
 									{/* この "第N回" に属するレッスンのリスト */}
 									{isGroupExpanded &&
 										lessonsInGroup.map((lesson) => {
-											const individualContents =
-												contentsMap[lesson.id] || [];
+											const individualContents = contentsMap[lesson.id] || [];
 											individualContents.sort((a, b) => a.order - b.order);
 
 											return (
@@ -313,8 +321,12 @@ const LessonSelectTable = ({
 														<td className="pl-10 pr-6 py-3 text-sm text-gray-500">
 															{/* 1列目はインデントとして機能 */}
 														</td>
-														<td className="px-6 py-3 text-base font-medium text-gray-700">
-															{lesson.title}
+														<td className="px-6 py-3">
+															<LessonSummary
+																title={lesson.title}
+																lessonNum={lessonNum}
+																contents={individualContents}
+															/>
 														</td>
 														<td className="px-6 py-3 text-center text-sm">
 															<LessonActionButton
@@ -335,7 +347,6 @@ const LessonSelectTable = ({
 															/>
 														</td>
 													</tr>
-
 												</React.Fragment>
 											);
 										})}
@@ -349,9 +360,12 @@ const LessonSelectTable = ({
 		{/* md 未満: 列幅が潰れて見出しが縦書きになるため、1件ずつカードで表示する */}
 		<div className="divide-y divide-gray-200 md:hidden">
 			{Object.entries(groupedLessons)
-				.sort(([numA], [numB]) => Number.parseInt(numA) - Number.parseInt(numB))
+				.sort(
+					([numA], [numB]) =>
+						Number.parseInt(numA, 10) - Number.parseInt(numB, 10),
+				)
 				.map(([lessonNumStr, lessonsInGroup]) => {
-					const lessonNum = Number.parseInt(lessonNumStr);
+					const lessonNum = Number.parseInt(lessonNumStr, 10);
 					const isGroupExpanded = expandedLessonNumbers.has(lessonNum);
 
 					return (
@@ -375,9 +389,11 @@ const LessonSelectTable = ({
 											key={`card-${lesson.id}`}
 											className="space-y-3 bg-slate-50 px-4 py-3"
 										>
-											<p className="text-base font-medium text-gray-700">
-												{lesson.title}
-											</p>
+											<LessonSummary
+												title={lesson.title}
+												lessonNum={lessonNum}
+												contents={contentsMap[lesson.id] || []}
+											/>
 											<div className="flex flex-wrap gap-2">
 												<LessonActionButton
 													lesson={lesson}
@@ -420,10 +436,14 @@ const CoursePage = () => {
 	const [loading, setLoading] = useState(true);
 	const [isCardView, setIsCardView] = useState(false);
 
-	const [groupedLessonsByNum, setGroupedLessonsByNum] = useState<{ // groupedWeeksByNum -> groupedLessonsByNum
+	const [groupedLessonsByNum, setGroupedLessonsByNum] = useState<{
+		// groupedWeeksByNum -> groupedLessonsByNum
 		[key: number]: Lesson[];
 	}>({});
-	const [expandedLessonNumbers, setExpandedLessonNumbers] = useState<Set<number>>( // expandedWeekNumbers -> expandedLessonNumbers
+	const [expandedLessonNumbers, setExpandedLessonNumbers] = useState<
+		Set<number>
+	>(
+		// expandedWeekNumbers -> expandedLessonNumbers
 		new Set(),
 	);
 	const [loadingState, setLoadingState] = useState<{ [key: string]: boolean }>(
@@ -433,7 +453,8 @@ const CoursePage = () => {
 	// レッスンごとのコンテンツマップを作成
 	const contentsMap = contents.reduce(
 		(acc, content) => {
-			if (!acc[content.lesson_id]) { // week_id -> lesson_id
+			if (!acc[content.lesson_id]) {
+				// week_id -> lesson_id
 				acc[content.lesson_id] = []; // week_id -> lesson_id
 			}
 			acc[content.lesson_id].push(content); // week_id -> lesson_id
@@ -515,7 +536,8 @@ const CoursePage = () => {
 			}
 		};
 
-		const getLessonsApi = () => { // getWeeksApi -> getLessonsApi
+		const getLessonsApi = () => {
+			// getWeeksApi -> getLessonsApi
 			axios
 				.get(`/courses/${course_id}/lessons`)
 				.then((response) => {
@@ -557,9 +579,12 @@ const CoursePage = () => {
 
 	// `lessons` が更新されたら `lesson_number` でグループ化する
 	useEffect(() => {
-		if (lessons.length > 0) { // weeks -> lessons
-			const groups = lessons.reduce( // weeks -> lessons
-				(acc, lesson) => { // week -> lesson
+		if (lessons.length > 0) {
+			// weeks -> lessons
+			const groups = lessons.reduce(
+				// weeks -> lessons
+				(acc, lesson) => {
+					// week -> lesson
 					const key = lesson.lesson_number; // week.week_num -> lesson.lesson_number
 					if (!acc[key]) {
 						acc[key] = [];
@@ -575,12 +600,18 @@ const CoursePage = () => {
 				groups[numKey].sort((a, b) => a.display_order - b.display_order); // order -> display_order
 			}
 			setGroupedLessonsByNum(groups); // setGroupedWeeksByNum -> setGroupedLessonsByNum
+			// 最初の回だけ開いた状態で表示する（全部閉じていると中身が見えないため）
+			const firstLessonNum = Math.min(...Object.keys(groups).map(Number));
+			setExpandedLessonNumbers((prev) =>
+				prev.size === 0 ? new Set([firstLessonNum]) : prev,
+			);
 		} else {
 			setGroupedLessonsByNum({}); // setGroupedWeeksByNum -> setGroupedLessonsByNum
 		}
 	}, [lessons]); // weeks -> lessons
 
-	const handleToggleLessonNumber = (lessonNum: number) => { // handleToggleWeekNumber -> handleToggleLessonNumber
+	const handleToggleLessonNumber = (lessonNum: number) => {
+		// handleToggleWeekNumber -> handleToggleLessonNumber
 		const newExpanded = new Set(expandedLessonNumbers); // expandedWeekNumbers -> expandedLessonNumbers
 		if (newExpanded.has(lessonNum)) {
 			newExpanded.delete(lessonNum);
@@ -590,9 +621,8 @@ const CoursePage = () => {
 		setExpandedLessonNumbers(newExpanded); // setExpandedWeekNumbers -> setExpandedLessonNumbers
 	};
 
-	const handleMoveLesson = async (id: number, isContentId = false) => { // handleMoveWeek -> handleMoveLesson
-		// ダミーウェイト
-		await new Promise((resolve) => setTimeout(resolve, 400));
+	const handleMoveLesson = (id: number, isContentId = false) => {
+		// handleMoveWeek -> handleMoveLesson
 		if (isContentId) {
 			// id は lesson_item_id → そのまま使用
 			router.push(`/lesson/${course_id}/${id}/1`);
@@ -600,7 +630,9 @@ const CoursePage = () => {
 			// id は lesson.id (CourseLessons ID) → contentsMap から最初の lesson_item_id を取得
 			const lessonContents = contentsMap[id] || [];
 			if (lessonContents.length > 0) {
-				const sortedContents = [...lessonContents].sort((a, b) => a.order - b.order);
+				const sortedContents = [...lessonContents].sort(
+					(a, b) => a.order - b.order,
+				);
 				router.push(`/lesson/${course_id}/${sortedContents[0].content_id}/1`);
 			} else {
 				alert("このレッスンにはコンテンツが登録されていません。");
@@ -608,39 +640,35 @@ const CoursePage = () => {
 		}
 	};
 
-	const handleMoveFlow = async (lessonId: number) => { // weekId -> lessonId
-		await new Promise((resolve) => setTimeout(resolve, 400));
+	const handleMoveFlow = (lessonId: number) => {
+		// weekId -> lessonId
 		router.push(`/weekflows/${course_id}/${lessonId}`); // weekId -> lessonId
 	};
 
 	if (sessionError) {
 		return (
-			<>
-				<main>
-					<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
-						<div className="container mx-auto px-4 py-8">
-							<h2 className="text-2xl font-bold text-red-600 mb-4">
-								セッションエラー
-							</h2>
-							<p>ログインが必要です。</p>
-						</div>
+			<main>
+				<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
+					<div className="container mx-auto px-4 py-8">
+						<h2 className="text-2xl font-bold text-red-600 mb-4">
+							セッションエラー
+						</h2>
+						<p>ログインが必要です。</p>
 					</div>
-				</main>
-			</>
+				</div>
+			</main>
 		);
 	}
 
 	if (loading) {
 		return (
-			<>
-				<main>
-					<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
-						<div className="container mx-auto px-4 py-8">
-							<p>読み込み中...</p>
-						</div>
+			<main>
+				<div className="flex flex-col items-center justify-center min-h-screen bg-gray-100">
+					<div className="container mx-auto px-4 py-8">
+						<p>読み込み中...</p>
 					</div>
-				</main>
-			</>
+				</div>
+			</main>
 		);
 	}
 
@@ -649,10 +677,10 @@ const CoursePage = () => {
 			<TcAccessTime page="student_course_detail" />
 			<main>
 				<div className="min-h-screen bg-gradient-to-b from-gray-50 to-gray-100">
-					<div className="container mx-auto px-4 py-8">
+					<div className="container mx-auto px-4 py-8 max-md:px-3 max-md:py-3">
 						<div className="max-w-6xl mx-auto">
 							{course && (
-								<div className="mb-8">
+								<div className="mb-8 max-md:mb-3">
 									<div className="flex items-center gap-3 mb-2">
 										<h1 className="text-3xl font-bold text-primary">
 											{course.subject_name}
@@ -667,8 +695,14 @@ const CoursePage = () => {
 												</span>
 											)}
 										</span>
-										<span className="text-gray-400">/</span>
-										<span>{course.period}</span>
+										{course.period && (
+											<>
+												<span className="text-gray-400" aria-hidden="true">
+													/
+												</span>
+												<span>{course.period}</span>
+											</>
+										)}
 									</h2>
 									{course.course_description && (
 										<blockquote className="text-gray-600 mt-4 p-4 bg-gray-50 rounded-lg border-l-4 border-primary">
@@ -678,42 +712,56 @@ const CoursePage = () => {
 								</div>
 							)}
 
-							<div className="mb-6">
-								<div className="flex items-center justify-between">
+							<div className="mb-6 max-md:mb-3">
+								<div className="flex items-center justify-between max-md:gap-2">
 									{/* 課題提出ボタン */}
 									<Button
 										variant="outline"
-										className="h-10 px-5 font-medium rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex items-center gap-2 border-primary/30 text-primary hover:bg-primary/5"
-										onClick={() => router.push(`/course/${course_id}/assignments`)}
+										className="h-10 px-5 font-medium rounded-xl shadow-sm hover:shadow-md transition-all duration-200 flex items-center gap-2 border-primary/30 text-primary hover:bg-primary/5 max-md:h-11 max-md:flex-1 max-md:px-2"
+										onClick={() =>
+											router.push(`/course/${course_id}/assignments`)
+										}
 									>
 										<FileText className="w-4 h-4" />
 										課題提出
 									</Button>
-									{/* 表示切替 */}
-									<span className="inline-flex items-center px-2 py-1 bg-white rounded-lg border border-gray-100 shadow-sm">
-										<svg
-											className="w-6 h-6 text-primary"
-											viewBox="0 0 24 24"
-											fill="currentColor"
-											aria-hidden="true"
-										>
-											<title>リスト表示アイコン</title>
-											<path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z" />
-										</svg>
-										<CustomSwitch
-											checked={isCardView}
-											onCheckedChange={setIsCardView}
-										/>
-										<svg
-											className="w-6 h-6 text-primary"
-											viewBox="0 0 24 24"
-											fill="currentColor"
-											aria-hidden="true"
-										>
-											<title>カード表示アイコン</title>
-											<path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z" />
-										</svg>
-									</span>
+									{/* スマホ: 成績照会とシラバスもここから（ホームと同じ導線） */}
+									<Button
+										variant="outline"
+										className="h-11 flex-1 px-2 md:hidden"
+										onClick={() => router.push(`/coursescore/${course_id}`)}
+									>
+										成績照会
+									</Button>
+									<Button
+										variant="outline"
+										className="h-11 flex-1 px-2 md:hidden"
+										onClick={() => router.push(`/course/${course_id}/syllabus`)}
+									>
+										シラバス
+									</Button>
+									{/* 表示切替（スマホでは一覧表示のみ） */}
+									<fieldset className="inline-flex rounded-md border border-grid bg-white p-0.5 text-sm max-md:hidden">
+										<legend className="sr-only">表示の切り替え</legend>
+										{[
+											{ value: false, label: "一覧" },
+											{ value: true, label: "カード" },
+										].map((opt) => (
+											<button
+												key={opt.label}
+												type="button"
+												aria-pressed={isCardView === opt.value}
+												onClick={() => setIsCardView(opt.value)}
+												className={`rounded px-3 py-1.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pencil ${
+													isCardView === opt.value
+														? "bg-pencil text-white"
+														: "text-gray-600 hover:bg-paper"
+												}`}
+											>
+												{opt.label}
+											</button>
+										))}
+									</fieldset>
 								</div>
 							</div>
 
@@ -722,38 +770,52 @@ const CoursePage = () => {
 									{Object.entries(groupedLessonsByNum) // groupedWeeksByNum -> groupedLessonsByNum
 										.sort(
 											([numA], [numB]) =>
-												Number.parseInt(numA) - Number.parseInt(numB),
+												Number.parseInt(numA, 10) - Number.parseInt(numB, 10),
 										)
-										.flatMap(([_lessonNum, lessonsInGroup]) => // _weekNum -> _lessonNum, weeksInGroup -> lessonsInGroup
-											lessonsInGroup.map((lesson) => ( // week -> lesson
-												<LessonSelectCard // WeekSelectCard -> LessonSelectCard
-													key={lesson.id} // week.week_id -> lesson.id
-													lesson={lesson} // week -> lesson
-													contents={contentsMap[lesson.id] || []} // week.week_id -> lesson.id
-													onMoveLesson={handleMoveLesson} // onMoveWeek -> onMoveLesson
-													onMoveFlow={handleMoveFlow}
-													loadingState={loadingState}
-													setLoadingState={setLoadingState}
-												/>
-											)),
+										.flatMap(
+											(
+												[_lessonNum, lessonsInGroup], // _weekNum -> _lessonNum, weeksInGroup -> lessonsInGroup
+											) =>
+												lessonsInGroup.map(
+													(
+														lesson, // week -> lesson
+													) => (
+														<LessonSelectCard // WeekSelectCard -> LessonSelectCard
+															key={lesson.id} // week.week_id -> lesson.id
+															lesson={lesson} // week -> lesson
+															contents={contentsMap[lesson.id] || []} // week.week_id -> lesson.id
+															onMoveLesson={handleMoveLesson} // onMoveWeek -> onMoveLesson
+															onMoveFlow={handleMoveFlow}
+															loadingState={loadingState}
+															setLoadingState={setLoadingState}
+														/>
+													),
+												),
 										).length > 0 ? (
 										Object.entries(groupedLessonsByNum) // groupedWeeksByNum -> groupedLessonsByNum
 											.sort(
 												([numA], [numB]) =>
-													Number.parseInt(numA) - Number.parseInt(numB),
+													Number.parseInt(numA, 10) - Number.parseInt(numB, 10),
 											)
-											.flatMap(([_lessonNum, lessonsInGroup]) => // _weekNum -> _lessonNum, weeksInGroup -> lessonsInGroup
-												lessonsInGroup.map((lesson) => ( // week -> lesson
-													<LessonSelectCard // WeekSelectCard -> LessonSelectCard
-														key={lesson.id} // week.week_id -> lesson.id
-														lesson={lesson} // week -> lesson
-														contents={contentsMap[lesson.id] || []} // week.week_id -> lesson.id
-														onMoveLesson={handleMoveLesson} // onMoveWeek -> onMoveLesson
-														onMoveFlow={handleMoveFlow}
-														loadingState={loadingState}
-														setLoadingState={setLoadingState}
-													/>
-												)),
+											.flatMap(
+												(
+													[_lessonNum, lessonsInGroup], // _weekNum -> _lessonNum, weeksInGroup -> lessonsInGroup
+												) =>
+													lessonsInGroup.map(
+														(
+															lesson, // week -> lesson
+														) => (
+															<LessonSelectCard // WeekSelectCard -> LessonSelectCard
+																key={lesson.id} // week.week_id -> lesson.id
+																lesson={lesson} // week -> lesson
+																contents={contentsMap[lesson.id] || []} // week.week_id -> lesson.id
+																onMoveLesson={handleMoveLesson} // onMoveWeek -> onMoveLesson
+																onMoveFlow={handleMoveFlow}
+																loadingState={loadingState}
+																setLoadingState={setLoadingState}
+															/>
+														),
+													),
 											)
 									) : (
 										<div className="col-span-full bg-white rounded-xl shadow-sm border border-gray-100 p-6">

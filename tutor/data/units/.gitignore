@@ -1,0 +1,3 @@
+# 教科書の本文そのもの（338塊）なので git に入れない。sync_from_agents.sh が研究側から写す。
+*
+!.gitignore

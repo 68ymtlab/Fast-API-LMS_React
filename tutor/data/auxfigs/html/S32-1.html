@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>平行に使うか、垂直に使うか</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 10px;
+    background: #fff; color: #111;
+    font-family: "Hiragino Sans", "Yu Gothic", sans-serif;
+    max-width: 560px; margin-left: auto; margin-right: auto;
+    overflow-x: hidden;
+  }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .point { font-size: 13px; margin: 0 0 8px; }
+  #fig { width: 100%; display: block; }
+  .seg { display: flex; gap: 8px; margin-top: 8px; }
+  .seg button {
+    flex: 1; height: 44px;
+    font-size: 15px; font-family: inherit;
+    background: #fff; color: #111;
+    border: 2px solid #111; border-radius: 6px; padding: 0 4px;
+  }
+  .seg button.on { background: #111; color: #fff; }
+  .srow { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .srow span { font-size: 15px; width: 74px; }
+  input[type=range] {
+    flex: 1; min-width: 0; height: 44px; -webkit-appearance: none; background: transparent;
+  }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; background: #111; }
+  input[type=range]::-moz-range-track { height: 4px; background: #111; }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 40px; height: 40px; border-radius: 50%;
+    background: #fff; border: 3px solid #111; margin-top: -18px;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: #fff; border: 3px solid #111;
+  }
+  #eq {
+    margin-top: 10px; font-size: 15px; line-height: 2;
+    border: 1px solid #111; border-radius: 6px; padding: 8px 10px;
+    min-height: 98px;
+  }
+  .red { color: #c01c1c; }
+  .vec { position: relative; display: inline-block; line-height: 1.15; }
+  .bb { font-size: 1.3em; line-height: 1; }
+  .vec::before {
+    content: ""; position: absolute; left: 1px; right: 1px; top: -1px;
+    border-top: 1.5px solid currentColor;
+  }
+  .vec::after {
+    content: ""; position: absolute; right: 0; top: -4px;
+    border-left: 6px solid currentColor;
+    border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent;
+  }
+  .fade { animation: ap 0.35s ease-out 1; }
+  @keyframes ap { from { opacity: 0 } to { opacity: 1 } }
+</style>
+</head>
+<body>
+
+<h1>平行に使うか、垂直に使うか</h1>
+<p class="point">見るポイント：同じ <span class="bb">𝕒</span> = (2, −1) でも、平行に使うか垂直に使うかで別の直線</p>
+
+<svg id="fig" viewBox="0 0 440 404" role="img" aria-label="座標平面と直線">
+  <defs>
+    <marker id="hb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1b3fd0"/>
+    </marker>
+    <marker id="hk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#111"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="440" height="404" fill="#fff"/>
+  <g id="grid"></g>
+  <g id="axes"></g>
+  <line id="theline" stroke="#c01c1c" stroke-width="3"/>
+  <text id="linelab" font-size="17" fill="#c01c1c"></text>
+  <g id="rightangle"></g>
+  <line id="avec" stroke="#1b3fd0" stroke-width="4" marker-end="url(#hb)"/>
+  <text id="alab" font-size="24" fill="#1b3fd0" text-anchor="middle">𝕒</text>
+  <line id="apline" stroke="#111" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#hk)"/>
+  <g id="aplab" fill="#111"></g>
+  <circle id="ptA" r="5" fill="#111"/>
+  <text id="labA" font-size="17" fill="#111"></text>
+  <circle id="ptP" r="5.5" fill="#fff" stroke="#111" stroke-width="2.5"/>
+  <text id="labP" font-size="17" fill="#111">P</text>
+</svg>
+
+<div class="seg">
+  <button id="bPara" class="on">平行（例題1.8）</button>
+  <button id="bPerp">垂直（例題1.9）</button>
+</div>
+<div class="srow"><span id="tlab">t</span>
+  <input id="t" type="range" min="-2" max="2" step="0.05" value="1.5" aria-label="t">
+</div>
+
+<div id="eq"></div>
+
+<script>
+(function(){
+  var S = 36, OX = 22, OY = 22;
+  var XMIN=-3, XMAX=8, YMIN=-4, YMAX=6;
+  function X(x){ return OX + (x - XMIN)*S; }
+  function Y(y){ return OY + (YMAX - y)*S; }
+  var NS = "http://www.w3.org/2000/svg";
+  function el(tag, attrs, parent){
+    var e=document.createElementNS(NS,tag);
+    for(var k in attrs) e.setAttribute(k, attrs[k]);
+    if(parent) parent.appendChild(e);
+    return e;
+  }
+  function setA(e, attrs){ for(var k in attrs) e.setAttribute(k, attrs[k]); }
+
+  // 方眼
+  var g = document.getElementById("grid"), i;
+  for(i=XMIN;i<=XMAX;i++) el("line",{x1:X(i),y1:Y(YMAX),x2:X(i),y2:Y(YMIN),stroke:"#d6d6d6","stroke-width":1},g);
+  for(i=YMIN;i<=YMAX;i++) el("line",{x1:X(XMIN),y1:Y(i),x2:X(XMAX),y2:Y(i),stroke:"#d6d6d6","stroke-width":1},g);
+  // 軸と目盛の数字
+  var ax = document.getElementById("axes");
+  el("line",{x1:X(XMIN),y1:Y(0),x2:X(XMAX),y2:Y(0),stroke:"#111","stroke-width":2},ax);
+  el("line",{x1:X(0),y1:Y(YMIN),x2:X(0),y2:Y(YMAX),stroke:"#111","stroke-width":2},ax);
+  function tx(x,y,s,anchor){
+    var e=el("text",{x:x,y:y,"font-size":16,fill:"#111","text-anchor":anchor||"start"},ax);
+    e.textContent=s;
+  }
+  tx(X(XMAX)-14, Y(0)+20, "x");
+  tx(X(0)+8, Y(YMAX)+16, "y");
+  tx(X(0)-6, Y(0)+18, "O", "end");
+  [2,4,6].forEach(function(v){ tx(X(v), Y(0)+18, String(v), "middle"); });
+  [2,4].forEach(function(v){ tx(X(0)-6, Y(v)+6, String(v), "end"); });
+
+  var A=[2,2], a=[2,-1];
+  var theline=document.getElementById("theline"),
+      linelab=document.getElementById("linelab"),
+      ra=document.getElementById("rightangle"),
+      apline=document.getElementById("apline"),
+      aplab=document.getElementById("aplab"),
+      avec=document.getElementById("avec"),
+      alab=document.getElementById("alab"),
+      ptA=document.getElementById("ptA"), labA=document.getElementById("labA"),
+      ptP=document.getElementById("ptP"), labP=document.getElementById("labP"),
+      eq=document.getElementById("eq"), tlab=document.getElementById("tlab"),
+      slider=document.getElementById("t"),
+      bPara=document.getElementById("bPara"), bPerp=document.getElementById("bPerp");
+
+  var para = true;
+  var d = [-a[1], a[0]];          // a に垂直な向き (1, 2)：a・d = 0 を満たす
+  var na = Math.hypot(a[0],a[1]);
+
+  function fmt(v){ var s=(Math.abs(v)<0.005?0:v).toFixed(2); return s.replace("-", "−"); }
+
+  function draw(){
+    var t = parseFloat(slider.value);
+
+    // A と 𝕒（常に表示）
+    setA(ptA,{cx:X(A[0]),cy:Y(A[1])});
+    labA.textContent="A(2, 2)";
+    if(para){ setA(labA,{x:X(A[0])-8,y:Y(A[1])+24,"text-anchor":"end"}); }
+    else    { setA(labA,{x:X(A[0])-8,y:Y(A[1])-12,"text-anchor":"end"}); }
+    setA(avec,{x1:X(A[0]),y1:Y(A[1]),x2:X(A[0]+a[0]),y2:Y(A[1]+a[1])});
+    // 𝕒 のラベル：矢印の中ほど、下側に離す
+    var mx=A[0]+a[0]/2, my=A[1]+a[1]/2, off=0.62;
+    var below=[-d[0]/na, -d[1]/na];   // 𝕒 に垂直で下向き
+    setA(alab,{x:X(mx + off*below[0]), y:Y(my + off*below[1])+6});
+
+    // 直線（両端は式から計算）
+    var P, x1,y1,x2,y2;
+    if(para){
+      x1=XMIN; y1=(6-x1)/2; x2=XMAX; y2=(6-x2)/2;          // x + 2y = 6
+      P=[A[0]+t*a[0], A[1]+t*a[1]];                        // (2+2t, 2−t)
+      setA(linelab,{x:X(-2.9),y:Y(5.0)});
+      linelab.textContent="x + 2y = 6";
+    }else{
+      y1=YMIN; x1=(y1+2)/2; y2=YMAX; x2=(y2+2)/2;          // y = 2x − 2
+      P=[A[0]+t*d[0], A[1]+t*d[1]];
+      setA(linelab,{x:X(1.0),y:Y(-3.6)});
+      linelab.textContent="y = 2x − 2";
+    }
+    setA(theline,{x1:X(x1),y1:Y(y1),x2:X(x2),y2:Y(y2)});
+
+    // P と →AP
+    var AP=[P[0]-A[0], P[1]-A[1]];
+    var near = Math.abs(t) < 0.03;
+    setA(ptP,{cx:X(P[0]),cy:Y(P[1]),opacity:near?0:1});
+    labP.setAttribute("opacity", near?0:1);
+    if(para){ setA(labP,{x:X(P[0])+4,y:Y(P[1])-12}); }
+    else    { setA(labP,{x:X(P[0])+12,y:Y(P[1])+6}); }
+
+    while(aplab.firstChild) aplab.removeChild(aplab.firstChild);
+    if(near){
+      apline.setAttribute("opacity",0);
+    }else{
+      apline.setAttribute("opacity",1);
+      setA(apline,{x1:X(A[0]),y1:Y(A[1]),x2:X(P[0]),y2:Y(P[1])});
+    }
+
+    // 直角記号（垂直のときだけ、→AP と 𝕒 から計算）
+    while(ra.firstChild) ra.removeChild(ra.firstChild);
+    if(!para && !near){
+      var nd=Math.hypot(AP[0],AP[1]);
+      var u=[AP[0]/nd*S, -AP[1]/nd*S], v=[a[0]/na*S, -a[1]/na*S];
+      var s=0.45, ox=X(A[0]), oy=Y(A[1]);
+      el("polyline",{points:
+        (ox+u[0]*s)+","+(oy+u[1]*s)+" "+
+        (ox+(u[0]+v[0])*s)+","+(oy+(u[1]+v[1])*s)+" "+
+        (ox+v[0]*s)+","+(oy+v[1]*s), fill:"none", stroke:"#111","stroke-width":2},ra);
+    }
+
+    // 式（値はコードで計算）
+    var dot = AP[0]*a[0] + AP[1]*a[1];
+    tlab.textContent = "t = " + fmt(t);
+    var vAP = "<span class='vec'>AP</span>";
+    if(para){
+      eq.innerHTML =
+        vAP + " = t&thinsp;<span class='bb'>𝕒</span><br>(x, y) = (2, 2) + t(2, −1)<br><span class='red'>x + 2y = 6</span>";
+    }else{
+      eq.innerHTML =
+        vAP + " · <span class='bb'>𝕒</span> = " + fmt(dot).replace(/\.00$/,"") + "<br><span class='red'>y = 2x − 2</span>";
+    }
+  }
+
+  function setMode(p){
+    if(para===p) return;
+    para=p;
+    bPara.className = p ? "on" : "";
+    bPerp.className = p ? "" : "on";
+    draw();
+    theline.classList.remove("fade"); linelab.classList.remove("fade");
+    void theline.getBoundingClientRect();
+    theline.classList.add("fade"); linelab.classList.add("fade");
+  }
+  bPara.addEventListener("click", function(){ setMode(true); });
+  bPerp.addEventListener("click", function(){ setMode(false); });
+  slider.addEventListener("input", draw);
+  draw();
+})();
+</script>
+</body>
+</html>

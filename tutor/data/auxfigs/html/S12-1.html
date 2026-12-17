@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>順番を変えると行き先が違う</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  .wrap{max-width:420px;margin:0 auto;padding:8px 10px 20px;box-sizing:border-box;}
+  h1{font-size:17px;margin:4px 0 2px;}
+  .pt{font-size:13px;margin:0 0 8px;}
+  .row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;font-size:14px;margin:2px 0;}
+  .gap{width:10px;}
+  .mat{display:inline-flex;align-items:stretch;vertical-align:middle;}
+  .mat .pl,.mat .pr{width:6px;border:0 solid #111;}
+  .mat .pl{border-left-width:2px;border-radius:10px 0 0 10px / 50% 0 0 50%;}
+  .mat .pr{border-right-width:2px;border-radius:0 10px 10px 0 / 0 50% 50% 0;}
+  .mat .g{display:grid;grid-template-columns:auto auto;gap:0 8px;padding:2px 3px;
+    font-size:14px;text-align:right;line-height:1.3;}
+  .co{font-size:19px;line-height:1;margin:0 1px;}
+  .fin{color:#c01010;font-weight:bold;}
+  .btns{display:flex;gap:8px;margin-top:6px;}
+  .seg{flex:1.3;display:flex;border:2px solid #111;border-radius:6px;overflow:hidden;}
+  .seg button{flex:1;border:0;border-radius:0;min-height:44px;font-size:14px;background:#fff;color:#111;}
+  .seg button+button{border-left:2px solid #111;}
+  .seg button.on{background:#111;color:#fff;font-weight:bold;}
+  #bstep{flex:1;min-height:48px;font-size:14px;background:#fff;
+    border:2px solid #111;border-radius:6px;color:#111;}
+  svg{display:block;width:100%;height:auto;}
+  text{font-family:inherit;}
+</style>
+<div class="wrap">
+  <h1>順番を変えると行き先が違う</h1>
+  <p class="pt">見るポイント：同じ2つの変換でも、先にどちらを行うかで最後の点が違う</p>
+
+  <div class="row">
+    <span>f：A =</span><span class="mat" id="mA"></span>
+    <span class="gap"></span>
+    <span>g：B =</span><span class="mat" id="mB"></span>
+  </div>
+  <div class="row">
+    <span id="ordlab"></span>
+    <span id="matname"></span><span class="mat" id="mat"></span>
+  </div>
+  <div class="row"><span class="fin" id="fin"></span></div>
+
+  <svg id="fig" viewBox="0 0 360 252" role="img" aria-label="合成変換の図"></svg>
+
+  <div class="btns">
+    <div class="seg" role="group" aria-label="順番">
+      <button id="bfg">f→g</button><button id="bgf">g→f</button>
+    </div>
+    <button id="bstep">1段すすめる</button>
+  </div>
+</div>
+<script>
+(function(){
+  var A=[[1,-1],[1,1]], B=[[0,1],[1,0]];
+  function mv(M,v){return [M[0][0]*v[0]+M[0][1]*v[1], M[1][0]*v[0]+M[1][1]*v[1]];}
+  function mm(M,N){var R=[[0,0],[0,0]],i,j,k;
+    for(i=0;i<2;i++)for(j=0;j<2;j++){var s=0;for(k=0;k<2;k++)s+=M[i][k]*N[k][j];R[i][j]=s;}
+    return R;}
+  function ms(v){return String(v).replace("-","−");}
+  function matHTML(M){
+    return '<span class="pl"></span><span class="g"><span>'+ms(M[0][0])+'</span><span>'+ms(M[0][1])+
+      '</span><span>'+ms(M[1][0])+'</span><span>'+ms(M[1][1])+'</span></span><span class="pr"></span>';
+  }
+  document.getElementById("mA").innerHTML=matHTML(A);
+  document.getElementById("mB").innerHTML=matHTML(B);
+
+  var P0=[2,1];
+  // 途中の像・最終像はすべて行列の積で計算する
+  var seq={
+    fg:{name:"BA", M:mm(B,A), pts:[P0, mv(A,P0), mv(B,mv(A,P0))],
+        ord:"g<span class=\"co\">∘</span>f（f のあと g）", steps:["f（A）","g（B）"], other:"f→g なら"},
+    gf:{name:"AB", M:mm(A,B), pts:[P0, mv(B,P0), mv(A,mv(B,P0))],
+        ord:"f<span class=\"co\">∘</span>g（g のあと f）", steps:["g（B）","f（A）"], other:"g→f なら"}
+  };
+
+  var order="fg", stage=2, reached={fg:true,gf:true};
+  var anim=null;
+
+  // 表示範囲 -3<=x<=4, -1<=y<=4
+  var S=44, XMIN=-3, XMAX=4, YMIN=-1, YMAX=4, OX=26-XMIN*S, OY=20+YMAX*S;
+  function X(x){return OX+S*x;}
+  function Y(y){return OY-S*y;}
+
+  var svg=document.getElementById("fig");
+  var GRAY="#666", RED="#c01010", BLK="#111";
+
+  function txt(x,y,s,fill,anchor,op,fw){
+    return '<text x="'+x+'" y="'+y+'" font-size="14" fill="'+fill+'" text-anchor="'+(anchor||"start")+
+      '" opacity="'+(op==null?1:op)+'"'+(fw?' font-weight="bold"':'')+
+      ' stroke="#fff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">'+s+'</text>';
+  }
+  function dot(x,y,r,fill,ghost){
+    if(ghost) return '<circle cx="'+X(x)+'" cy="'+Y(y)+'" r="'+r+'" fill="#fff" stroke="'+fill+
+      '" stroke-width="2" stroke-dasharray="3 3"/>';
+    return '<circle cx="'+X(x)+'" cy="'+Y(y)+'" r="'+r+'" fill="'+fill+'"/>';
+  }
+  function segLine(p,q,t,color,marker,dash){
+    var ex=p[0]+(q[0]-p[0])*t, ey=p[1]+(q[1]-p[1])*t;
+    if(t<0.02) return "";
+    // 矢じりが点の円に隠れないよう、終点を少し手前で止める
+    var dx=X(ex)-X(p[0]), dy=Y(ey)-Y(p[1]), L=Math.sqrt(dx*dx+dy*dy), cut=(t>=0.999)?8:0;
+    var x2=X(p[0])+dx*(L-cut)/L, y2=Y(p[1])+dy*(L-cut)/L;
+    return '<line x1="'+X(p[0])+'" y1="'+Y(p[1])+'" x2="'+x2+'" y2="'+y2+
+      '" stroke="'+color+'" stroke-width="3" stroke-dasharray="'+(dash||"none")+
+      '" marker-end="url(#'+marker+')"/>';
+  }
+  // 線分の中点から、もう1点と反対側に変換名を置く
+  function segLabel(p,q,away,s,color){
+    var mx=(X(p[0])+X(q[0]))/2, my=(Y(p[1])+Y(q[1]))/2;
+    var dx=X(q[0])-X(p[0]), dy=Y(q[1])-Y(p[1]), L=Math.sqrt(dx*dx+dy*dy);
+    var nx=-dy/L, ny=dx/L;
+    if(nx*(X(away[0])-mx)+ny*(Y(away[1])-my)>0){nx=-nx;ny=-ny;}
+    var lx=mx+nx*22, ly=my+ny*22+5;
+    var anc=nx>0.3?"start":(nx<-0.3?"end":"middle");
+    return txt(lx,ly,s,color,anc);
+  }
+
+  function grid(){
+    var s='',i;
+    for(i=XMIN;i<=XMAX;i++)
+      s+='<line x1="'+X(i)+'" y1="'+Y(YMIN)+'" x2="'+X(i)+'" y2="'+Y(YMAX)+'" stroke="#ddd" stroke-width="1"/>';
+    for(i=YMIN;i<=YMAX;i++)
+      s+='<line x1="'+X(XMIN)+'" y1="'+Y(i)+'" x2="'+X(XMAX)+'" y2="'+Y(i)+'" stroke="#ddd" stroke-width="1"/>';
+    s+='<line x1="'+X(XMIN)+'" y1="'+Y(0)+'" x2="'+X(XMAX)+'" y2="'+Y(0)+'" stroke="#111" stroke-width="1.6"/>';
+    s+='<line x1="'+X(0)+'" y1="'+Y(YMIN)+'" x2="'+X(0)+'" y2="'+Y(YMAX)+'" stroke="#111" stroke-width="1.6"/>';
+    s+=txt(X(XMAX)-4,Y(0)+17,"x","#111","end");
+    s+=txt(X(0)+7,Y(YMAX)+15,"y","#111","start");
+    s+=txt(X(0)-6,Y(0)+17,"O","#111","end");
+    s+=txt(X(1),Y(0)+17,"1","#555","middle");
+    s+=txt(X(0)-6,Y(1)+5,"1","#555","end");
+    return s;
+  }
+
+  function fmt(p){return "("+ms(p[0])+", "+ms(p[1])+")";}
+
+  // 点ラベルの置き場所（線と重ならない側）
+  function ptLabel(p,s,color,fw,op,ghost){
+    var x=X(p[0]), y=Y(p[1]);
+    if(ghost&&p[0]===-1&&p[1]===3) return txt(X(0)-6,y+28,s,color,"end",op,fw); // 左下（もう一方）
+    if(p[0]===2&&p[1]===1) return txt(x-12,y+22,s,color,"end",op,fw);      // P：左下
+    if(p[0]===1&&p[1]===3) return txt(x,y-13,s,color,"middle",op,fw);       // 上
+    if(p[0]===3&&p[1]===1) return txt(x,y+28,s,color,"middle",op,fw);       // 下
+    if(p[0]===1&&p[1]===2) return txt(x+10,y-10,s,color,"start",op,fw);     // 右上
+    if(p[0]===-1&&p[1]===3) return txt(x,y-13,s,color,"middle",op,fw);      // 上
+    return txt(x+10,y-10,s,color,"start",op,fw);
+  }
+
+  function render(){
+    var oth=order==="fg"?"gf":"fg";
+    var cur=seq[order], other=seq[oth];
+    var s='<defs>'+
+      '<marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">'+
+        '<path d="M0,0 L10,5 L0,10 z" fill="'+GRAY+'"/></marker>'+
+      '<marker id="mr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">'+
+        '<path d="M0,0 L10,5 L0,10 z" fill="'+RED+'"/></marker>'+
+      '</defs>';
+    s+=grid();
+
+    var t1 = stage>=2?1 : (stage===1 ? (anim&&anim.seg===1?anim.t:1) : 0);
+    var t2 = stage>=2 ? (anim&&anim.seg===2?anim.t:1) : 0;
+    if(t1>0) s+=segLine(cur.pts[0],cur.pts[1],t1,GRAY,"mg","none");
+    if(t2>0) s+=segLine(cur.pts[1],cur.pts[2],t2,RED,"mr","6 4");
+
+    // もう一方の順番の最終像（薄く残す）
+    if(reached[oth]){
+      var op=other.pts[2];
+      s+=dot(op[0],op[1],7,RED,true);
+      s+=ptLabel(op,other.other+" "+fmt(op),RED,false,0.75,true);
+    }
+
+    s+=dot(P0[0],P0[1],6,BLK);
+    s+=ptLabel(P0,"P(2, 1)",BLK);
+
+    if(t1>=0.999){
+      var p1=cur.pts[1];
+      s+=dot(p1[0],p1[1],6,GRAY);
+      s+=ptLabel(p1,fmt(p1),GRAY);
+      s+=segLabel(cur.pts[0],p1,cur.pts[2],"1段目 "+cur.steps[0],GRAY);
+    }
+    if(t2>=0.999){
+      var p2=cur.pts[2];
+      s+=dot(p2[0],p2[1],7,RED);
+      s+=ptLabel(p2,fmt(p2),RED,true);
+      s+=segLabel(cur.pts[1],p2,cur.pts[0],"2段目 "+cur.steps[1],RED);
+    }
+    svg.innerHTML=s;
+
+    document.getElementById("ordlab").innerHTML=cur.ord;
+    document.getElementById("matname").textContent="表現行列 "+cur.name+" =";
+    document.getElementById("mat").innerHTML=matHTML(cur.M);
+    document.getElementById("fin").textContent="最終像 "+fmt(cur.pts[2]);
+    document.getElementById("bstep").textContent = (stage>=2 && !anim) ? "最初から" : "1段すすめる";
+    document.getElementById("bfg").className = order==="fg"?"on":"";
+    document.getElementById("bgf").className = order==="gf"?"on":"";
+    document.getElementById("bfg").setAttribute("aria-pressed",order==="fg");
+    document.getElementById("bgf").setAttribute("aria-pressed",order==="gf");
+  }
+
+  function animate(segno){
+    var t0=null, dur=650;
+    anim={seg:segno,t:0};
+    function f(ts){
+      if(t0===null)t0=ts;
+      var u=Math.min(1,(ts-t0)/dur);
+      anim.t=u; render();
+      if(u<1) requestAnimationFrame(f);
+      else{ anim=null; if(stage===2) reached[order]=true; render(); }
+    }
+    requestAnimationFrame(f);
+  }
+
+  document.getElementById("bstep").onclick=function(){
+    if(anim) return;
+    if(stage>=2){ stage=0; render(); return; }
+    stage++; animate(stage);
+  };
+  function setOrder(o){
+    if(anim||o===order) return;
+    order=o; stage=0; render();
+  }
+  document.getElementById("bfg").onclick=function(){setOrder("fg");};
+  document.getElementById("bgf").onclick=function(){setOrder("gf");};
+
+  render();
+})();
+</script>
+</html>

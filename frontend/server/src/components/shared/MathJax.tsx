@@ -1,9 +1,6 @@
 "use client";
 
-import {
-	MathJax as BetterMathJax,
-	MathJaxContext,
-} from "better-react-mathjax";
+import { MathJax as BetterMathJax, MathJaxContext } from "better-react-mathjax";
 import {
 	type FC,
 	memo,
@@ -23,12 +20,14 @@ type Props = {
 	children: ReactNode;
 };
 
+// 使う拡張は最初に読み込んでおく。必要になったときの読み込み（autoload）に任せると、チューターの回答で
+// \boldsymbol が赤い未定義の命令のまま表示された（2026-12-13 の画面の確認）。html も packages に書くだけでは読み込まれない
 const mathJaxConfig = {
 	// 学生が書いた数式を管理者が開く画面でも使うため、safe 拡張を読み込む。
 	// 数式の中の \href{javascript:...}、\class、\style などの危険な使い方を無効にする。
-	loader: { load: ["ui/safe"] },
+	loader: { load: ["[tex]/html", "[tex]/boldsymbol", "ui/safe"] },
 	tex: {
-		packages: { "[+]": ["html", "ams"] },
+		packages: { "[+]": ["html", "boldsymbol", "ams"] },
 		inlineMath: [
 			["$", "$"],
 			["\\(", "\\)"],
@@ -89,12 +88,7 @@ const customSchema = {
 		td: ["width", "height", "colspan", "rowspan", "align"],
 		th: ["width", "height", "colspan", "rowspan", "align"],
 		tr: ["height"],
-		img: [
-			...(defaultSchema.attributes?.img || []),
-			"width",
-			"height",
-			"style",
-		],
+		img: [...(defaultSchema.attributes?.img || []), "width", "height", "style"],
 	},
 	clobberPrefix: defaultSchema.clobberPrefix,
 };

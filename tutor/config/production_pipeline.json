@@ -60,6 +60,18 @@
     "enable_thinking_note": "Qwen3 向け。generate_answer は extra_body で disable + strip_thinking_text"
   },
   "tutor": {
+    "tutor_v2": {
+      "enabled": false,
+      "note": "設計第2版（研究側 rag/reports/tutor_design_v2.md）。true で新しい経路（計算エンジン・聞き返し・テンプレート・回答の検証）を使う。false は今の adaptive_v1 のまま。段階ごとに実装し、評価が通るまで false",
+      "calc_engine": {
+        "enabled": false,
+        "extract_model": null,
+        "extract_votes": 3,
+        "sympy_timeout_seconds": 3,
+        "max_matrix_size": 6
+      },
+      "answer_max_chars": 800
+    },
     "mode": "adaptive_v1",
     "pedagogical_planner": {
       "mode": "planner",

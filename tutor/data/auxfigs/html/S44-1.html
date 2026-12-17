@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回すと xy の項が現れる</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Sans","Yu Gothic",sans-serif;}
+  .wrap{max-width:420px;margin:0 auto;padding:10px 12px 20px;box-sizing:border-box;}
+  h1{font-size:18px;margin:4px 0 6px;font-weight:700;}
+  .point{font-size:13px;margin:0 0 10px;line-height:1.5;}
+  .eq{font-size:17px;margin:0;padding:8px 6px;border:1px solid #bbb;
+      text-align:center;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums;}
+  .xy{color:#1546c8;font-weight:700;}
+  .x2{font-size:13px;margin:4px 0 8px;min-height:20px;text-align:center;white-space:nowrap;}
+  svg{display:block;width:100%;height:auto;}
+  .ctrl{margin-top:10px;display:flex;align-items:center;gap:10px;}
+  .ctrl label{font-size:14px;white-space:nowrap;width:64px;}
+  input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:44px;margin:0;
+    background:transparent;}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#ccc;border-radius:3px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:44px;
+    margin-top:-19px;border-radius:50%;background:#fff;border:2px solid #111;}
+  input[type=range]::-moz-range-track{height:6px;background:#ccc;}
+  input[type=range]::-moz-range-thumb{width:40px;height:40px;border-radius:50%;
+    background:#fff;border:2px solid #111;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>回すと xy の項が現れる</h1>
+  <p class="point">見るポイント：傾けると xy の項が出てくる：45° で 13x²−10xy+13y²=72</p>
+
+  <div class="eq" id="eq"></div>
+  <p class="x2" id="x2"></p>
+
+  <svg id="fig" viewBox="0 0 360 360" role="img" aria-label="回転した楕円"></svg>
+
+  <div class="ctrl">
+    <label for="sl">θ = <span id="th">45</span>°</label>
+    <input type="range" id="sl" min="0" max="90" step="1" value="45" aria-label="回転角">
+  </div>
+</div>
+
+<script>
+(function(){
+  var NS='http://www.w3.org/2000/svg';
+  var S=32, OX=180, OY=180, VBW=360, VBH=360;   // 1 単位 = 32px、原点
+  var A=3, B=2;                                  // 半長軸 3（長軸 6）、半短軸 2（短軸 4）
+  var svg=document.getElementById('fig'), eq=document.getElementById('eq'),
+      x2=document.getElementById('x2'), sl=document.getElementById('sl'), thOut=document.getElementById('th');
+
+  function px(x){return OX+S*x;}
+  function py(y){return OY-S*y;}
+  function el(n,at){var e=document.createElementNS(NS,n);for(var k in at)e.setAttribute(k,at[k]);return e;}
+  function txt(s,col,sz){var t=el('text',{fill:col||'#111','font-size':sz||14});t.textContent=s;return t;}
+
+  // ---- ラベル配置（線・点・他のラベルと重ならない候補を選ぶ）----
+  function Placer(){this.obs=[];this.boxes=[];}
+  Placer.prototype.line=function(pts){
+    for(var i=1;i<pts.length;i++){var a=pts[i-1],b=pts[i],dx=b[0]-a[0],dy=b[1]-a[1],
+      n=Math.max(1,Math.ceil(Math.sqrt(dx*dx+dy*dy)/2));
+      for(var k=0;k<=n;k++)this.obs.push([a[0]+dx*k/n,a[1]+dy*k/n]);}
+  };
+  Placer.prototype.score=function(r){
+    var s=0;
+    if(r.x<2||r.y<2||r.x+r.w>VBW-2||r.y+r.h>VBH-2)s+=1e4;
+    for(var i=0;i<this.boxes.length;i++){var q=this.boxes[i];
+      if(r.x<q.x+q.w&&q.x<r.x+r.w&&r.y<q.y+q.h&&q.y<r.y+r.h)s+=1e3;}
+    for(var j=0;j<this.obs.length;j++){var o=this.obs[j];
+      if(o[0]>r.x&&o[0]<r.x+r.w&&o[1]>r.y&&o[1]<r.y+r.h)s+=1;}
+    return s;
+  };
+  function setPos(t,c){t.setAttribute('x',c[0]);t.setAttribute('y',c[1]);t.setAttribute('text-anchor',c[2]||'start');}
+  function rectOf(t,pad){var b=t.getBBox();return {x:b.x-pad,y:b.y-pad,w:b.width+2*pad,h:b.height+2*pad};}
+  Placer.prototype.put=function(t,cands){
+    var best=cands[0],bs=1e9,br=null;
+    for(var i=0;i<cands.length;i++){setPos(t,cands[i]);var r=rectOf(t,2),s=this.score(r);
+      if(s<bs){bs=s;best=cands[i];br=r;} if(s===0)break;}
+    setPos(t,best);this.boxes.push(br);
+  };
+  function anc(c){return c>0.3?'start':(c<-0.3?'end':'middle');}
+
+  function ellPts(th){
+    var c=Math.cos(th), s=Math.sin(th), p=[];
+    for(var i=0;i<=240;i++){
+      var t=2*Math.PI*i/240, X=A*Math.cos(t), Y=B*Math.sin(t);
+      p.push([px(c*X-s*Y), py(s*X+c*Y)]);          // (x,y) = R(θ)(X,Y)
+    }
+    return p;
+  }
+  function toD(p){return p.map(function(q,i){return (i?'L':'M')+q[0].toFixed(2)+' '+q[1].toFixed(2);}).join(' ')+' Z';}
+
+  // 方眼・座標軸
+  var bg=el('g',{});
+  for(var i=-5;i<=5;i++){
+    bg.appendChild(el('line',{x1:px(i),y1:py(-5),x2:px(i),y2:py(5),stroke:'#dcdcdc','stroke-width':1}));
+    bg.appendChild(el('line',{x1:px(-5),y1:py(i),x2:px(5),y2:py(i),stroke:'#dcdcdc','stroke-width':1}));
+  }
+  bg.appendChild(el('line',{x1:px(-5),y1:py(0),x2:px(5),y2:py(0),stroke:'#111','stroke-width':1.4}));
+  bg.appendChild(el('line',{x1:px(0),y1:py(-5),x2:px(0),y2:py(5),stroke:'#111','stroke-width':1.4}));
+  svg.appendChild(bg);
+
+  // θ=0 の楕円（薄いグレーで残す）
+  var e0=ellPts(0);
+  svg.appendChild(el('path',{d:toD(e0),fill:'none',stroke:'#b8b8b8','stroke-width':1.8}));
+
+  var gMove=el('g',{}); svg.appendChild(gMove);
+  var gL=el('g',{}); svg.appendChild(gL);
+
+  function fmt(v){
+    var r=Math.round(v*100)/100;
+    if(Math.abs(r)<1e-9) r=0;
+    return String(r);
+  }
+
+  function draw(deg){
+    var th=deg*Math.PI/180, c=Math.cos(th), s=Math.sin(th);
+    while(gMove.firstChild)gMove.removeChild(gMove.firstChild);
+    while(gL.firstChild)gL.removeChild(gL.firstChild);
+
+    // 長軸・短軸（長さは 6 と 4 のまま回る）
+    var u={x:c,y:s}, v={x:-s,y:c};
+    var L1=[[px(-A*u.x),py(-A*u.y)],[px(A*u.x),py(A*u.y)]];
+    var L2=[[px(-B*v.x),py(-B*v.y)],[px(B*v.x),py(B*v.y)]];
+    gMove.appendChild(el('line',{x1:L1[0][0],y1:L1[0][1],x2:L1[1][0],y2:L1[1][1],stroke:'#111','stroke-width':1.2}));
+    gMove.appendChild(el('line',{x1:L2[0][0],y1:L2[0][1],x2:L2[1][0],y2:L2[1][1],stroke:'#111','stroke-width':1.2,'stroke-dasharray':'6 4'}));
+
+    var e=ellPts(th);
+    gMove.appendChild(el('path',{d:toD(e),fill:'none',stroke:'#cc1b1b','stroke-width':2.6}));
+
+    // ラベル
+    var pl=new Placer();
+    pl.line(e); pl.line(e0); pl.line(L1); pl.line(L2);
+    pl.line([[px(-5),py(0)],[px(5),py(0)]]); pl.line([[px(0),py(-5)],[px(0),py(5)]]);
+
+    function endCands(dir,r){       // 軸の端の外側（軸の線にかからないよう横にもずらす）
+      var out=[], n={x:-dir.y,y:dir.x};
+      [r+12,r+26].forEach(function(d){
+        [0,16,-16].forEach(function(o){
+          var ex=dir.x*d+n.x*o, ey=dir.y*d+n.y*o, L=Math.sqrt(ex*ex+ey*ey);
+          var an=(o!==0&&Math.abs(n.x)>0.3)?(o*n.x>0?'start':'end'):anc(ex/L);
+          out.push([px(ex/S), py(ey/S)+5, an]);
+        });
+      });
+      return out;
+    }
+    var t1=txt('長軸 6'); gL.appendChild(t1);
+    pl.put(t1,endCands(u,A*S).concat(endCands({x:-u.x,y:-u.y},A*S)));
+    var t2=txt('短軸 4'); gL.appendChild(t2);
+    pl.put(t2,endCands(v,B*S).concat(endCands({x:-v.x,y:-v.y},B*S)));
+
+    var t0=txt('θ=0 の位置','#777',14); gL.appendChild(t0);
+    pl.put(t0,[[px(-3)-4,py(0)-8,'end'],[px(-3)-4,py(0)+20,'end'],[px(3)+4,py(0)-8,'start'],[px(3)+4,py(0)+20,'start'],
+               [px(-2.6),py(-2.4)+4,'end'],[px(2.6),py(-2.4)+4,'start'],[px(-2.6),py(2.4)+4,'end'],[px(2.6),py(2.4)+4,'start']]);
+
+    var tO=txt('O','#111',14); gL.appendChild(tO);
+    var oc=[[px(0)-6,py(0)+18,'end'],[px(0)+6,py(0)+18,'start'],[px(0)-6,py(0)-6,'end'],[px(0)+6,py(0)-6,'start']];
+    [18,24,30].forEach(function(r){ for(var k=0;k<32;k++){ var an=k*Math.PI/16;
+      oc.push([px(0)+r*Math.cos(an), py(0)+r*Math.sin(an)+5, 'middle']); } });
+    pl.put(tO,oc);
+    var tx=txt('x'); gL.appendChild(tx); pl.put(tx,[[px(5)-2,py(0)-8,'end'],[px(5)-2,py(0)+18,'end']]);
+    var ty=txt('y'); gL.appendChild(ty); pl.put(ty,[[px(0)-8,py(5)+14,'end'],[px(0)+8,py(5)+14,'start']]);
+
+    // 方程式 ax² + 2bxy + cy² = 36（右辺は常に 36）
+    // 4(cx+sy)² + 9(−sx+cy)² = 36 を展開
+    var a=4*c*c+9*s*s, b2=-10*s*c, cc=4*s*s+9*c*c;
+    var h=fmt(a)+'x²';
+    if(Math.abs(b2)>0.005) h+=' <span class="xy">'+(b2<0?'−':'+')+' '+fmt(Math.abs(b2))+'xy</span>';
+    h+=' + '+fmt(cc)+'y² = 36';
+    eq.innerHTML=h;
+    x2.innerHTML = (deg===45) ? '両辺×2：'+fmt(2*a)+'x² <span class="xy">'+(b2<0?'−':'+')+' '+fmt(Math.abs(2*b2))+'xy</span> + '+fmt(2*cc)+'y² = '+fmt(2*36)+'（本文の式）' : '';
+    thOut.textContent=deg;
+  }
+
+  sl.addEventListener('input',function(){draw(parseInt(sl.value,10));});
+  draw(parseInt(sl.value,10));
+})();
+</script>
+</body>
+</html>

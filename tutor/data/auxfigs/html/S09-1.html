@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>行列の積はどの行×どの列か</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;
+    overflow-x:hidden;}
+  .wrap{max-width:720px;margin:0 auto;padding:12px 10px 20px;}
+  h1{font-size:18px;margin:0 0 6px;font-weight:700;}
+  .point{font-size:13px;margin:0 0 10px;color:#111;}
+  svg{display:block;width:100%;height:auto;}
+  .ctrl{margin-top:10px;display:flex;align-items:center;gap:10px;}
+  button{min-height:44px;min-width:140px;font-size:16px;
+    background:#fff;color:#111;border:2px solid #111;border-radius:6px;
+    padding:0 14px;cursor:pointer;font-family:inherit;}
+  button:active{background:#eee;}
+  .hint{font-size:13px;color:#444;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>行列の積はどの行×どの列か</h1>
+  <p class="point">見るポイント：光っている行と列の組が、答えの1マスを作っている</p>
+
+  <svg id="fig" viewBox="0 0 360 262" role="img" aria-label="行列の積の図">
+    <!-- 動的に生成 -->
+  </svg>
+
+  <div class="ctrl">
+    <button id="next" type="button">次のマス</button>
+    <span class="hint">AB のマスもタップできます</span>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var A = [[1,2],[3,4]];
+  var B = [[5,6],[7,8]];
+  var C = [[0,0],[0,0]];
+  for(var i=0;i<2;i++)for(var k=0;k<2;k++){
+    C[i][k]=A[i][0]*B[0][k]+A[i][1]*B[1][k];
+  }
+
+  var ROW_COLOR = "#c0392b";   /* A の行 */
+  var COL_COLOR = "#1f6fb2";   /* B の列 */
+  var INK = "#111";
+
+  var order = [[0,0],[0,1],[1,0],[1,1]];
+  var animateNext = false;   /* 最初の表示は動かさない */
+  var sel = 0;
+
+  var svg = document.getElementById("fig");
+  var NS = "http://www.w3.org/2000/svg";
+
+  /* 行列ボックスの幾何 */
+  var CW = 34, CH = 34;          /* セル幅・高さ */
+  var PAD = 7;                   /* 括弧内余白 */
+  function boxW(){ return 2*CW + 2*PAD; }
+  function boxH(){ return 2*CH + 2*PAD; }
+
+  var TOP = 46;                  /* 行列の上端 */
+  var xA = 10, gap1 = 14, eqW = 20;
+  var xB = xA + boxW() + gap1;
+  var xEq = xB + boxW() + 4;
+  var xC = xEq + eqW + 4;
+
+  function el(name, attrs, text){
+    var n = document.createElementNS(NS, name);
+    for(var k in attrs){ n.setAttribute(k, attrs[k]); }
+    if(text !== undefined){ n.textContent = text; }
+    return n;
+  }
+
+  function cellX(bx, j){ return bx + PAD + j*CW; }
+  function cellY(i){ return TOP + PAD + i*CH; }
+
+  /* 丸括弧（教科書の行列と同じ ( ) ） */
+  function brackets(g, bx){
+    var h = boxH(), y0 = TOP, y1 = TOP + h;
+    var w = boxW();
+    var lip = 8;
+    g.appendChild(el("path",{d:"M "+(bx+lip)+" "+y0+" C "+(bx-3)+" "+(y0+h*0.22)+" "+(bx-3)+" "+(y1-h*0.22)+" "+(bx+lip)+" "+y1,
+      fill:"none",stroke:INK,"stroke-width":2,"stroke-linecap":"round"}));
+    g.appendChild(el("path",{d:"M "+(bx+w-lip)+" "+y0+" C "+(bx+w+3)+" "+(y0+h*0.22)+" "+(bx+w+3)+" "+(y1-h*0.22)+" "+(bx+w-lip)+" "+y1,
+      fill:"none",stroke:INK,"stroke-width":2,"stroke-linecap":"round"}));
+  }
+
+  function label(g, bx, txt, color){
+    g.appendChild(el("text",{x:bx+boxW()/2, y:TOP-12, "text-anchor":"middle",
+      "font-size":15,"font-weight":"700", fill: color||INK}, txt));
+  }
+
+  function nums(g, bx, M, idPrefix){
+    for(var i=0;i<2;i++)for(var j=0;j<2;j++){
+      var t = el("text",{x:cellX(bx,j)+CW/2, y:cellY(i)+CH/2+6,
+        "text-anchor":"middle","font-size":17, fill:INK,
+        id:idPrefix+i+j}, String(M[i][j]));
+      g.appendChild(t);
+    }
+  }
+
+  function render(){
+    while(svg.firstChild){ svg.removeChild(svg.firstChild); }
+    var i = order[sel][0], k = order[sel][1];
+
+    var gHL = el("g",{});   svg.appendChild(gHL);   /* 帯（下層） */
+    var gFig = el("g",{});  svg.appendChild(gFig);  /* 枠・数字 */
+
+    /* ---- 帯：A の i 行のみ ---- */
+    gHL.appendChild(el("rect",{x:xA+PAD-3, y:cellY(i)+2, width:2*CW+6, height:CH-4,
+      fill:ROW_COLOR, "fill-opacity":0.18, stroke:ROW_COLOR, "stroke-width":2,
+      "stroke-dasharray":"1 0", rx:4}));
+    /* ---- 帯：B の k 列のみ ---- */
+    gHL.appendChild(el("rect",{x:cellX(xB,k)+2, y:TOP+PAD-3, width:CW-4, height:2*CH+6,
+      fill:COL_COLOR, "fill-opacity":0.18, stroke:COL_COLOR, "stroke-width":2,
+      "stroke-dasharray":"5 3", rx:4}));
+
+    /* ---- AB の選択マス ---- */
+    gHL.appendChild(el("rect",{x:cellX(xC,k)+2, y:cellY(i)+2, width:CW-4, height:CH-4,
+      fill:"none", stroke:INK, "stroke-width":2.5, rx:4}));
+
+    /* ---- 行列本体 ---- */
+    brackets(gFig, xA); label(gFig, xA, "A");
+    nums(gFig, xA, A, "a");
+    brackets(gFig, xB); label(gFig, xB, "B");
+    nums(gFig, xB, B, "b");
+    gFig.appendChild(el("text",{x:xEq+eqW/2, y:TOP+boxH()/2+7, "text-anchor":"middle",
+      "font-size":18, fill:INK}, "="));
+    brackets(gFig, xC); label(gFig, xC, "AB");
+    nums(gFig, xC, C, "c");
+
+    /* AB のタップ領域 */
+    for(var p=0;p<2;p++)for(var q=0;q<2;q++){
+      var hit = el("rect",{x:cellX(xC,q), y:cellY(p), width:CW, height:CH,
+        fill:"#fff","fill-opacity":0.001, style:"cursor:pointer"});
+      hit.setAttribute("data-i",p); hit.setAttribute("data-k",q);
+      hit.addEventListener("click", onPick);
+      gFig.appendChild(hit);
+    }
+
+    /* ---- 行・列の呼び名 ---- */
+    var yBand = TOP + boxH() + 22;
+    gFig.appendChild(el("text",{x:xA, y:yBand, "font-size":13, fill:ROW_COLOR,
+      "font-weight":"700"}, "A の "+(i+1)+" 行（実線）"));
+    gFig.appendChild(el("text",{x:xA, y:yBand+19, "font-size":13, fill:COL_COLOR,
+      "font-weight":"700"}, "B の "+(k+1)+" 列（破線）"));
+    gFig.appendChild(el("text",{x:xA, y:yBand+38, "font-size":13, fill:INK},
+      "→ AB の ("+(i+1)+", "+(k+1)+") 成分"));
+
+    /* ---- 中央に流れてくる計算式（1行） ---- */
+    var yF = yBand + 82;
+    var a1=A[i][0], a2=A[i][1], b1=B[0][k], b2=B[1][k];
+    var parts = [
+      {t:String(a1), c:ROW_COLOR},
+      {t:"\u00b7",   c:INK},
+      {t:String(b1), c:COL_COLOR},
+      {t:" + ",      c:INK},
+      {t:String(a2), c:ROW_COLOR},
+      {t:"\u00b7",   c:INK},
+      {t:String(b2), c:COL_COLOR},
+      {t:" = ",      c:INK},
+      {t:String(C[i][k]), c:INK}
+    ];
+    var widths = [];
+    var total = 0;
+    for(var m=0;m<parts.length;m++){
+      var w = parts[m].t === " + " || parts[m].t === " = " ? 22 :
+              (parts[m].t === "\u00b7" ? 10 : 13*parts[m].t.length);
+      widths.push(w); total += w;
+    }
+    var gF = el("g",{});
+    /* 式の下地枠 */
+    var fx = 180 - total/2;
+    gF.appendChild(el("rect",{x:fx-10, y:yF-24, width:total+20, height:34,
+      fill:"none", stroke:INK, "stroke-width":1.5, rx:6}));
+    var cx = fx;
+    for(var m2=0;m2<parts.length;m2++){
+      var tn = el("text",{x:cx+widths[m2]/2, y:yF, "text-anchor":"middle",
+        "font-size":18, "font-weight":"700", fill:parts[m2].c}, parts[m2].t);
+      gF.appendChild(tn);
+      cx += widths[m2];
+    }
+    svg.appendChild(gF);
+
+    /* 式が上から流れてくる（マスを選ぶたびに1回だけ） */
+    if(animateNext && gF.animate){
+      gF.animate([{transform:"translate(0px,-16px)", opacity:0.15},
+                  {transform:"translate(0px,0px)", opacity:1}],
+                 {duration:380, easing:"cubic-bezier(0.2,0,0,1)"});
+    }
+    animateNext = true;
+  }
+
+  function onPick(e){
+    var i = +e.currentTarget.getAttribute("data-i");
+    var k = +e.currentTarget.getAttribute("data-k");
+    for(var s=0;s<order.length;s++){
+      if(order[s][0]===i && order[s][1]===k){ sel = s; break; }
+    }
+    render();
+  }
+
+  document.getElementById("next").addEventListener("click", function(){
+    sel = (sel + 1) % order.length;
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

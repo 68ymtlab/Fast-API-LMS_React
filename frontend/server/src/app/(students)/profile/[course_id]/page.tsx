@@ -261,7 +261,9 @@ const ProfilePage = () => {
 																																	idx,
 																																) => (
 																																	<Card
-																																		key={idx}
+																																		key={
+																																			flowPage.id
+																																		}
 																																		className="border border-orange-200 bg-orange-50"
 																																	>
 																																		<CardContent className="p-3">

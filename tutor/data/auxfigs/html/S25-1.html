@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3本目が平面に乗ると1次従属</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:system-ui,-apple-system,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;}
+  .wrap{max-width:520px;margin:0 auto;padding:10px 10px 18px;box-sizing:border-box;}
+  h1{font-size:17px;margin:2px 0 4px;line-height:1.3;}
+  .pt{font-size:13px;margin:0 0 8px;line-height:1.4;}
+  .info{font-size:14px;line-height:1.5;min-height:3.0em;margin:0 0 4px;}
+  .rel{color:#b3401a;}
+  figure{margin:0;}
+  svg{display:block;width:100%;height:auto;touch-action:none;}
+  button{display:block;width:100%;min-height:48px;font-size:15px;
+    background:#fff;color:#111;border:2px solid #111;border-radius:6px;margin-top:8px;}
+  .hint{font-size:12px;margin:8px 0 0;color:#111;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>3本目が平面に乗ると1次従属</h1>
+  <p class="pt">見るポイント：3本目が他の2本の張る平面に乗った瞬間、行列式が 0 になる</p>
+  <div class="info" id="info"></div>
+  <figure>
+    <svg id="svg" viewBox="0 0 360 330" role="img" aria-label="3本のベクトルと平面"></svg>
+  </figure>
+  <button id="btn"></button>
+  <p class="hint">図をドラッグすると視点が回ります</p>
+</div>
+<script>
+(function(){
+/* 教科書の2つの例。view はその例で「板」と a3 の関係が見やすい初期視点 */
+var EX=[
+  {name:"例1（独立）", v:[[0,1,1],[1,0,1],[1,1,0]],  yaw:0.26, pit:0.22, ax:2},
+  {name:"例2（従属）", v:[[2,-1,0],[3,0,-1],[0,3,-2]], yaw:2.51, pit:0.55, ax:3}
+];
+var VW=360, VH=330, CX=180, CY=165, FIT=150;
+var idx=0, prog=0, wPath=0;
+var cur=EX[0].v.map(function(a){return a.slice();});
+var yaw=EX[0].yaw, pit=EX[0].pit, S=50, AX=EX[0].ax;
+var svg=document.getElementById('svg'), info=document.getElementById('info'), btn=document.getElementById('btn');
+
+function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
+function add(a,b){return [a[0]+b[0],a[1]+b[1],a[2]+b[2]];}
+function mul(a,k){return [a[0]*k,a[1]*k,a[2]*k];}
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+function norm(a){return Math.sqrt(dot(a,a));}
+function unit(a){var n=norm(a);return n<1e-12?[0,0,0]:mul(a,1/n);}
+function det3(c1,c2,c3){ /* 列が a1,a2,a3 の行列式 */
+  return c1[0]*(c2[1]*c3[2]-c2[2]*c3[1])
+       - c2[0]*(c1[1]*c3[2]-c1[2]*c3[1])
+       + c3[0]*(c1[1]*c2[2]-c1[2]*c2[1]);
+}
+function P(p){
+  var sa=Math.sin(yaw), ca=Math.cos(yaw), sb=Math.sin(pit), cb=Math.cos(pit);
+  var X=(-sa*p[0]+ca*p[1])*S;
+  var Y=(ca*sb*p[0]+sa*sb*p[1]-cb*p[2])*S;
+  return [CX+X, CY+Y];
+}
+function f1(x){return x.toFixed(1);}
+var BLUE="#14509b", RED="#b3401a", BK="#111";
+
+/* ---- ラベル配置：線や他のラベルに重ならない位置を候補から選ぶ ---- */
+var placed=[], segs=[];
+function tw(t,fs){var w=0;for(var i=0;i<t.length;i++){var c=t.charCodeAt(i);
+  w+= (c>0x2000&&!(c>=0x2080&&c<=0x2089))? fs : (c>=0x2080&&c<=0x2089? fs*0.45 : fs*0.6);}return w;}
+function segHitsBox(s,b){
+  var n=Math.max(2,Math.ceil(Math.hypot(s[2]-s[0],s[3]-s[1])/3));
+  for(var i=0;i<=n;i++){var x=s[0]+(s[2]-s[0])*i/n, y=s[1]+(s[3]-s[1])*i/n;
+    if(x>b[0]-2&&x<b[2]+2&&y>b[1]-2&&y<b[3]+2) return true;}
+  return false;
+}
+function boxOverlap(a,b){
+  var w=Math.min(a[2],b[2])-Math.max(a[0],b[0]), h=Math.min(a[3],b[3])-Math.max(a[1],b[1]);
+  return (w>-2&&h>-2)?(w+2)*(h+2):0;
+}
+function addSeg(p,q,wt){segs.push([p[0],p[1],q[0],q[1],wt]);}
+function label(anchor,dir,txt,col,fs){
+  fs=fs||14;
+  var w=tw(txt,fs), h=fs, best=null;
+  var base=Math.atan2(dir[1],dir[0]);
+  var offs=[0,0.5,-0.5,1.0,-1.0,1.6,-1.6,2.2,-2.2,Math.PI];
+  for(var ri=0;ri<3;ri++){
+    var r=[12,20,30][ri];
+    for(var k=0;k<offs.length;k++){
+      var a=base+offs[k];
+      var cx=anchor[0]+Math.cos(a)*(r+w/2*Math.abs(Math.cos(a))), cy=anchor[1]+Math.sin(a)*(r+h/2*Math.abs(Math.sin(a)));
+      var b=[cx-w/2,cy-h/2,cx+w/2,cy+h/2];
+      var sc=Math.abs(offs[k])*3+ri*4;
+      if(b[0]<2||b[2]>VW-2||b[1]<2||b[3]>VH-2) sc+=500;
+      for(var i=0;i<placed.length;i++) sc+=boxOverlap(b,placed[i])*5;
+      for(var j=0;j<segs.length;j++) if(segHitsBox(segs[j],b)) sc+=segs[j][4];
+      if(!best||sc<best.sc) best={sc:sc,b:b,cx:cx,cy:cy};
+    }
+  }
+  placed.push(best.b);
+  return '<text x="'+f1(best.cx)+'" y="'+f1(best.cy+fs*0.36)+'" font-size="'+fs+'" font-weight="bold" fill="'+col+
+   '" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="4">'+txt+'</text>';
+}
+
+function line(a,b,col,w,dash){
+  var p=P(a), q=P(b);
+  return '<line x1="'+f1(p[0])+'" y1="'+f1(p[1])+'" x2="'+f1(q[0])+'" y2="'+f1(q[1])+
+   '" stroke="'+col+'" stroke-width="'+w+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+' stroke-linecap="round"/>';
+}
+function arrow2(o,t,col,w,dash,hl){
+  var dx=t[0]-o[0], dy=t[1]-o[1], L=Math.sqrt(dx*dx+dy*dy);
+  if(L<1e-6) return '';
+  hl=Math.min(hl||12,L*0.6); var hw=hl*0.4;
+  var ux=dx/L, uy=dy/L;
+  var bx=t[0]-ux*hl, by=t[1]-uy*hl;
+  var s='<line x1="'+f1(o[0])+'" y1="'+f1(o[1])+'" x2="'+f1(bx)+'" y2="'+f1(by)+
+    '" stroke="'+col+'" stroke-width="'+w+'"'+(dash?' stroke-dasharray="'+dash+'"':'')+'/>';
+  s+='<polygon points="'+f1(t[0])+','+f1(t[1])+' '+f1(bx-uy*hw)+','+f1(by+ux*hw)+' '+
+      f1(bx+uy*hw)+','+f1(by-ux*hw)+'" fill="'+col+'"/>';
+  return s;
+}
+
+function render(){
+  var a1=cur[0], a2=cur[1], a3=cur[2];
+  var u=unit(a1), v=unit(sub(a2,mul(u,dot(a2,u))));
+  var foot=add(mul(u,dot(a3,u)),mul(v,dot(a3,v)));
+  var gap=norm(sub(a3,foot));
+  /* 板は描くものを全部含む大きさにする（例2 では 3a1 の経路まで） */
+  var pts=[[0,0,0],a1,a2,foot,mul(mul(a1,3),wPath),mul(add(mul(a1,3),mul(a2,-2)),wPath)];
+  var umin=0,umax=0,vmin=0,vmax=0;
+  pts.forEach(function(p){var pu=dot(p,u),pv=dot(p,v);
+    umin=Math.min(umin,pu);umax=Math.max(umax,pu);vmin=Math.min(vmin,pv);vmax=Math.max(vmax,pv);});
+  var m=0.6; umin-=m;umax+=m;vmin-=m;vmax+=m;
+  var C=[add(mul(u,umax),mul(v,vmax)), add(mul(u,umin),mul(v,vmax)), add(mul(u,umin),mul(v,vmin)), add(mul(u,umax),mul(v,vmin))];
+  /* 拡大率：回しても枠からはみ出さないよう、最も遠い点の距離で決める */
+  var Rfit=AX*1.12;
+  C.concat([a3]).forEach(function(p){Rfit=Math.max(Rfit,norm(p));});
+  S=FIT/Rfit;
+
+  placed=[]; segs=[];
+  var O=P([0,0,0]);
+  var s='';
+  /* 座標軸 */
+  var ax=[[[AX,0,0],'x'],[[0,AX,0],'y'],[[0,0,AX],'z']], axl='';
+  for(var i=0;i<3;i++){
+    s+=line(mul(ax[i][0],-1),ax[i][0],'#888',1,'4 3');
+    addSeg(P(mul(ax[i][0],-1)),P(ax[i][0]),1);
+  }
+  /* 板（a1, a2 の張る平面） */
+  var pp=C.map(function(c){var q=P(c);return f1(q[0])+','+f1(q[1]);}).join(' ');
+  s+='<polygon points="'+pp+'" fill="'+BLUE+'" fill-opacity="0.14" stroke="'+BLUE+'" stroke-width="1.2"/>';
+  for(var i=0;i<4;i++) addSeg(P(C[i]),P(C[(i+1)%4]),2);
+
+  var T1=P(a1),T2=P(a2),T3=P(a3),F=P(foot);
+  addSeg(O,T1,30); addSeg(O,T2,30); addSeg(O,T3,30);
+  /* 飛び出し：a3 の先から板への垂線と、板の上の足 */
+  var gapTxt='';
+  if(gap>0.06){
+    s+='<line x1="'+f1(F[0])+'" y1="'+f1(F[1])+'" x2="'+f1(T3[0])+'" y2="'+f1(T3[1])+
+       '" stroke="'+BK+'" stroke-width="2.4" stroke-dasharray="3 3"/>';
+    s+='<circle cx="'+f1(F[0])+'" cy="'+f1(F[1])+'" r="3.5" fill="#fff" stroke="'+BK+'" stroke-width="1.6"/>';
+    s+='<line x1="'+f1(O[0])+'" y1="'+f1(O[1])+'" x2="'+f1(F[0])+'" y2="'+f1(F[1])+
+       '" stroke="'+RED+'" stroke-width="1.2" stroke-dasharray="2 3" opacity="0.8"/>';
+    addSeg(F,T3,30);
+  }
+  /* 矢印 */
+  s+=arrow2(O,T1,BLUE,2.8);
+  s+=arrow2(O,T2,BLUE,2.8);
+  s+=arrow2(O,T3,RED,3.6);
+  /* 例2：3a1 → -2a2 → a3 とつないで原点に戻る点線 */
+  var pathLab=[];
+  if(prog>0){
+    var Q=[[0,0,0],mul(a1,3),add(mul(a1,3),mul(a2,-2)),[0,0,0]];
+    var sl=[],tot=0;
+    for(var k=0;k<3;k++){var d=norm(sub(Q[k+1],Q[k]));sl.push(d);tot+=d;}
+    var want=prog*tot, acc=0;
+    var names=['3a₁','−2a₂','a₃'], cols=[BLUE,BLUE,RED];
+    var G=P(mul(add(Q[1],Q[2]),1/3));
+    for(var k=0;k<3;k++){
+      var A=P(Q[k]);
+      if(want>=acc+sl[k]-1e-9){
+        var B=P(Q[k+1]);
+        s+=arrow2(A,B,cols[k],2.2,'2 4',11);
+        addSeg(A,B,20);
+        pathLab.push([[(A[0]+B[0])/2,(A[1]+B[1])/2],[B[1]-A[1],A[0]-B[0]],names[k],cols[k],G]);
+        acc+=sl[k];
+      }else{
+        var t=(want-acc)/sl[k], B=P(add(Q[k],mul(sub(Q[k+1],Q[k]),t)));
+        s+='<line x1="'+f1(A[0])+'" y1="'+f1(A[1])+'" x2="'+f1(B[0])+'" y2="'+f1(B[1])+
+           '" stroke="'+BK+'" stroke-width="2" stroke-dasharray="2 4" stroke-linecap="round"/>';
+        break;
+      }
+    }
+  }
+  /* ラベル（重なりを避けて置く） */
+  function out(T){var dx=T[0]-O[0],dy=T[1]-O[1];return [dx,dy];}
+  var lab='';
+  lab+=label(T3,out(T3),'a₃',RED,15);
+  lab+=label(T1,out(T1),'a₁',BLUE,15);
+  lab+=label(T2,out(T2),'a₂',BLUE,15);
+  if(gap>0.06) lab+=label([(F[0]+T3[0])/2,(F[1]+T3[1])/2],[T3[1]-F[1],F[0]-T3[0]],'飛び出し',BK,13);
+  pathLab.forEach(function(pl){
+    var d=pl[1], mx=pl[0][0]-pl[4][0], my=pl[0][1]-pl[4][1];
+    if(d[0]*mx+d[1]*my<0) d=[-d[0],-d[1]];
+    lab+=label(pl[0],d,pl[2],pl[3],14);
+  });
+  if(prog>=1){
+    s+='<circle cx="'+f1(O[0])+'" cy="'+f1(O[1])+'" r="4" fill="'+BK+'"/>';
+  }
+  for(var i=0;i<3;i++){
+    var e=P(mul(ax[i][0],1.0));
+    lab+=label(e,[e[0]-O[0],e[1]-O[1]],ax[i][1],'#555',13);
+  }
+  /* 板の名前：一番下の角の近く */
+  var low=null;
+  for(var i=0;i<4;i++){var q=P(C[i]); if(!low||q[1]>low[1]) low=q;}
+  lab+=label(low,[0,1],'a₁, a₂ の張る平面',BLUE,13);
+  svg.innerHTML=s+lab;
+}
+function updateText(){
+  var v=EX[idx].v;
+  var d=det3(v[0],v[1],v[2]);
+  d=Math.round(d*1e6)/1e6; if(Math.abs(d)<1e-9) d=0;
+  var A='<b>a</b>';
+  var t='<div>'+EX[idx].name+'：|'+A+'₁ '+A+'₂ '+A+'₃| = '+d+(d===0?' → 1次従属':' ≠ 0 → 1次独立')+'</div>';
+  t+= idx===1 ? '<div class="rel">'+A+'₃ は板の上：3'+A+'₁ − 2'+A+'₂ + '+A+'₃ = <b>0</b></div>'
+              : '<div>'+A+'₃ は板から飛び出している</div>';
+  info.innerHTML=t;
+  btn.textContent=(idx===0?'例2（従属）':'例1（独立）')+'に切り替え';
+}
+var raf=null, t0=0, phase='', from=null, fy=0, fp=0, fw=0, fa=2;
+function ease(k){return k<0.5?2*k*k:1-Math.pow(-2*k+2,2)/2;}
+function step(ts){
+  if(!t0) t0=ts;
+  var e=ts-t0;
+  if(phase==='morph'){
+    var k=Math.min(1,e/650), ke=ease(k), tg=EX[idx];
+    for(var i=0;i<3;i++) for(var j=0;j<3;j++) cur[i][j]=from[i][j]+(tg.v[i][j]-from[i][j])*ke;
+    var dy=tg.yaw-fy; dy=Math.atan2(Math.sin(dy),Math.cos(dy));
+    yaw=fy+dy*ke; pit=fp+(tg.pit-fp)*ke; AX=fa+(tg.ax-fa)*ke; wPath=fw+((idx===1?1:0)-fw)*ke;
+    render();
+    if(k>=1){
+      cur=tg.v.map(function(a){return a.slice();});
+      if(idx===1){phase='path';t0=ts;raf=requestAnimationFrame(step);}
+      else{phase='';raf=null;render();}
+      return;
+    }
+    raf=requestAnimationFrame(step);
+  }else if(phase==='path'){
+    prog=Math.min(1,e/1500); render();
+    if(prog>=1){phase='';raf=null;return;}
+    raf=requestAnimationFrame(step);
+  }
+}
+btn.addEventListener('click',function(){
+  if(raf){cancelAnimationFrame(raf);raf=null;}
+  from=cur.map(function(a){return a.slice();}); fy=yaw; fp=pit; fw=wPath; fa=AX;
+  idx=1-idx; prog=0; updateText();
+  phase='morph'; t0=0; raf=requestAnimationFrame(step);
+});
+var drag=false, lx=0, ly=0;
+svg.addEventListener('pointerdown',function(e){drag=true;lx=e.clientX;ly=e.clientY;svg.setPointerCapture(e.pointerId);});
+svg.addEventListener('pointermove',function(e){
+  if(!drag)return;
+  yaw+=(e.clientX-lx)*0.01;
+  pit=Math.max(-1.25,Math.min(1.25,pit+(e.clientY-ly)*0.008));
+  lx=e.clientX; ly=e.clientY; if(!raf) render();
+});
+svg.addEventListener('pointerup',function(){drag=false;});
+svg.addEventListener('pointercancel',function(){drag=false;});
+updateText(); render();
+})();
+</script>
+</body>
+</html>

@@ -29,6 +29,8 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY core/ /app/core/
 COPY config/ /app/config/
 COPY app/ /app/app/
+# 出典の本文（教科書の行の指定）の見出しの読み取りに使う（core/v2/source.py が読み込む）
+COPY scripts/build_citation_index.py /app/scripts/build_citation_index.py
 
 # データ（embeddings.json / knowledge_graph.json / qdrant_data）は実行時に /app/data:ro でマウント
 EXPOSE 8765

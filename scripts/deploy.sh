@@ -400,6 +400,16 @@ if [ ! -f tutor/data/stage4/embeddings.json ] || [ ! -f tutor/data/stage4/knowle
 else
     echo "[OK]    tutor/data/stage4/（$(sed -n 's/^agents_git: //p' tutor/data/stage4/SYNC_INFO.txt 2>/dev/null || echo '同期情報なし')）"
 fi
+# 教科書の本文（根拠の単位・原文と図）。教科書そのものなので git に入れておらず、git pull だけでは揃わない。
+# units が無いと説明の質問がすべてエラーになるので止める。book は原文・図の表示だけなので知らせるだけにする
+if [ ! -f tutor/data/units/units_v2.json ]; then
+    echo "[ERROR] tutor/data/units/units_v2.json（教科書の本文のデータ）がありません。説明の質問に答えられません。"
+    echo "        教科書の本文なので git には入っていません。同期済みの環境から tutor/data/units/ と tutor/data/book/ を"
+    echo "        このサーバーにコピーしてください（例: scp -r tutor/data/units tutor/data/book サーバー:…/tutor/data/）。"
+    exit 1
+fi
+echo "[OK]    tutor/data/units/"
+[ -f tutor/data/book/book_merged_fixed.md ] || echo "[WARN]  tutor/data/book/ がありません。教科書の原文のページと図を表示できません。"
 
 # --- バックアップ保存先（ホストのディレクトリ）と、external のボリュームの用意 ---
 # backup コンテナは ./db/backups に保存する。無いと Docker が root 所有で作ってしまうので、先に自分で作る

@@ -11,7 +11,7 @@ services:
   backend:
     build:
       context: ./backend
-      network: host
+      network: ${BUILD_NETWORK:-host}
       args:
         HTTP_PROXY: ${HTTP_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
         HTTPS_PROXY: ${HTTPS_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
@@ -42,7 +42,7 @@ services:
   tutor:
     build:
       context: ./tutor
-      network: host
+      network: ${BUILD_NETWORK:-host}
       args:
         HTTP_PROXY: ${HTTP_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
         HTTPS_PROXY: ${HTTPS_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
@@ -73,6 +73,7 @@ services:
       - ./tutor/app:/app/app
       - ./tutor/core:/app/core
       - ./tutor/config:/app/config
+      - ./tutor/scripts:/app/scripts:ro
       - ./tutor/tests:/app/tests:ro
     command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8765 --reload
 
@@ -80,7 +81,7 @@ services:
   note:
     build:
       context: ./note
-      network: host
+      network: ${BUILD_NETWORK:-host}
       args:
         HTTP_PROXY: ${HTTP_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
         HTTPS_PROXY: ${HTTPS_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
@@ -109,7 +110,7 @@ services:
     build:
       context: ./frontend
       dockerfile: docker/Dockerfile
-      network: host
+      network: ${BUILD_NETWORK:-host}
       args:
         HTTP_PROXY: ${HTTP_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}
         HTTPS_PROXY: ${HTTPS_PROXY:-http://wwwproxy.kanazawa-it.ac.jp:8080}

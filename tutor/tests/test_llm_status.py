@@ -261,13 +261,14 @@ class HttpProbeTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(reason)
 
-    def _serve(self, status):
+    def _serve(self, status, live=None):
         import threading
         from http.server import BaseHTTPRequestHandler, HTTPServer
 
         class H(BaseHTTPRequestHandler):
             def do_GET(self):
-                self.send_response(status); self.send_header("Content-Length", "0"); self.end_headers()
+                code = live if (live is not None and self.path.startswith("/health/")) else status
+                self.send_response(code); self.send_header("Content-Length", "0"); self.end_headers()
 
             def log_message(self, *a):
                 pass
@@ -288,6 +289,14 @@ class HttpProbeTests(unittest.TestCase):
         for status in (500, 502, 503):
             ok, _ = http_probe(self._serve(status), "k", timeout=2.0)
             self.assertFalse(ok, f"HTTP {status}")
+
+    def test_models_path_error_but_gateway_alive_is_ok(self):
+        # 質問には答えるのに /v1/models だけ 502 のとき、全員に「メンテナンス中」と出た（2026-12-13）
+        ok, reason = http_probe(self._serve(502, live=200), "k", timeout=2.0)
+        self.assertTrue(ok)
+        self.assertIn("502", reason)
+        ok, _ = http_probe(self._serve(502, live=503), "k", timeout=2.0)
+        self.assertFalse(ok)
 
 
 if __name__ == "__main__":

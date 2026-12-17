@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2本のベクトルが張る平面</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;padding:10px;background:#fff;color:#1a1a1a;
+       font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;
+       max-width:560px;margin:0 auto;overflow-x:hidden}
+  h1{font-size:17px;margin:2px 0 4px}
+  .pt{font-size:13px;margin:0 0 6px;line-height:1.45}
+  .bb{font-size:1.3em;line-height:1}
+  .note{font-size:14px;margin:4px 0 2px;line-height:1.5}
+  .hint{font-size:13px;color:#333;margin:2px 0 2px}
+  svg{width:100%;height:auto;display:block;touch-action:none}
+  .val{font-size:14px;margin:4px 0 2px;font-variant-numeric:tabular-nums;line-height:1.6}
+  .row{display:flex;align-items:center;gap:8px;margin:2px 0}
+  .row span{font-size:15px;width:84px;flex:none;font-variant-numeric:tabular-nums}
+  input[type=range]{flex:1;min-width:0;-webkit-appearance:none;appearance:none;background:transparent;height:44px;margin:0}
+  input[type=range]::-webkit-slider-runnable-track{height:5px;background:#bbb;border-radius:3px}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:40px;height:40px;border-radius:50%;
+       background:#fff;border:3px solid #138a3c;margin-top:-18px}
+  input[type=range]::-moz-range-track{height:5px;background:#bbb;border-radius:3px}
+  input[type=range]::-moz-range-thumb{width:36px;height:36px;border-radius:50%;background:#fff;border:3px solid #138a3c}
+  svg{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+</style>
+</head>
+<body>
+<h1>2本のベクトルが張る平面</h1>
+<p class="pt">見るポイント：係数を変えても、行き先はこの平面から出られない（原点を通る平面）</p>
+
+<svg id="fig" viewBox="0 0 360 326" role="img" aria-label="平面と3本のベクトル">
+  <defs>
+    <marker id="mB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1240c8"/></marker>
+    <marker id="mR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c02020"/></marker>
+    <marker id="mG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#777"/></marker>
+  </defs>
+  <g id="scene"></g>
+</svg>
+<p class="note" id="note">灰色の板 = 平面 x₁ + x₂ + x₃ = 0</p>
+<p class="hint">図をタップ：真横から見る（もう一度タップで斜めにもどる）／ドラッグ：回す</p>
+
+<p class="note"><span class="bb">𝕒</span>₃ = −<span class="bb">𝕒</span>₁ − <span class="bb">𝕒</span>₂ なので新しい方向は増えない</p>
+<p class="val" id="vals"></p>
+<div class="row"><span id="l1">c₁ = 1.00</span><input id="s1" type="range" min="-2" max="2" step="0.05" value="1" aria-label="c1"></div>
+<div class="row"><span id="l2">c₂ = 0.00</span><input id="s2" type="range" min="-2" max="2" step="0.05" value="0" aria-label="c2"></div>
+
+<script>
+(function(){
+var SVG=document.getElementById("fig"), G=document.getElementById("scene"),
+    s1=document.getElementById("s1"), s2=document.getElementById("s2"),
+    vals=document.getElementById("vals"), note=document.getElementById("note"), l1=document.getElementById("l1"), l2=document.getElementById("l2");
+
+var a1=[1,-1,0], a2=[0,1,-1], a3=[-1,0,1];
+var NRM=[1,1,1];                              /* x₁+x₂+x₃=0 の法線 */
+/* 最初の視点：板を約55°の斜めから見る（法線と視線の cos = 0.58、𝕒₁・𝕒₂ とも短く潰れない向き、node で確認） */
+var AZ0=-0.4, EL0=0.62;
+/* 真横から見る向き：視線 F が法線 (1,1,1) と直交（F·(1,1,1) = 0）するように el を決める */
+var AZE=2.75, ELE=Math.atan(-(Math.cos(AZE)+Math.sin(AZE)));
+var az=AZ0, el=EL0, SC=52, SCMAX=52, CX=180, CY=163, VW=360, VH=326, side=false, anim=null;
+var trail=[];
+
+function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+var R,UP,F;
+function cam(){
+  var ca=Math.cos(az), sa=Math.sin(az), ce=Math.cos(el), se=Math.sin(el);
+  R=[-sa,ca,0]; UP=[-ca*se,-sa*se,ce]; F=[ca*ce,sa*ce,se];
+  /* 原点を中心にしたまま、座標軸・板・ベクトルとそのラベルが枠に収まるよう縮尺を決める */
+  SC=SCMAX;
+  FIT.forEach(function(q){
+    var x=Math.abs(dot(q[0],R)), y=Math.abs(dot(q[0],UP)), m=q[1];
+    if(x>1e-9) SC=Math.min(SC,(VW/2-m)/x);
+    if(y>1e-9) SC=Math.min(SC,(VH/2-m)/y);
+  });
+}
+function proj(p){return [CX+SC*dot(p,R), CY-SC*dot(p,UP)];}
+/* 板より手前（見る人の側）にあるか */
+function front(p){return dot(NRM,p)*dot(NRM,F)>1e-9;}
+
+function el2(n,at){var e=document.createElementNS("http://www.w3.org/2000/svg",n);
+  for(var k in at)e.setAttribute(k,at[k]);G.appendChild(e);return e;}
+function line(p,q,at){var A=proj(p),B=proj(q);at=at||{};at.x1=A[0];at.y1=A[1];at.x2=B[0];at.y2=B[1];return el2("line",at);}
+function label(x,y,s,sub,col,size){
+  var t=el2("text",{x:x,y:y,"font-size":size,fill:col,"text-anchor":"middle","font-weight":"600",
+    stroke:"#fff","stroke-width":4,"paint-order":"stroke","stroke-linejoin":"round"});
+  t.textContent=s;
+  if(sub){var u=document.createElementNS("http://www.w3.org/2000/svg","tspan");
+    u.setAttribute("font-size",Math.round(size*0.72)); u.setAttribute("dy","3"); u.textContent=sub; t.appendChild(u);}
+  return t;
+}
+/* ラベルの置き場所：候補の中から、ほかのラベル・点・線と重ならない所を選ぶ */
+var boxes=[], obst=[];
+function seg(P,Q,wt){var A=proj(P),B=proj(Q);for(var t=0;t<=16;t++)obst.push([A[0]+(B[0]-A[0])*t/16,A[1]+(B[1]-A[1])*t/16,wt]);}
+function place(cands,w,h){
+  var best=cands[0],bc=Infinity;
+  cands.forEach(function(c,i){
+    var x0=c[0]-w/2,x1=c[0]+w/2,y0=c[1]-h/2,y1=c[1]+h/2,v=i*3;
+    if(x0<1||x1>VW-1||y0<1||y1>VH-1) v+=1e6;
+    boxes.forEach(function(b){var ox=Math.min(x1,b[2])-Math.max(x0,b[0]),oy=Math.min(y1,b[3])-Math.max(y0,b[1]);
+      if(ox>-2&&oy>-2) v+=(ox+2)*(oy+2)*20;});
+    obst.forEach(function(p){if(p[0]>x0-2&&p[0]<x1+2&&p[1]>y0-2&&p[1]<y1+2) v+=p[2];});
+    if(v<bc){bc=v;best=c;}
+  });
+  boxes.push([best[0]-w/2,best[1]-h/2,best[0]+w/2,best[1]+h/2]);
+  return best;
+}
+/* 先端 v の外側（原点から離れる向き）を先頭に、まわり 12 方向 × 2 距離 */
+function tipCands(v,r){
+  var O=proj([0,0,0]),A=proj(v),a0=Math.atan2(A[1]-O[1],A[0]-O[0]),c=[];
+  [r,r*1.6].forEach(function(rr){[0,1,-1,2,-2,3,-3,4,-4,5,-5,6].forEach(function(k){var a=a0+k*Math.PI/6;
+    c.push([A[0]+Math.cos(a)*rr,A[1]+Math.sin(a)*rr]);});});
+  return c;
+}
+function tipLabel(v,s,sub,col,size,r,w){
+  var c=place(tipCands(v,r),w,size*1.05);
+  return label(c[0],c[1]+size*0.33,s,sub,col,size);
+}
+
+/* 板：s𝕒₁ + t𝕒₂（|s|, |t| ≤ 2.6）。c₁, c₂ ∈ [−2, 2] の行き先はすべてこの内側に入り、端には届かない */
+function planePoly(){
+  var T=2.6;
+  return [[-T,-T],[T,-T],[T,T],[-T,T]].map(function(q){
+    return [q[0]*a1[0]+q[1]*a2[0], q[0]*a1[1]+q[1]*a2[1], q[0]*a1[2]+q[1]*a2[2]];});
+}
+var POLY=planePoly();
+/* 枠に収めたい点と、その点の外側に必要な余白(px) */
+var FIT=[[[3,0,0],26],[[0,3,0],26],[[0,0,3],26],[[-3,0,0],6],[[0,-3,0],6],[[0,0,-3],6],
+         [a1,30],[a2,30],[a3,30]].concat(POLY.map(function(p){return [p,4];}));
+function f2(v){var r=Math.round(v*100)/100;return (r===0?0:r).toFixed(2).replace("-","−");}
+
+function draw(){
+  cam();
+  var c1=parseFloat(s1.value), c2=parseFloat(s2.value);
+  var sum=[c1*a1[0]+c2*a2[0], c1*a1[1]+c2*a2[1], c1*a1[2]+c2*a2[2]];   /* (c₁, −c₁+c₂, −c₂) */
+  while(G.firstChild)G.removeChild(G.firstChild);
+
+  /* 座標軸：板より奥の半分は薄い破線、手前の半分は実線（板の後で描く） */
+  var ax=[[[3,0,0],"x","1"],[[0,3,0],"x","2"],[[0,0,3],"x","3"]], frontAx=[];
+  ax.forEach(function(a){
+    var pos=a[0], neg=[-pos[0],-pos[1],-pos[2]];
+    [pos,neg].forEach(function(e){
+      if(front(e)) frontAx.push(e);
+      else line([0,0,0],e,{stroke:"#999","stroke-width":"1.2","stroke-dasharray":"4 4"});
+    });
+  });
+
+  /* 平面（半透明の板） */
+  var d=POLY.map(function(p){var A=proj(p);return A[0].toFixed(1)+","+A[1].toFixed(1);}).join(" ");
+  /* 板を真横近くから見ると線になるので、そのときは線をはっきり描く */
+  var edge=Math.abs(dot(NRM,F))/Math.sqrt(3)<0.12;
+  el2("polygon",{points:d,fill:"#555","fill-opacity":"0.14",stroke:"#555","stroke-opacity":edge?"0.75":"0.25","stroke-width":edge?"2.2":"1.4"});
+
+  frontAx.forEach(function(e){ line([0,0,0],e,{stroke:"#333","stroke-width":"1.3"}); });
+
+  /* 通った跡 */
+  for(var k=0;k<trail.length;k++){var A=proj(trail[k]);
+    el2("circle",{cx:A[0].toFixed(1),cy:A[1].toFixed(1),r:"2.8",fill:"#138a3c","fill-opacity":"0.25"});}
+
+  /* 和の点（緑）：矢印より先に描き、𝕒₁ などの矢じりが緑の丸の中に見えるようにする */
+  var S=proj(sum), O=proj([0,0,0]);
+  el2("circle",{cx:O[0],cy:O[1],r:"3",fill:"#1a1a1a"});
+  el2("circle",{cx:S[0].toFixed(1),cy:S[1].toFixed(1),r:"8",fill:"none",stroke:"#fff","stroke-width":"6"});
+  el2("circle",{cx:S[0].toFixed(1),cy:S[1].toFixed(1),r:"8",fill:"#138a3c","fill-opacity":"0.25",stroke:"#138a3c","stroke-width":"3.2"});
+
+  /* 𝕒₃（参考・灰色）、𝕒₁（青）、𝕒₂（赤） */
+  line([0,0,0],a3,{stroke:"#777","stroke-width":"2.4","marker-end":"url(#mG)"});
+  line([0,0,0],a1,{stroke:"#1240c8","stroke-width":"3","marker-end":"url(#mB)"});
+  line([0,0,0],a2,{stroke:"#c02020","stroke-width":"3","marker-end":"url(#mR)"});
+
+  /* c₁𝕒₁（青の点線）と c₂𝕒₂（赤の点線）をつなぐ */
+  var p1=[c1*a1[0],c1*a1[1],c1*a1[2]];
+  if(Math.abs(c1)>0.02)line([0,0,0],p1,{stroke:"#1240c8","stroke-width":"2","stroke-dasharray":"5 4","marker-end":"url(#mB)"});
+  if(Math.abs(c2)>0.02)line(p1,sum,{stroke:"#c02020","stroke-width":"2","stroke-dasharray":"5 4","marker-end":"url(#mR)"});
+
+  /* ラベル（𝕒₁, 𝕒₂, 𝕒₃ → 座標軸の順に、重ならない所へ） */
+  boxes=[]; obst=[];
+  ax.forEach(function(a){seg([0,0,0],a[0],25);seg([0,0,0],[-a[0][0],-a[0][1],-a[0][2]],15);});
+  seg([0,0,0],a1,40); seg([0,0,0],a2,40); seg([0,0,0],a3,40);
+  if(Math.abs(c1)>0.02) seg([0,0,0],p1,30);
+  if(Math.abs(c2)>0.02) seg(p1,sum,30);
+  boxes.push([S[0]-11,S[1]-11,S[0]+11,S[1]+11]);
+  boxes.push([O[0]-4,O[1]-4,O[0]+4,O[1]+4]);
+  tipLabel(a1,"𝕒","1","#1240c8",20,18,24);
+  tipLabel(a2,"𝕒","2","#c02020",20,18,24);
+  tipLabel(a3,"𝕒","3","#666",20,18,24);
+  ax.forEach(function(a){
+    var t=tipLabel(a[0],a[1],a[2],front(a[0])?"#333":"#888",15,13,17); t.setAttribute("font-weight","400");
+  });
+
+
+
+  l1.textContent="c₁ = "+f2(c1); l2.textContent="c₂ = "+f2(c2);
+  vals.innerHTML="緑の丸 c₁<span class='bb'>𝕒</span>₁ + c₂<span class='bb'>𝕒</span>₂ = ("+f2(sum[0])+", "+f2(sum[1])+", "+f2(sum[2])+")"+
+    "<br>x₁ + x₂ + x₃ = "+f2(sum[0]+sum[1]+sum[2])+"（いつも板の上）";
+  note.textContent=side?"真横から見た図：灰色の板 x₁ + x₂ + x₃ = 0 は1本の線に見える":"灰色の板 = 平面 x₁ + x₂ + x₃ = 0";
+}
+
+function record(){
+  var c1=parseFloat(s1.value), c2=parseFloat(s2.value);
+  var p=[c1*a1[0]+c2*a2[0], c1*a1[1]+c2*a2[1], c1*a1[2]+c2*a2[2]];
+  var last=trail[trail.length-1];
+  if(!last||Math.abs(last[0]-p[0])+Math.abs(last[1]-p[1])+Math.abs(last[2]-p[2])>0.02){
+    trail.push(p); if(trail.length>1500)trail.shift();
+  }
+}
+s1.addEventListener("input",function(){record();draw();});
+s2.addEventListener("input",function(){record();draw();});
+
+/* ドラッグで回す。動かさずに離したら（タップ）真横 ⇔ 斜め を切り替える */
+var drag=false,px=0,py=0,moved=0;
+SVG.addEventListener("pointerdown",function(e){if(anim)return;drag=true;moved=0;px=e.clientX;py=e.clientY;SVG.setPointerCapture(e.pointerId);});
+SVG.addEventListener("pointermove",function(e){if(!drag)return;
+  moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
+  az-=(e.clientX-px)*0.012; el+=(e.clientY-py)*0.012;
+  if(el>1.35)el=1.35; if(el<-1.35)el=-1.35;
+  px=e.clientX;py=e.clientY;
+  if(moved>6) side=false;
+  draw();});
+SVG.addEventListener("pointerup",function(){if(drag&&moved<=6)toggleView(); drag=false;});
+SVG.addEventListener("pointercancel",function(){drag=false;});
+
+function toggleView(){
+  var toSide=!side, a0=az, e0=el, a1=toSide?AZE:AZ0, e1=toSide?ELE:EL0, t0=null, dur=900;
+  /* 近い回り方で回す */
+  while(a1-a0>Math.PI)a1-=2*Math.PI; while(a1-a0<-Math.PI)a1+=2*Math.PI;
+  side=toSide;
+  anim=requestAnimationFrame(function step(ts){
+    if(t0===null)t0=ts;
+    var u=Math.min(1,(ts-t0)/dur), k=u<0.5?2*u*u:1-2*(1-u)*(1-u);
+    az=a0+(a1-a0)*k; el=e0+(e1-e0)*k; draw();
+    if(u<1) anim=requestAnimationFrame(step); else anim=null;
+  });
+}
+
+record();draw();
+})();
+</script>
+</body>
+</html>

@@ -53,18 +53,27 @@ def http_probe(base_url: str, api_key: str, timeout: float = 3.0) -> tuple[bool,
     ここで 4xx を「落ちている」とすると、チャットは動くのに全員に「メンテナンス中」と出てしまう。
     本当に認証やモデル名が誤っているときは、実際の質問の失敗（401/403/404）で検知される（core/llm_errors.py）。
     """
-    req = urllib.request.Request(
-        f"{base_url.rstrip('/')}/v1/models",
-        headers={"Authorization": f"Bearer {api_key}"},
-        method="GET",
-    )
+    ok, reason, code = _get(f"{base_url.rstrip('/')}/v1/models", api_key, timeout)
+    if ok or code is None:
+        return ok, reason
+    # /v1/models だけがサーバーのエラーを返すことがある（2026-12-13：質問には答えるのに /v1/models は 502 で、
+    # 全員に「メンテナンス中」と出た）。ゲートウェイ（LiteLLM）の生存確認が通れば「繋がっている」とする
+    ok2, reason2, _ = _get(f"{base_url.rstrip('/')}/health/liveliness", api_key, timeout)
+    if ok2:
+        return True, f"{reason}（/v1/models）・生存確認 {reason2}"
+    return False, reason
+
+
+def _get(url: str, api_key: str, timeout: float) -> tuple[bool, str, int | None]:
+    """GET して (5xx でないか, 理由, HTTP の番号)。接続できないときの番号は None。"""
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return (resp.status < 500, f"HTTP {resp.status}")
+            return (resp.status < 500, f"HTTP {resp.status}", resp.status)
     except urllib.error.HTTPError as exc:
-        return (exc.code < 500, f"HTTP {exc.code}")
+        return (exc.code < 500, f"HTTP {exc.code}", exc.code)
     except Exception as exc:  # noqa: BLE001  接続拒否・タイムアウト・名前解決の失敗など
-        return (False, describe(exc))
+        return (False, describe(exc), None)
 
 
 class LLMStatus:

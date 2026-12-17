@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>1行での展開：どこを消すか</title>
+<style>
+html,body{margin:0;padding:0;background:#fff;color:#111;}
+body{font-family:"Hiragino Sans","Yu Gothic","Noto Sans JP",sans-serif;-webkit-text-size-adjust:100%;}
+.wrap{max-width:420px;margin:0 auto;padding:10px 10px 28px;overflow-x:hidden;}
+h1{font-size:18px;margin:4px 0 3px;font-weight:700;}
+.point{font-size:13px;margin:0 0 8px;}
+svg{width:100%;height:auto;display:block;}
+.eq{font-size:17px;line-height:1.8;margin:10px 2px 2px;white-space:nowrap;}
+.eq .blank{color:#9a9a9a;}
+.eq .filled{color:#0b5394;}
+.hint{font-size:12px;color:#444;margin:4px 2px 0;}
+button{font-size:15px;min-height:44px;padding:0 18px;margin-top:8px;background:#fff;
+border:1px solid #0b5394;color:#0b5394;border-radius:6px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>1行での展開：どこを消すか</h1>
+<p class="point">見るポイント：a<sub>1k</sub> を選ぶと、1行と k 列が消えて残りが小行列式になる</p>
+<svg id="fig" viewBox="0 0 360 300" role="img" aria-label="4次行列式の1行での展開"></svg>
+<div class="eq" id="eq"></div>
+<p class="hint">1行の数字（上の符号のところ）をタップしてください。</p>
+<button id="reset" type="button">はじめから</button>
+</div>
+<script>
+(function(){
+var NS="http://www.w3.org/2000/svg";
+var svg=document.getElementById("fig");
+var INK="#111111", GRAY="#b2b2b2", ACC="#0b5394";
+var MINUS="−";
+
+function el(t,a,txt){var e=document.createElementNS(NS,t);
+ for(var k in a){e.setAttribute(k,a[k]);} if(txt!=null){e.textContent=txt;} return e;}
+/* 添字・指数つきの文字列：parts = [[文字, 種類], ...]  種類: "" / "sub" / "sup" */
+function rich(node,parts,small){
+ while(node.firstChild)node.removeChild(node.firstChild);
+ var shift=0;
+ parts.forEach(function(p){
+  var want=p[1]==="sub"?4:(p[1]==="sup"?-7:0);
+  var a={dy:want-shift};
+  if(p[1])a["font-size"]=small;
+  node.appendChild(el("tspan",a,p[0]));
+  shift=want;
+ });
+}
+
+var A=[[3,2,1,0],[0,3,2,1],[1,0,3,2],[2,1,0,3]];
+var cell=42,x0=14,y0=70;            /* 4x4 */
+var mcell=32,mx=226,my=118;         /* 3x3 */
+var lb=x0-6, rb=x0+4*cell+6;
+var mlb=mx-8, mrb=mx+3*mcell+8;
+
+function minorData(k){var rs=[],src=[];
+ for(var i=1;i<4;i++){var r=[],s=[];
+  for(var j=0;j<4;j++){if(j!==k){r.push(A[i][j]);s.push([i,j]);}}
+  rs.push(r);src.push(s);}
+ return {rs:rs,src:src};}
+function det3(m){
+ return m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])
+      - m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])
+      + m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);}
+
+var Mv=[0,1,2,3].map(function(k){return det3(minorData(k).rs);});      /* 小行列式 */
+var sgn=[0,1,2,3].map(function(k){return Math.pow(-1,1+(k+1));});      /* (-1)^{1+k} */
+var terms=[0,1,2,3].map(function(k){return A[0][k]*sgn[k]*Mv[k];});    /* a1k * ã1k */
+var total=terms.reduce(function(a,b){return a+b;},0);
+
+function num(v){return (v<0?MINUS+Math.abs(v):""+v);}
+function paren(v){return (v<0?"("+MINUS+Math.abs(v)+")":""+v);}
+
+/* ---- 静的な図 ---- */
+svg.appendChild(el("line",{x1:lb,y1:y0,x2:lb,y2:y0+4*cell,stroke:INK,"stroke-width":2}));
+svg.appendChild(el("line",{x1:rb,y1:y0,x2:rb,y2:y0+4*cell,stroke:INK,"stroke-width":2}));
+var minorBars=el("g",{});
+minorBars.appendChild(el("line",{x1:mlb,y1:my,x2:mlb,y2:my+3*mcell,stroke:ACC,"stroke-width":2}));
+minorBars.appendChild(el("line",{x1:mrb,y1:my,x2:mrb,y2:my+3*mcell,stroke:ACC,"stroke-width":2}));
+svg.appendChild(minorBars);
+
+/* 符号の行 (-1)^{1+k} */
+var signT=[],entT=[];
+for(var k=0;k<4;k++){
+ var t=el("text",{x:x0+(k+0.5)*cell,y:y0-16,"text-anchor":"middle","font-size":17,fill:INK},
+   sgn[k]>0?"+":MINUS);
+ svg.appendChild(t);signT.push(t);
+}
+var signLab=el("text",{x:rb+12,y:y0-16,"font-size":14,fill:"#333"});
+rich(signLab,[["← 符号 (",""],[MINUS+"1)",""],["1+k","sup"]],13);
+svg.appendChild(signLab);
+
+for(var i=0;i<4;i++){entT.push([]);
+ for(var j=0;j<4;j++){
+  var e=el("text",{x:x0+(j+0.5)*cell,y:y0+(i+0.5)*cell+7,"text-anchor":"middle",
+   "font-size":20,fill:INK},""+A[i][j]);
+  svg.appendChild(e);entT[i].push(e);}
+}
+/* 1行のタップ目印（細い実線） */
+for(var k=0;k<4;k++){
+ svg.appendChild(el("rect",{x:x0+k*cell+3,y:y0+3,width:cell-6,height:cell-6,
+  fill:"none",stroke:"#cccccc","stroke-width":1}));
+}
+/* 動く枠（残る9マス → 小行列式へ移動して消える） */
+var frame=el("rect",{fill:"none",stroke:ACC,"stroke-width":2,rx:3,opacity:0});
+svg.appendChild(frame);
+/* 選んだ a1k の目印（破線） */
+var selBox=el("rect",{x:x0,y:y0,width:cell,height:cell,fill:"none",stroke:ACC,
+ "stroke-width":2,"stroke-dasharray":"5 4"});
+svg.appendChild(selBox);
+
+/* 右側の式 */
+var termT=el("text",{x:rb+12,y:y0+10,"font-size":17,fill:ACC});    /* a1k × ã1k */
+svg.appendChild(termT);
+var cofT=el("text",{x:rb+12,y:my-12,"font-size":16,fill:INK});     /* ã1k = (-1)^{1+k} × */
+svg.appendChild(cofT);
+var valT=el("text",{x:mlb,y:my+3*mcell+22,"font-size":16,fill:INK},"");   /* = (-1)^{1+k} × (小行列式の値) */
+svg.appendChild(valT);
+var resT=el("text",{x:mlb,y:my+3*mcell+46,"font-size":17,"font-weight":"700",fill:ACC},""); /* = ã1k */
+svg.appendChild(resT);
+var delT=el("text",{x:mlb,y:my+3*mcell+70,"font-size":14,fill:"#333"},"");
+svg.appendChild(delT);
+
+var copies=[];
+for(var c=0;c<9;c++){
+ var cp=el("text",{x:0,y:0,"text-anchor":"middle","font-size":20,fill:ACC},"");
+ svg.appendChild(cp);copies.push(cp);
+}
+/* タップ領域（符号の行も含めて大きく） */
+var tapRects=[];
+for(var k=0;k<4;k++){
+ var r=el("rect",{x:x0+k*cell,y:y0-36,width:cell,height:cell+36,
+  fill:"#ffffff","fill-opacity":0,style:"cursor:pointer"});
+ svg.appendChild(r);tapRects.push(r);
+}
+
+/* ---- 状態 ---- */
+var picked=[false,false,false,false];
+var raf=null, items=[], fA=null, fB=null;
+
+function lerp(a,b,t){return a+(b-a)*t;}
+function place(e){
+ items.forEach(function(it){
+  var cx=lerp(it.ax,it.bx,e), cy=lerp(it.ay,it.by,e), f=lerp(20,17,e);
+  it.n.setAttribute("x",cx);
+  it.n.setAttribute("y",cy+0.35*f);
+  it.n.setAttribute("font-size",f);
+ });
+ frame.setAttribute("x",lerp(fA.x,fB.x,e));
+ frame.setAttribute("y",lerp(fA.y,fB.y,e));
+ frame.setAttribute("width",lerp(fA.w,fB.w,e));
+ frame.setAttribute("height",lerp(fA.h,fB.h,e));
+ frame.setAttribute("opacity",e<1?(1-e):0);
+ minorBars.setAttribute("opacity",e);
+}
+function run(dur){
+ if(raf){cancelAnimationFrame(raf);raf=null;}
+ if(dur<=0){place(1);return;}
+ var t0=null;
+ function step(now){
+  if(t0===null)t0=now;
+  var p=Math.min(1,(now-t0)/dur);
+  var e=p<0.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2;
+  place(e);
+  if(p<1){raf=requestAnimationFrame(step);}else{raf=null;}
+ }
+ raf=requestAnimationFrame(step);
+}
+
+function select(k,anim){
+ picked[k]=true;
+ var md=minorData(k), kk=""+(k+1);
+ /* 1行と k 列は灰色、選んだ a1k は強調 */
+ for(var i=0;i<4;i++)for(var j=0;j<4;j++){
+  var isSel=(i===0&&j===k);
+  entT[i][j].setAttribute("fill",isSel?ACC:((i===0||j===k)?GRAY:INK));
+  entT[i][j].setAttribute("font-weight",isSel?"700":"400");
+ }
+ for(var q=0;q<4;q++){
+  signT[q].setAttribute("fill",q===k?ACC:INK);
+  signT[q].setAttribute("font-weight",q===k?"700":"400");
+ }
+ selBox.setAttribute("x",x0+k*cell);
+ rich(termT,[[""+A[0][k]+" × ã",""],["1"+kk,"sub"],[" = "+num(terms[k]),""]],14);
+ rich(cofT,[["ã",""],["1"+kk,"sub"],[" = (",""],[MINUS+"1)",""],["1+"+kk,"sup"],[" ×",""]],14);
+ rich(valT,[["= (",""],[MINUS+"1)",""],[""+(2+k),"sup"],[" × "+paren(Mv[k]),""]],13);
+ resT.textContent="= "+num(sgn[k]*Mv[k]);
+ delT.textContent="1行・"+kk+"列を除く";
+ items=[];
+ for(var r=0;r<3;r++)for(var c=0;c<3;c++){
+  var n=copies[r*3+c];
+  n.textContent=""+md.rs[r][c];
+  var s=md.src[r][c];
+  items.push({n:n,
+   ax:x0+(s[1]+0.5)*cell, ay:y0+(s[0]+0.5)*cell,
+   bx:mx+(c+0.5)*mcell,   by:my+(r+0.5)*mcell});
+ }
+ fA={x:x0-4,y:y0+cell-2,w:4*cell+8,h:3*cell+4};
+ fB={x:mx-4,y:my-2,w:3*mcell+8,h:3*mcell+4};
+ run(anim?560:0);
+ drawEq();
+}
+
+var eq=document.getElementById("eq");
+function drawEq(){
+ var s="", all=true;
+ for(var k=0;k<4;k++){
+  var pre=(k===0)?"":(sgn[k]>0?" + ":" "+MINUS+" ");
+  if(picked[k]){
+   s+='<span>'+pre+'</span><span class="filled">'+A[0][k]+"×"+paren(Mv[k])+'</span>';
+  }else{
+   all=false;
+   s+='<span>'+pre+'</span><span class="blank">□</span>';
+  }
+ }
+ if(all){s+=' <span>= '+num(total)+'</span>';}
+ eq.innerHTML=s;
+}
+
+tapRects.forEach(function(r,k){
+ r.addEventListener("click",function(){select(k,true);});
+});
+document.getElementById("reset").addEventListener("click",function(){
+ picked=[false,false,false,false];
+ select(0,true);
+});
+
+select(0,false);
+})();
+</script>
+</body>
+</html>

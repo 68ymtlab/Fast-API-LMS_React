@@ -2,6 +2,142 @@
 .textbook {
 	padding: 10px;
 	line-height: 2;
+	/* 幅と位置は .textbook-wrap が決める（左右の余白が同じになるよう中央に置く）。入れ物がない画面用の上限 */
+	max-width: calc(50em + 240px + 20px);
+	margin-inline: auto;
+	color: var(--color-ink);
+}
+
+/* 見出しの階層: 章 > 節 > 小見出し がひと目で分かる大きさに */
+.textbook h1 {
+	font-size: 1.75rem;
+	font-weight: 700;
+	margin: 0 0 1rem;
+}
+.textbook h2 {
+	font-size: 1.5rem;
+	font-weight: 700;
+	margin: 2rem 0 0.75rem;
+}
+.textbook h3 {
+	font-size: 1.25rem;
+	font-weight: 700;
+	margin: 1.75rem 0 0.5rem;
+}
+.textbook h4 {
+	font-size: 1.0625rem;
+	font-weight: 700;
+	margin: 1.5rem 0 0.5rem;
+}
+
+/* 本文の列の幅（全角 40〜50 字）。見出しなど文字の大きさが違う要素でも同じ幅になるよう、
+   文字の大きさで px に確定させてから子孫へ引き継ぐ */
+@property --measure {
+	syntax: "<length>";
+	inherits: true;
+	initial-value: 640px;
+}
+.textbook {
+	--measure: 40em;
+}
+/* 教科書の画面（ページ番号＋本文）を包む入れ物。左右の余白が同じになるよう、中身を中央に置く。
+   - 1 行の字数は、入れ物の幅に応じて 40〜50 字。広い画面では 50 字（数式の多い教材で文中の数式が改行されにくい）。
+     図の列（240px＋間 20px）を横に置く幅が足りない画面（1280px のノート PC など）では字数を減らし、図を横に並べたままにする。
+     同じ画面幅なら、図のあるページもないページも同じ字数になる
+   - 中央に置くまとまりは、図のないページは本文の列だけ、図が横に並ぶページは本文＋図の列 */
+.textbook-wrap {
+	container: textbook-wrap / inline-size;
+}
+.textbook-wrap > * {
+	--measure: clamp(40em, 100cqw - 260px, 50em);
+	max-width: calc(var(--measure) + 20px);
+	margin-inline: auto;
+}
+.textbook-wrap:has(.textbook table td > img:only-child) > * {
+	max-width: calc(var(--measure) + 260px);
+}
+
+/* 本文の 1 行を上の字数（40〜50 字）以内にする。WCAG 2.2 達成基準 1.4.8（AAA）の目安は CJK 40 字以内だが、
+   数式の多い教材で行が短すぎると数式が改行されやすいため、広い画面では 50 字まで広げている。
+   教材は Markdown と HTML（div の囲み・details・表・字下げ）が混ざって登録されるので、
+   タグを列挙せず、本文の中のすべてのブロックを 40 字の列に収める（囲みの枠・余白も列の中に入れる）。
+   例外は「文章＋図」の横並び表（とそれを包む要素）と、MathJax の内部、表の骨組みだけ */
+.textbook-body
+:where(
+	*:not(
+			mjx-container,
+			mjx-container *,
+			table,
+			tbody,
+			thead,
+			tfoot,
+			tr,
+			:has(table td > img:only-child)
+		)
+) {
+	box-sizing: border-box;
+	max-width: min(100%, var(--measure));
+}
+
+/* 本文の入れ物。表と図の並べ方は、画面幅ではなくこの入れ物の幅で切り替える
+   （AI チューターのパネルを開いて本文が狭くなったときも崩れないように） */
+.textbook-body {
+	container: textbook / inline-size;
+}
+
+/* 教材の「文章＋図」の横並び表（画像 1 枚だけのセルを持つ <table width="1000">）は、外枠いっぱいに広げる。
+   文章の列を 40 字にするので、表の中の文章も他の段落と同じ幅・同じ右端で揃う（下の規則） */
+.textbook table:has(td > img:only-child) {
+	display: table;
+	width: 100%;
+	max-width: 100%;
+	overflow-x: visible;
+}
+
+/* 図は、それを説明する文章の書き出しと同じ高さに置く（既定の縦中央だと下にずれる） */
+.textbook table:has(td > img:only-child) td {
+	vertical-align: top;
+}
+
+/* データの表（SI 単位の一覧など）は、width="1000" の指定を無視して中身の幅にし、
+   本文と同じ 40 字の列を超えない（右端が段落より外へ出ない）。収まらないときは表だけを横スクロールする */
+.textbook table[data-textbook-table="data"] {
+	display: block;
+	width: fit-content;
+	max-width: min(100%, var(--measure));
+	overflow-x: auto;
+	line-height: 1.6;
+}
+/* 教材の border="1" は Tailwind のリセットで消えるので、薄い罫線で行と列を見分けられるようにする */
+.textbook table[data-textbook-table="data"] :is(td, th) {
+	border: 1px solid #d6e0e6;
+	padding: 0.375em 0.75em;
+}
+.textbook table[data-textbook-table="data"] th {
+	background: #f5f7f8;
+	font-weight: 700;
+}
+/* 短い値だけの列（量・名称・記号など。目印は useTextbookLayoutHints が付ける）は、
+   狭い画面でも語の途中では折り返さない（「キロ/グラム」のように割れない。空白では折り返せる）。
+   見出しのセルは長いことがあるので、狭い画面では普通に折り返す */
+.textbook table[data-textbook-table="data"] td[data-nowrap] {
+	word-break: keep-all;
+}
+/* 長い説明文の列は、狭い画面で 2〜3 字ずつの細切れにならないよう最小幅を持たせる */
+.textbook table[data-textbook-table="data"] :is(td, th):not([data-nowrap]) {
+	min-width: 8em;
+}
+
+/* 本文中のリンクはリンクと分かる見た目にする */
+.textbook a {
+	color: var(--color-pencil);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+/* MathJaxの補助MML（読み上げ用の不可視テキスト）が数式の外へ伸びてページ全体が横にずれないよう、数式の幅に収める */
+.textbook mjx-assistive-mml {
+	max-width: 100%;
 }
 
 /* MathJaxの補助MML（不可視テキスト）は選択対象から外す */
@@ -17,12 +153,41 @@
 	user-select: text;
 }
 
-/* 長い数式は画面幅を超えたら数式だけ横スクロールさせる。
-   これがないと数式が親要素を押し広げ、ページ全体が横に伸びる。 */
+/* 長い数式は列の幅を超えたら数式だけ横スクロールさせる（切れて読めなくならないように）。
+   式番号付きの数式には MathJax が style で min-width を付け、列からはみ出して右側が隠れるので打ち消す */
 .textbook mjx-container[display="true"] {
+	max-width: min(100%, var(--measure));
+	min-width: 0 !important;
+	overflow-x: auto;
+	overflow-y: hidden;
+}
+/* 横スクロールする数式・表は、続きがある側の端を薄くフェードさせて「続きがある」と分かるようにする。
+   背景の色（マーカー・強調の黄色など）に関係なく使えるよう、影ではなく中身を透かす。
+   どちら側に続きがあるか（data-fade="l" / "r" / "lr"）は useTextbookLayoutHints がスクロール位置から付ける */
+.textbook [data-fade="r"] {
+	mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.textbook [data-fade="l"] {
+	mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+}
+.textbook [data-fade="lr"] {
+	mask-image: linear-gradient(
+		to right,
+		transparent,
+		#000 28px,
+		#000 calc(100% - 28px),
+		transparent
+	);
+}
+
+/* 行に収まらない長い文中の数式（目印は useTextbookLayoutHints が付ける）は、
+   その数式だけを 1 行に置いて横スクロールにする。MathJax は文中の数式を折り返せないため */
+.textbook mjx-container[data-wide] {
+	display: block;
 	max-width: 100%;
 	overflow-x: auto;
 	overflow-y: hidden;
+	padding-block: 0.125em;
 }
 
 /* 教科書内の画像: width/height 属性・style属性で指定したサイズを優先する */
@@ -34,10 +199,10 @@
 .textbook img[width],
 .textbook img[style] {
 	width: revert;
-	max-width: none;
+	max-width: 100%;
 }
-/* height属性が指定されている場合 */
-.textbook img[height] {
+/* height属性だけ指定されている場合はその値を使う（width もある場合は縦横比を保って縮める） */
+.textbook img[height]:not([width]) {
 	height: revert;
 }
 /* 教科書の表は width 属性などで固定幅に書かれていることがある。
@@ -54,13 +219,16 @@
 	width: 100%;
 	height: auto;
 }
+/* 本文中の画像も 40 字の列を超えない（width 属性で大きく指定されていても）。図の列の画像は下の規則で列幅に合わせる */
+.textbook .textbook-body img {
+	max-width: min(100%, var(--measure));
+}
+
 /* td内でwidth属性が明示指定されている場合はそちらを優先 */
 .textbook td img[width] {
 	width: revert;
 	max-width: 100%;
 }
-
-
 
 /* 演習問題へのリンク */
 .box {
@@ -95,7 +263,10 @@
 }
 .answer {
 	text-align: center;
-	width: 40px;
+	/* 文字を大きくしても「解答」が枠からはみ出さないよう、幅は中身に合わせる */
+	width: fit-content;
+	min-width: 40px;
+	padding-inline: 0.25em;
 	margin: 1em;
 	border: solid 2px #000000;
 }
@@ -237,4 +408,98 @@
 }
 .custom-scrollbar::-webkit-scrollbar-track {
 	background: transparent;
+}
+
+/* スマホ: 左右の余白と見出しを小さくする */
+@media (max-width: 767px) {
+	.textbook {
+		padding-inline: 16px;
+	}
+	.textbook h1 {
+		font-size: 1.5rem;
+	}
+	.textbook h2 {
+		font-size: 1.3rem;
+	}
+	.textbook h3 {
+		font-size: 1.15rem;
+	}
+}
+
+/* 本文の入れ物が狭いとき（スマホ・AI チューターを開いた PC）は横並びをやめ、文章の下に図を置く。
+   40em（本文）+ 200px（図の列の最小幅。間の 20px を含む）が入らない幅 */
+@container textbook (width < calc(40em + 200px)) {
+	.textbook table:has(td > img:only-child),
+	.textbook table:has(td > img:only-child) > tbody,
+	.textbook table:has(td > img:only-child) > tbody > tr,
+	.textbook table:has(td > img:only-child) > tbody > tr > td {
+		display: block;
+		width: 100%;
+	}
+	/* 図は横並びのとき 220px 程度で描かれた前提の素材なので、縦に並べても大きくしすぎない */
+	.textbook table:has(td > img:only-child) td > img {
+		display: block;
+		width: auto;
+		max-width: min(100%, 360px);
+		max-height: 50vh;
+		margin: 0.5rem auto;
+	}
+}
+
+/* スマホなど本文の列（40 字）が取れない幅では、表の文字と余白を少し小さくして、横スクロールなしで収める */
+@container textbook (width < 40em) {
+	.textbook table[data-textbook-table="data"] {
+		font-size: 0.875em;
+	}
+	.textbook table[data-textbook-table="data"] :is(td, th) {
+		padding: 0.375em 0.5em;
+	}
+}
+
+/* 本文の列（40 字）が取れる幅では、短い値の列は 1 行に保ち、長い説明文の列だけを折り返す */
+@container textbook (width >= 40em) {
+	.textbook table[data-textbook-table="data"] :is(td, th)[data-nowrap] {
+		white-space: nowrap;
+	}
+}
+
+/* 広いとき: 図（画像 1 枚だけのセル）を本文のすぐ横に、固定幅・薄い枠で置き、図だと分かるようにする */
+@container textbook (width >= calc(40em + 200px)) {
+	.textbook
+		table:has(td > img:only-child)
+		tr:has(> td > img:only-child)
+		> td:first-child {
+		width: var(--measure);
+	}
+	/* 図の列は残りの幅（最大 240px。AI パネルを開いて本文が狭くなると 200px まで縮む）。
+	   教材の width="20%" の指定は使わない */
+	.textbook table:has(td > img:only-child) td:has(> img:only-child) {
+		width: auto;
+		padding-left: 20px;
+	}
+	.textbook table:has(td > img:only-child) td:has(> img:only-child) > img {
+		box-sizing: border-box;
+		width: 100%;
+		max-width: 100%;
+		height: auto;
+		padding: 8px;
+		border: 1px solid #d6e0e6;
+		border-radius: 6px;
+		background: #fff;
+	}
+}
+
+/* AI チューターの「教科書で見る」：回答の根拠になった段落を薄い黄色で示す（教科書のページでは数秒で薄れる） */
+.textbook [data-tutor-focus] {
+	background: #fff3b0;
+	box-shadow: 0 0 0 6px #fff3b0;
+	border-radius: 2px;
+	transition:
+		background-color 1.5s ease,
+		box-shadow 1.5s ease;
+	scroll-margin: 96px;
+}
+.textbook [data-tutor-focus="fade"] {
+	background: transparent;
+	box-shadow: 0 0 0 6px transparent;
 }

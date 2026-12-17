@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>向きが変わらない方向を探す</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#111;
+    font-family:"Hiragino Sans","Yu Gothic",sans-serif;}
+  .wrap{max-width:520px;margin:0 auto;padding:10px 12px 20px;box-sizing:border-box;}
+  h1{font-size:18px;margin:4px 0 6px;font-weight:700;}
+  .point{font-size:13px;margin:0 0 10px;line-height:1.5;}
+  .ex{font-size:14px;margin:0 0 6px;}
+  .mat{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;
+    border-left:1.5px solid #111;border-right:1.5px solid #111;border-radius:7px;
+    padding:0 6px;line-height:1.25;font-variant-numeric:tabular-nums;}
+  svg{display:block;width:100%;height:auto;}
+  .ctrl{margin-top:10px;}
+  .row{display:flex;align-items:center;gap:10px;}
+  label{font-size:14px;white-space:nowrap;}
+  input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:44px;background:transparent;}
+  input[type=range]::-webkit-slider-runnable-track{height:6px;background:#ccc;border-radius:3px;}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:44px;height:44px;
+    border-radius:50%;background:#1a3fb0;margin-top:-19px;border:none;}
+  input[type=range]::-moz-range-track{height:6px;background:#ccc;border-radius:3px;}
+  input[type=range]::-moz-range-thumb{width:44px;height:44px;border-radius:50%;
+    background:#1a3fb0;border:none;}
+  button{font-size:15px;min-height:44px;padding:0 14px;border:2px solid #111;
+    background:#fff;color:#111;border-radius:6px;}
+  .readout{margin-top:8px;font-size:14px;line-height:1.7;}
+  .msg{font-size:15px;font-weight:700;min-height:1.7em;}
+  .blue{color:#1a3fb0;}
+  .red{color:#c01f1f;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>向きが変わらない方向を探す</h1>
+  <p class="point">見るポイント：この2方向だけ <b>Ax</b> が <b>x</b> と同じ直線上に並ぶ（λ = −1, 3）</p>
+
+  <p class="ex">本文の例：A = <span class="mat"><span>1&nbsp;&nbsp;1</span><span>4&nbsp;&nbsp;1</span></span></p>
+
+  <svg id="fig" viewBox="0 0 360 360" role="img" aria-label="x と Ax の図">
+    <defs>
+      <marker id="headB" viewBox="0 0 10 10" refX="8.5" refY="5"
+        markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#1a3fb0"/>
+      </marker>
+      <marker id="headR" viewBox="0 0 10 10" refX="8.5" refY="5"
+        markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="#c01f1f"/>
+      </marker>
+    </defs>
+    <g id="grid"></g>
+    <g id="eig"></g>
+    <g id="vecs"></g>
+    <g id="labs"></g>
+  </svg>
+
+  <div class="ctrl">
+    <div class="row">
+      <label for="ang">角度</label>
+      <input id="ang" type="range" min="0" max="360" step="1" value="20" aria-label="x の向き（角度）">
+      <span id="angv" style="font-size:14px;width:4.2em;text-align:right;">20&deg;</span>
+    </div>
+    <div class="row" style="margin-top:4px;">
+      <button id="snap">そろう向きへ</button>
+    </div>
+  </div>
+
+  <div class="readout">
+    <div class="blue" id="rx"></div>
+    <div class="red" id="rax"></div>
+    <div class="msg" id="msg">&nbsp;</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var SZ=360, M=26, R=6;                 // 座標範囲 -6..6
+  var W=SZ-2*M, O=M+W/2, S=W/(2*R);      // 原点, 1単位のpx
+  function X(x){return O+x*S;}
+  function Y(y){return O-y*S;}
+  var A=[[1,1],[4,1]];
+  var LEN=1.35;                          // |x| 一定（|Ax| ≤ 4.30×|x| < 6 で常に枠内）
+
+  var NS="http://www.w3.org/2000/svg";
+  function el(n,at){var e=document.createElementNS(NS,n);
+    for(var k in at)e.setAttribute(k,at[k]);return e;}
+
+  /* 軸と目盛 */
+  var g=document.getElementById("grid");
+  for(var i=-R;i<=R;i++){
+    g.appendChild(el("line",{x1:X(i),y1:Y(-R),x2:X(i),y2:Y(R),
+      stroke:"#e6e6e6","stroke-width":1}));
+    g.appendChild(el("line",{x1:X(-R),y1:Y(i),x2:X(R),y2:Y(i),
+      stroke:"#e6e6e6","stroke-width":1}));
+  }
+  g.appendChild(el("line",{x1:X(-R),y1:Y(0),x2:X(R),y2:Y(0),stroke:"#111","stroke-width":1.4}));
+  g.appendChild(el("line",{x1:X(0),y1:Y(-R),x2:X(0),y2:Y(R),stroke:"#111","stroke-width":1.4}));
+  function txt(x,y,s,o){var t=el("text",{x:x,y:y,"font-size":13,fill:(o&&o.fill)||"#111",
+      "text-anchor":(o&&o.anchor)||"middle"});t.textContent=s;return t;}
+  /* 目盛と軸の名前（矢印やラベルが近づいたら隠す） */
+  var STAT=[];  // [要素, 中心x, 中心y]
+  function stat(x,y,s,anchor,cx){
+    var t=txt(x,y,s,{fill:"#555",anchor:anchor}); g.appendChild(t);
+    STAT.push([t,cx,y-4]);
+    return t;
+  }
+  /* 添字つき文字列：parts = [[文字, 添字か], ...] */
+  function subParts(t,parts){
+    t.textContent="";
+    parts.forEach(function(p,i){
+      var prevSub=i>0&&parts[i-1][1];
+      var a=el("tspan",{}); a.textContent=p[0];
+      if(p[1]&&!prevSub){a.setAttribute("dy",4);a.setAttribute("font-size",13);}
+      else if(!p[1]&&prevSub){a.setAttribute("dy",-4);}
+      else if(p[1]){a.setAttribute("font-size",13);}
+      t.appendChild(a);
+    });
+    return t;
+  }
+  [-4,4].forEach(function(v){
+    var sv=String(v).replace("-","\u2212");
+    stat(X(v),Y(0)+15,sv,"middle",X(v));
+    stat(X(0)-7,Y(v)+4,sv,"end",X(0)-7-sv.length*3.6);
+  });
+  /* 座標の名前は本文どおり x1, x2（ベクトル x と区別する） */
+  subParts(stat(X(R)-8,Y(0)-7,"","middle",X(R)-8),[["x",0],["1",1]]);
+  subParts(stat(X(0)+8,Y(R)+10,"","start",X(0)+15),[["x",0],["2",1]]);
+  function segDist(px,py,ax,ay,bx,by){
+    var dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy,t=L2?((px-ax)*dx+(py-ay)*dy)/L2:0;
+    t=Math.max(0,Math.min(1,t)); return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));
+  }
+  function hideNear(segs,pts){
+    STAT.forEach(function(s){
+      var near=false;
+      segs.forEach(function(q){ if(segDist(s[1],s[2],q[0],q[1],q[2],q[3])<13) near=true; });
+      pts.forEach(function(q){ if(Math.abs(s[1]-q[0])<24&&Math.abs(s[2]-q[1])<20) near=true; });
+      s[0].setAttribute("visibility",near?"hidden":"visible");
+    });
+  }
+
+  /* 固有空間 x2=2x1, x2=-2x1（薄い点線） */
+  var eg=document.getElementById("eig");
+  function line(sl,dash){
+    var t=R/Math.abs(sl); // 端は y=±6 で切れる
+    eg.appendChild(el("line",{x1:X(-t),y1:Y(-sl*t),x2:X(t),y2:Y(sl*t),
+      stroke:"#999","stroke-width":1.4,"stroke-dasharray":dash}));
+  }
+  line(2,"5 4"); line(-2,"2 4");
+  function wlab(x,y,parts){
+    var t=el("text",{x:x,y:y,"font-size":15,fill:"#444","text-anchor":"start"});
+    subParts(t,parts);
+    eg.appendChild(t);
+  }
+  /* 2行に分けて書く（1行だと右端からはみ出す） */
+  wlab(X(2.6)+8,Y(5.2)+1,[["W",0],["3",1]]);
+  wlab(X(2.6)+8,Y(5.2)+19,[["x",0],["2",1],[" = 2x",0],["1",1]]);
+  wlab(X(2.6)+8,Y(-5.2)-13,[["W",0],["−1",1]]);
+  wlab(X(2.6)+8,Y(-5.2)+5,[["x",0],["2",1],[" = −2x",0],["1",1]]);
+
+  /* 可変部分 */
+  var vg=document.getElementById("vecs"), lg=document.getElementById("labs");
+  var slider=document.getElementById("ang"), angv=document.getElementById("angv");
+  var rx=document.getElementById("rx"), rax=document.getElementById("rax"),
+      msg=document.getElementById("msg"), snap=document.getElementById("snap");
+
+  var TARG=[]; // そろう4つの向き（度）
+  [[1,2],[1,-2],[-1,-2],[-1,2]].forEach(function(v){
+    var d=Math.atan2(v[1],v[0])*180/Math.PI; if(d<0)d+=360; TARG.push(d);
+  });
+  TARG.sort(function(a,b){return a-b;});
+
+  function f(v){var s=(Math.round(v*100)/100).toFixed(2);
+    if(s==="-0.00")s="0.00";
+    return s.replace("-","\u2212");}
+
+  var curDeg=20;  // 今表示している角度（スライダーは整数刻みなので、別に覚えておく）
+  function draw(deg,anim){
+    curDeg=((deg%360)+360)%360;
+    var th=deg*Math.PI/180;
+    var x1=LEN*Math.cos(th), x2=LEN*Math.sin(th);
+    var a1=A[0][0]*x1+A[0][1]*x2, a2=A[1][0]*x1+A[1][1]*x2;
+
+    // 同一直線判定は外積で（そろう向きには吸着させるので、ちょうど一致したときだけ真）
+    var cross=x1*a2-x2*a1;
+    var aligned=Math.abs(cross)<1e-9*Math.max(1,Math.abs(a1)+Math.abs(a2));
+    var lam=null;
+    if(aligned){ lam=(Math.abs(x1)>Math.abs(x2))?a1/x1:a2/x2; }
+
+    var hi=aligned;
+    vg.textContent=""; lg.textContent="";
+
+    var wB=hi?4:3, wR=hi?4:3;
+    if(hi){
+      vg.appendChild(el("line",{x1:X(0),y1:Y(0),x2:X(a1),y2:Y(a2),
+        stroke:"#f0c000","stroke-width":13,"stroke-linecap":"round",opacity:0.9}));
+      vg.appendChild(el("line",{x1:X(0),y1:Y(0),x2:X(x1),y2:Y(x2),
+        stroke:"#f0c000","stroke-width":13,"stroke-linecap":"round",opacity:0.9}));
+    }
+    // Ax（赤・破線）を先に、x（青・実線）を上に
+    vg.appendChild(el("line",{x1:X(0),y1:Y(0),x2:X(a1),y2:Y(a2),
+      stroke:"#c01f1f","stroke-width":wR,"stroke-dasharray":"9 5",
+      "marker-end":"url(#headR)"}));
+    vg.appendChild(el("line",{x1:X(0),y1:Y(0),x2:X(x1),y2:Y(x2),
+      stroke:"#1a3fb0","stroke-width":wB,"marker-end":"url(#headB)"}));
+
+    // ラベル：矢の先から少し外へずらす
+    function put(px,py,s,fill,side){
+      var n=Math.hypot(px,py)||1, ux=px/n, uy=py/n;
+      var lx=X(px+ux*0.75), ly=Y(py+uy*0.75);
+      if(side){ lx=X(px+uy*0.7); ly=Y(py-ux*0.7); }  // 同じ直線上のときは横にずらす
+      lx=Math.max(16,Math.min(SZ-16,lx)); ly=Math.max(14,Math.min(SZ-6,ly));
+      var t=txt(lx,ly+4,s,{fill:fill});
+      t.setAttribute("font-weight","700"); t.setAttribute("font-size","15");
+      t.setAttribute("stroke","#fff"); t.setAttribute("stroke-width","3.5");
+      t.setAttribute("paint-order","stroke");
+      lg.appendChild(t);
+      return [lx,ly];
+    }
+    var pA=put(a1,a2,"Ax","#c01f1f");
+    var pX=put(x1,x2,"x","#1a3fb0",hi&&lam>0);
+    hideNear([[X(0),Y(0),X(a1),Y(a2)],[X(0),Y(0),X(x1),Y(x2)]],[pA,pX]);
+
+    rx.innerHTML="<b>x</b> = ( "+f(x1)+" , "+f(x2)+" )";
+    rax.innerHTML="A<b>x</b> = ( "+f(a1)+" , "+f(a2)+" )";
+    if(aligned){
+      var r=Math.round(lam);
+      msg.innerHTML=(r===3)?"A<b>x</b> = 3<b>x</b>（λ = 3）　<b>x</b> は W<sub>3</sub> 上":"A<b>x</b> = −<b>x</b>（λ = −1）　<b>x</b> は W<sub>−1</sub> 上";
+      msg.style.color="#111";
+    }else{
+      msg.innerHTML="&nbsp;";
+    }
+    var dd=((deg%360)+360)%360;
+    angv.textContent=(Math.abs(dd-Math.round(dd))<1e-9?dd.toFixed(0):dd.toFixed(1))+"\u00B0";
+  }
+
+  /* スライダー：そろう向きの ±2° 以内に来たら、ちょうどその向きに吸着させる */
+  function magnet(v){
+    for(var i=0;i<TARG.length;i++){
+      var d=Math.abs(v-TARG[i]); d=Math.min(d,360-d);
+      if(d<=2) return TARG[i];
+    }
+    return v;
+  }
+  slider.addEventListener("input",function(){ draw(magnet(parseFloat(slider.value))); });
+
+  /* 次のそろう向きへ（短いアニメーションで移動） */
+  var timer=null;
+  snap.addEventListener("click",function(){
+    if(timer)return;
+    var cur=curDeg, goal=null;
+    for(var i=0;i<TARG.length;i++){ if(TARG[i]>cur+0.4){goal=TARG[i];break;} }
+    if(goal===null)goal=TARG[0]+360;
+    var t0=null, dur=500;
+    function step(ts){
+      if(t0===null)t0=ts;
+      var p=Math.min(1,(ts-t0)/dur);
+      var e=p<0.5?2*p*p:1-2*(1-p)*(1-p);
+      var v=cur+(goal-cur)*e;
+      slider.value=((v%360)+360)%360;
+      draw(v);
+      if(p<1){requestAnimationFrame(step);}
+      else{ timer=null; var fv=((goal%360)+360)%360; slider.value=fv; draw(fv); }
+    }
+    timer=1; requestAnimationFrame(step);
+  });
+
+  draw(20);
+})();
+</script>
+</body>
+</html>

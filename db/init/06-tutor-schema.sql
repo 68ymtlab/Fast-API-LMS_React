@@ -75,6 +75,15 @@ CREATE TABLE IF NOT EXISTS tutor.turns (
 CREATE INDEX IF NOT EXISTS ix_tutor_turns_created ON tutor.turns (created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_tutor_turns_role_created ON tutor.turns (role, created_at DESC);
 ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS planner_json JSONB;
+-- チューター v2：応答をそのまま（debug を除く）、debug、どのエンジンの応答か
+ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS engine TEXT;
+ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS v2_response JSONB;
+ALTER TABLE tutor.turns ADD COLUMN IF NOT EXISTS debug_json JSONB;
+-- 画面での操作の記録（実験：出典を開いた、図を動かした、回答ごとの「分かった」など）
+CREATE TABLE IF NOT EXISTS tutor.turn_events (
+  id BIGSERIAL PRIMARY KEY, student_id INTEGER NOT NULL, conversation_id BIGINT, turn_id BIGINT,
+  event TEXT NOT NULL, payload JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS ix_tutor_turn_events_student ON tutor.turn_events (student_id, created_at);
 
 -- 学生ごとの長期プロファイル（会話をまたいで引き継ぐ最小集合。KG に依存しない値だけ）
 CREATE TABLE IF NOT EXISTS tutor.learner_profiles (

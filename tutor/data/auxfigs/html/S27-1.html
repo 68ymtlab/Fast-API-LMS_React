@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>固有ベクトルを軸にすると伸縮だけ</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;color:#1a1a1a;
+    font-family:-apple-system,"Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif;}
+  #wrap{max-width:420px;margin:0 auto;padding:8px 10px 20px;box-sizing:border-box;}
+  h1{font-size:17px;margin:4px 0 2px;}
+  .pt{font-size:13px;margin:0 0 6px;line-height:1.45;}
+  svg{width:100%;height:auto;display:block;touch-action:none;}
+  .hint{font-size:12px;margin:2px 0 0;color:#333;}
+  #ctrl{margin:8px 0 6px;}
+  button{width:100%;height:46px;font-size:15px;background:#fff;color:#1a1a1a;
+    border:2px solid #1a1a1a;border-radius:6px;}
+  .read{font-size:14px;line-height:1.6;margin:2px 0;}
+  .c1{color:#1047c8;} .c2{color:#1a7f37;} .rd{color:#c01818;}
+  .mats{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-top:8px;font-size:14px;}
+  .eq{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;}
+  .m{display:inline-grid;grid-template-columns:auto auto;column-gap:9px;padding:1px 6px;
+     border-left:1.5px solid #1a1a1a;border-right:1.5px solid #1a1a1a;border-radius:8px;
+     text-align:center;line-height:1.35;font-size:14px;}
+  sub,sup{font-size:12px;line-height:0;}
+  #warn{color:#c01818;font-size:13px;min-height:1.2em;margin:2px 0 0;}
+</style>
+</head>
+<body>
+<div id="wrap">
+<h1>固有ベクトルを軸にすると伸縮だけ</h1>
+<p class="pt">見るポイント：固有ベクトル方向に分けると、各方向が −1 倍と 3 倍されるだけ</p>
+
+<svg id="fig" viewBox="0 0 360 360" role="img" aria-label="固有ベクトル方向への分解と変換">
+  <defs>
+    <clipPath id="plot"><rect x="20" y="20" width="320" height="320"/></clipPath>
+  </defs>
+  <g id="static"></g>
+  <g id="dyn" clip-path="url(#plot)"></g>
+  <g id="lab"></g>
+</svg>
+<p class="hint"><b>x</b> の点はドラッグで動かせます</p>
+
+<div id="ctrl"><button id="btn">変換する</button></div>
+<p class="read" id="r1"></p>
+<p class="read" id="r2"></p>
+<p id="warn"></p>
+<div class="mats">
+  <span class="eq">A =<span class="m"><span>1</span><span>1</span><span>4</span><span>1</span></span></span>
+  <span class="eq">P =<span class="m"><span>1</span><span>1</span><span>−2</span><span>2</span></span></span>
+  <span class="eq"><span>P<sup>−1</sup>AP =</span><span class="m"><span>−1</span><span>0</span><span>0</span><span>3</span></span></span>
+</div>
+</div>
+
+<script>
+(function(){
+  var R=7, s=320/(2*R), CX=180, CY=180;          // 座標平面 -7..7
+  function X(u){return CX+u*s;}
+  function Y(v){return CY-v*s;}
+  var v1=[1,-2], v2=[1,2];                       // λ=-1, λ=3 の固有ベクトル（P の列）
+  var BL='#1047c8', GR='#1a7f37', RD='#c01818', BK='#1a1a1a';
+  var NS='http://www.w3.org/2000/svg';
+
+  var ux=2, uy=-2, t=0, anim=null;               // 初期 x=(2,-2)：α=1.5, β=0.5, Ax=(0,6)
+
+  var S=document.getElementById('static'), D=document.getElementById('dyn'), L=document.getElementById('lab');
+  var btn=document.getElementById('btn'), svg=document.getElementById('fig');
+  var r1=document.getElementById('r1'), r2=document.getElementById('r2'), warn=document.getElementById('warn');
+
+  function el(n,a){var e=document.createElementNS(NS,n);for(var k in a)e.setAttribute(k,a[k]);return e;}
+  function num(x){var y=Math.round(x*100)/100; if(Math.abs(y)<1e-9)y=0; return (y<0?'−':'')+Math.abs(y);}
+  function vec(p){return '('+num(p[0])+', '+num(p[1])+')';}
+  function arrow(g,p,q,col,w,dash,op){
+    var x1=X(p[0]),y1=Y(p[1]),x2=X(q[0]),y2=Y(q[1]);
+    var dx=x2-x1,dy=y2-y1,Ln=Math.hypot(dx,dy); if(Ln<1) return;
+    var hl=Math.min(12,Ln*0.5), hw=hl*0.42, ux_=dx/Ln, uy_=dy/Ln, bx=x2-ux_*hl, by=y2-uy_*hl;
+    var a={x1:x1,y1:y1,x2:bx,y2:by,stroke:col,'stroke-width':w};
+    if(dash)a['stroke-dasharray']=dash; if(op)a.opacity=op;
+    g.appendChild(el('line',a));
+    var b={points:x2+','+y2+' '+(bx-uy_*hw)+','+(by+ux_*hw)+' '+(bx+uy_*hw)+','+(by-ux_*hw),fill:col};
+    if(op)b.opacity=op;
+    g.appendChild(el('polygon',b));
+  }
+  function text(g,x,y,str,col,size,anchor,weight){
+    var e=el('text',{x:x,y:y,'font-size':size||14,fill:col,'text-anchor':anchor||'middle',
+      'paint-order':'stroke',stroke:'#fff','stroke-width':4,'font-weight':weight||'normal'});
+    e.textContent=str; g.appendChild(e); return e;
+  }
+  /* 係数は α, β と書く（本文 S26〜S28 では c, c₁, c₂ は「固有ベクトルの任意の定数倍」の意味で使われているため） */
+
+  /* ---- 固定部分 ---- */
+  function drawStatic(){
+    for(var g=-R+1;g<=R-1;g++){
+      if(g===0) continue;
+      S.appendChild(el('line',{x1:X(g),y1:Y(-R),x2:X(g),y2:Y(R),stroke:'#efefef','stroke-width':1}));
+      S.appendChild(el('line',{x1:X(-R),y1:Y(g),x2:X(R),y2:Y(g),stroke:'#efefef','stroke-width':1}));
+    }
+    S.appendChild(el('rect',{x:20,y:20,width:320,height:320,fill:'none',stroke:'#dcdcdc','stroke-width':1}));
+    S.appendChild(el('line',{x1:X(-R),y1:Y(0),x2:X(R),y2:Y(0),stroke:BK,'stroke-width':1.2}));
+    S.appendChild(el('line',{x1:X(0),y1:Y(-R),x2:X(0),y2:Y(R),stroke:BK,'stroke-width':1.2}));
+    [-5,5].forEach(function(g){
+      S.appendChild(el('line',{x1:X(g),y1:Y(0)-4,x2:X(g),y2:Y(0)+4,stroke:BK,'stroke-width':1.2}));
+      S.appendChild(el('line',{x1:X(0)-4,y1:Y(g),x2:X(0)+4,y2:Y(g),stroke:BK,'stroke-width':1.2}));
+      text(S,X(g),Y(0)+18,num(g),'#444',13);
+      text(S,X(0)-8,Y(g)+5,num(g),'#444',13,'end');
+    });
+    /* 固有ベクトル方向の直線 x₂=−2x₁, x₂=2x₁（端は x₂=±7 で x₁=∓3.5, ±3.5） */
+    S.appendChild(el('line',{x1:X(-3.5),y1:Y(7),x2:X(3.5),y2:Y(-7),stroke:BL,'stroke-width':1.2,'stroke-dasharray':'2 4',opacity:0.7}));
+    S.appendChild(el('line',{x1:X(-3.5),y1:Y(-7),x2:X(3.5),y2:Y(7),stroke:GR,'stroke-width':1.2,'stroke-dasharray':'2 4',opacity:0.7}));
+    text(S,X(3.5)+8,Y(-6.3),'x₂ = −2x₁',BL,13,'start');
+    text(S,X(3.5)+8,Y(-5.5),'λ = −1',BL,13,'start');
+    text(S,X(3.5)+8,Y(6.6),'x₂ = 2x₁',GR,13,'start');
+    text(S,X(3.5)+8,Y(5.8),'λ = 3',GR,13,'start');
+    /* 基底ベクトル（P の列）：細い矢印 */
+    arrow(S,[0,0],v1,'#999',1.3);
+    arrow(S,[0,0],v2,'#999',1.3);
+  }
+
+  function clampX(a,b){
+    a=Math.max(-6.5,Math.min(6.5,a)); b=Math.max(-6.5,Math.min(6.5,b));
+    return [Math.round(a*2)/2, Math.round(b*2)/2];
+  }
+  /* 成分ラベル：成分ベクトルの先、もう一方の成分と反対側へずらす */
+  function compLabel(tip,other,str,col){
+    var tx=X(tip[0]),ty=Y(tip[1]);
+    var dx=X(tip[0])-X(0), dy=Y(tip[1])-Y(0), n=Math.hypot(dx,dy)||1;
+    var px=-dy/n, py=dx/n;
+    var ox=X(other[0])-X(0), oy=Y(other[1])-Y(0);
+    if(px*ox+py*oy>0){px=-px;py=-py;}
+    var lx=tx+px*16+dx/n*6, ly=ty+py*16+dy/n*6+5;
+    lx=Math.max(34,Math.min(326,lx)); ly=Math.max(36,Math.min(336,ly));
+    text(L,lx,ly,str,col,15,'middle','bold');
+  }
+
+  function render(){
+    D.innerHTML=''; L.innerHTML='';
+    var al=(2*ux-uy)/4, be=(2*ux+uy)/4;            // x = α(1,-2) + β(1,2)
+    var k1=al*(1-2*t), k2=be*(1+2*t);              // t=1 で -α, 3β
+    var o1=[al*v1[0],al*v1[1]], o2=[be*v2[0],be*v2[1]];
+    var A1=[k1*v1[0],k1*v1[1]], A2=[k2*v2[0],k2*v2[1]];
+    var px=A1[0]+A2[0], py=A1[1]+A2[1];
+    var Ax=[ux+uy, 4*ux+uy];                         // 行列 A=(1 1;4 1) で直接計算
+
+    function poly(pts,col,w,dash,op){
+      D.appendChild(el('polygon',{points:pts.map(function(p){return X(p[0])+','+Y(p[1]);}).join(' '),
+        fill:'none',stroke:col,'stroke-width':w,'stroke-dasharray':dash,opacity:op||1}));
+    }
+    if(t>0){
+      /* もとの分解は薄く残す */
+      poly([[0,0],o1,[ux,uy],o2],'#999',1,'3 4');
+      arrow(D,[0,0],o1,BL,2,'4 3',0.45);
+      arrow(D,[0,0],o2,GR,2,'4 3',0.45);
+      arrow(D,[0,0],[ux,uy],BK,2,null,0.45);
+      D.appendChild(el('circle',{cx:X(ux),cy:Y(uy),r:7,fill:BK,opacity:0.45}));
+      /* 変換後の成分と Ax */
+      poly([[0,0],A1,[px,py],A2],RD,1.2,'2 4');
+      arrow(D,[0,0],A1,BL,4.5);
+      arrow(D,[0,0],A2,GR,4.5);
+      arrow(D,[0,0],[px,py],RD,2.6);
+      D.appendChild(el('circle',{cx:X(px),cy:Y(py),r:6,fill:RD}));
+    }else{
+      poly([[0,0],o1,[ux,uy],o2],'#777',1.2,'4 4');
+      arrow(D,[0,0],o1,BL,4.5);
+      arrow(D,[0,0],o2,GR,4.5);
+      arrow(D,[0,0],[ux,uy],BK,2.4);
+      D.appendChild(el('circle',{cx:X(ux),cy:Y(uy),r:8,fill:BK}));
+    }
+
+    /* ラベル */
+    if(t===0){
+      compLabel(o1,o2,'α',BL);
+      compLabel(o2,o1,'β',GR);
+    }else{
+      compLabel(A1,A2,(t>=1?'−α':'α'),BL);
+      compLabel(A2,A1,(t>=1?'3β':'β'),GR);
+    }
+    var xl=text(L,Math.min(330,X(ux)+14),Math.max(34,Y(uy)-10),'x',BK,15,'start','bold');
+    if(t>=1 && Math.abs(px)<=R && Math.abs(py)<=R){
+      var ax=X(px), ay=Y(py);
+      var ex=text(L,Math.max(26,Math.min(300,ax+12)),Math.max(34,Math.min(336,ay-10)),'Ax',RD,15,'start','bold');
+    }
+
+    var anyHidden=Math.abs(Ax[0])>R||Math.abs(Ax[1])>R;
+    r1.innerHTML='<b>x</b> = '+vec([ux,uy])+'　<span class="c1">α = '+num(al)+'</span>　<span class="c2">β = '+num(be)+'</span>';
+    r2.innerHTML='<span class="rd">A<b>x</b> = '+vec(Ax)+'</span> = <span class="c1">−α(1, −2)</span> + <span class="c2">3β(1, 2)</span>';
+    warn.textContent=(t>0&&anyHidden)?'Ax が枠の外です（x を原点に近づけてください）':'';
+  }
+
+  /* ---- ドラッグ（タップでも移動） ---- */
+  function toUnit(ev){
+    var r=svg.getBoundingClientRect();
+    var sx=(ev.clientX-r.left)*360/r.width, sy=(ev.clientY-r.top)*360/r.height;
+    return [(sx-CX)/s,(CY-sy)/s];
+  }
+  var dragging=false;
+  function move(ev){
+    if(anim) return;
+    var u=toUnit(ev);
+    if(u[0]<-R-1||u[0]>R+1||u[1]<-R-1||u[1]>R+1) return;
+    var c=clampX(u[0],u[1]); ux=c[0]; uy=c[1];
+    render();
+  }
+  svg.addEventListener('pointerdown',function(ev){
+    if(anim) return; dragging=true; svg.setPointerCapture(ev.pointerId); move(ev); ev.preventDefault();
+  });
+  svg.addEventListener('pointermove',function(ev){ if(dragging){move(ev); ev.preventDefault();} });
+  svg.addEventListener('pointerup',function(){dragging=false;});
+  svg.addEventListener('pointercancel',function(){dragging=false;});
+
+  /* ---- 変換アニメーション（押したときだけ・1回） ---- */
+  btn.addEventListener('click',function(){
+    if(anim) return;
+    var from=t, to=(t<1?1:0), t0=null, dur=900;
+    btn.textContent=(to===1?'変換中':'もどし中');
+    anim=function(ts){
+      if(t0===null)t0=ts;
+      var p=Math.min(1,(ts-t0)/dur);
+      var e=p<0.5?2*p*p:1-2*(1-p)*(1-p);
+      t=from+(to-from)*e; render();
+      if(p<1){requestAnimationFrame(anim);}
+      else{t=to; anim=null; btn.textContent=(t===1?'もとに戻す':'変換する'); render();}
+    };
+    requestAnimationFrame(anim);
+  });
+
+  drawStatic(); render();
+})();
+</script>
+</body>
+</html>
