@@ -1,0 +1,19 @@
+# Python 3.12 用。pip-audit で既知の脆弱性が無いことを確認した版(2026-12)。
+fastapi==0.168.1
+starlette==1.10.0
+uvicorn[standard]==0.57.0
+sqlalchemy==2.0.59
+pydantic==2.14.4
+pydantic-settings==2.16.4
+aiofiles==25.1.0
+python-multipart==0.0.34
+Pillow==13.0.0
+sse-starlette==4.0.1
+httpx==0.28.1
+html2text==2025.4.15
+reportlab==4.5.1
+opencv-python-headless==4.14.0.94
+numpy==2.2.6
+# 採点(SymPy)の結果が変わらないよう、sympy は据え置く。mpmath 1.4 以降は sympy 1.12 と合わないので固定する
+sympy==1.12
+mpmath==1.3.0

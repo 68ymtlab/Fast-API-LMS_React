@@ -46,15 +46,22 @@ fi
 
 IMAGE="$(docker inspect --format '{{.Config.Image}}' "$DB_CONTAINER")"
 
-# docker-compose.yml の db サービスと同じマウント（ファイル名＝実行順）で初期化する
-log "基準スキーマを作成中（$IMAGE に db/init を適用）..."
+# docker-compose.yml の db サービスと同じマウント（ファイル名＝実行順）で初期化する。
+# 一覧は docker-compose.yml から読む（本体とテストで同じ一覧を使い、SQL を足したときに、ここだけ直し忘れないように）。
+# 一覧の形: 「- ./db/init/<元のファイル>:/docker-entrypoint-initdb.d/<名前>:ro」
+INIT_LIST="$(sed -n 's#^[[:space:]]*-[[:space:]]*\./db/init/\([^:[:space:]]*\.sql\):\(/docker-entrypoint-initdb\.d/[^:[:space:]]*\.sql\):ro.*#\1:\2#p' docker-compose.yml)"
+if [ -z "$INIT_LIST" ]; then
+    log "[ERROR] docker-compose.yml から db/init の一覧を読めませんでした。"
+    exit 2
+fi
+set --
+for m in $INIT_LIST; do
+    set -- "$@" -v "$(pwd)/db/init/${m%%:*}:${m#*:}:ro"
+done
+log "基準スキーマを作成中（$IMAGE に db/init を適用: $(echo "$INIT_LIST" | sed 's#.*/##' | tr '\n' ' ')）..."
 docker run -d --name "$REF_CONTAINER" --network none \
     -e POSTGRES_PASSWORD=ref -e POSTGRES_DB=lms \
-    -v "$(pwd)/db/init/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro" \
-    -v "$(pwd)/db/init/02-progress-migration.sql:/docker-entrypoint-initdb.d/02-progress-migration.sql:ro" \
-    -v "$(pwd)/db/init/03-students-columns-migration.sql:/docker-entrypoint-initdb.d/03-students-columns-migration.sql:ro" \
-    -v "$(pwd)/db/init/02-assignments.sql:/docker-entrypoint-initdb.d/04-assignments.sql:ro" \
-    -v "$(pwd)/db/init/05-soft-delete-email-migration.sql:/docker-entrypoint-initdb.d/05-soft-delete-email-migration.sql:ro" \
+    "$@" \
     "$IMAGE" >/dev/null
 
 # 初期化中の一時サーバと本起動の2回「ready」が出る。2回目まで待つ

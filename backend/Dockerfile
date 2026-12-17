@@ -9,11 +9,12 @@ ENV HTTP_PROXY=${HTTP_PROXY}
 ENV HTTPS_PROXY=${HTTPS_PROXY}
 ENV http_proxy=${http_proxy}
 ENV https_proxy=${https_proxy}
-# 上のプロキシはビルド時（pip / poetry）の外向き通信用。実行時の内部通信（tutor / db など）まで
+# 上のプロキシはビルド時（pip / poetry）の外向き通信用。実行時の内部通信（tutor / db / note など）まで
 # 学内プロキシに流れないよう、コンテナ間のホスト名は NO_PROXY で直接接続にする。
-# （httpx は HTTP_PROXY 環境変数を自動で使うため、無いと backend → tutor が 502 になる）
-ENV NO_PROXY=tutor,db,backend,frontend,nginx,localhost,127.0.0.1
-ENV no_proxy=tutor,db,backend,frontend,nginx,localhost,127.0.0.1
+# （httpx は HTTP_PROXY 環境変数を自動で使うため、無いと backend → tutor / note が 502 / 503 になる）
+# note-backend は note（ノート解析）サービスの別名（docker-compose.yml の note の aliases）
+ENV NO_PROXY=tutor,db,backend,frontend,nginx,note-backend,localhost,127.0.0.1
+ENV no_proxy=tutor,db,backend,frontend,nginx,note-backend,localhost,127.0.0.1
 
 WORKDIR /src/backend
 
@@ -35,5 +36,8 @@ COPY . .
 #   （ログイン試行制限のカウンタはワーカーごとなので、1 にすると上限が正確になる）
 # - 開発（docker-compose.yml）は command で --reload 付きに置き換える（その場合ワーカー数は無視される）
 # - シード処理は本番では自動実行しない（docs/ops/runbook-deploy.md の「初回セットアップ」）
+# - --timeout-graceful-shutdown: 停止のとき、処理中の通信(再評価は最大300秒)を待つのは20秒まで。
+#   待ち切る前に docker が強制終了(SIGKILL)すると、処理待ちの列の「処理中」を待機中に戻す処理(shutdown)が動かない。
+#   compose の stop_grace_period(backend は 40s)より短くしておくこと
 ENV WEB_CONCURRENCY=4
-CMD ["poetry", "run", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["poetry", "run", "uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]

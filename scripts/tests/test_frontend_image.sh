@@ -20,8 +20,8 @@ trap cleanup EXIT
 
 tar -C "$REPO" --exclude=node_modules --exclude=.next --exclude=.env --exclude=public/libs \
     -cf - frontend docker-compose.yml docker-compose.prod.yml | tar -C "$T" -xf -
-mkdir -p "$T/backend" "$T/db" "$T/tutor"
-: > "$T/backend/.env"; : > "$T/db/.env"; : > "$T/tutor/.env"   # compose が env_file の存在を確認するためのダミー
+mkdir -p "$T/backend" "$T/db" "$T/tutor" "$T/note"
+: > "$T/backend/.env"; : > "$T/db/.env"; : > "$T/tutor/.env"; : > "$T/note/.env"   # compose が env_file の存在を確認するためのダミー
 
 URL="http://from-env-file-${SUF}.test:4000"
 cat > "$T/frontend/server/.env" <<ENVEOF

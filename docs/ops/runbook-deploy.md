@@ -92,7 +92,7 @@ git fetch && git log --oneline HEAD..origin/<ブランチ>     # 取り込む変
    - 実行中の `lms-db` が使っているボリュームが想定（`<プロジェクト名>_postgres-data`）と違う場合、
      または想定のボリュームが無いのに別名の `*_postgres-data` がある場合も**中止**する
      （そのまま進むと空のDBで作り直され、データが消えたように見えるため）
-3. ネットワーク設定のズレ検知（[§5](#5-ネットワーク設定を変えたとき)）
+3. ネットワーク設定のズレ検知（[§5](#5-ネットワーク設定を変えたとき)）。**DB に触る前に**確認し、ズレていたら中止する
    - リポジトリ直下の `.env` に `COMPOSE_FILE`（本番用の設定）を用意する（無ければ作る。既にあって違う値なら警告するだけで変更しない）
    - 事前に、**docker compose が v2.24 以上**であること、**マージ後の backend に開発用の設定（bind mount・`--reload`）が残っていない**ことを確認し、違えば中止する
 4. tutor の前提チェック（`tutor/.env` のトークン・永続化DB、知識ベース）
@@ -140,7 +140,8 @@ git checkout <戻したいコミット>
 （学内 Wi-Fi との衝突回避。詳細は [docker-network.md](docker-network.md)）。
 
 Docker は**ネットワーク作成時にしか**この設定を読まない。既存ネットワークがあると
-`deploy.sh`（＝`up`）だけでは反映されず、`deploy.sh` が警告を出す。反映するには:
+`deploy.sh`（＝`up`）だけでは反映されない。そのまま `up` すると compose がネットワークの作り直しに失敗し、db が止まったままになるため、
+`deploy.sh` は DB に触る前にズレを検知して**中止する**。反映するには（サービスが止まるので、止めてよい時間に）:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml down   # ← -v は絶対に付けない
@@ -157,6 +158,7 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml down   # ← -v 
 | `deploy.sh` が「ボリュームが想定と異なります」で止まる | **データを守るための停止**。`docker inspect lms-db` の Mounts と `docker volume ls` を見て、本番データのあるボリュームを特定する。分かるまで進めない |
 | バックアップで中止される | `db/.env` の `POSTGRES_USER`/`POSTGRES_DB` が実DBと一致しているか確認 |
 | ログインできない／全員ログアウトされた | `SECRET_KEY` か `NEXTAUTH_SECRET` を変更した後は全員再ログインが必要（仕様）。[シークレット手順書](runbook-secret-rotation.md) |
+| 画面のデータが「—」や空のまま／ブラウザの API 呼び出しが届かない | `frontend/server/.env` の `NEXT_PUBLIC_API_BASE_URL` / `NEXT_PUBLIC_APP_BASE_URL` / `NEXTAUTH_URL` のホスト名が、**ブラウザのあるネットワークから名前解決できるか**確認する（`nginx` のアクセスログに `/api/...` が一件も出ていなければ、ここが原因）。名前が引けないなら IP で書く。`backend/.env` の `ALLOWED_ORIGINS` も同じ URL にする。変更後は `deploy.sh`（再ビルド） |
 | フロントが古いURLを叩く | `NEXT_PUBLIC_*` はビルド時に焼き込まれる。`.env` 修正後に `deploy.sh`（再ビルド）を実行 |
 | チューターが 502「接続できません」になる | backend コンテナの `HTTP_PROXY` が内部通信（tutor 等）に使われていないか。`docker compose exec backend env \| grep -i proxy` で `NO_PROXY=tutor,db,...` があるか確認（`backend/Dockerfile` で設定。変更後は再ビルド） |
 | チューターが 503「準備中」になる | 知識ベースの読み込みに数十秒かかる。続く場合は `docker compose ... logs --tail=100 tutor` |

@@ -2,15 +2,19 @@
 # deploy.sh / reset.sh などのテスト用の偽 docker。実際には何もせず、環境変数で状況を再現する。
 #   FAKE_LOG        呼ばれたコマンドの記録先
 #   FAKE_CONFIG_FAIL=1       compose config を失敗させる
-#   FAKE_CONTAINER=1         lms-db コンテナが存在する
+#   FAKE_CONTAINER=1         lms-db などのコンテナが存在する(lms-note は FAKE_NOTE_CONTAINER で別に決める)
+#   FAKE_NOTE_CONTAINER=1    lms-note コンテナが存在する(既定は無い)
 #   FAKE_MOUNT=名前          lms-db の /var/lib/postgresql/data にマウントされているボリューム名
 #   FAKE_VOLUMES="a b c"     存在するボリューム
 #   FAKE_PSQL=ok|empty|fail|garbage   psql の結果
 #   FAKE_DUMP=ok|fail|trunc           pg_dump の結果
-#   FAKE_COMPOSE_VERSION=2.29.1       docker compose version --short の出力（空なら取得失敗）
-#   FAKE_BACKEND_CFG=prod|dev         マージ後の backend 設定（dev は bind mount と --reload が残っている状態）
-#   FAKE_RUN_FAIL=1                   docker run（alpine でのコピー等）を失敗させる
-#   FAKE_DB_VOLUME_NAME / FAKE_UPLOADS_VOLUME_NAME   compose の設定（external の name）として出すボリューム名
+#   FAKE_COMPOSE_VERSION=2.29.1       docker compose version --short の出力(空なら取得失敗)
+#   FAKE_BACKEND_CFG=prod|dev         マージ後の backend 設定(dev は bind mount と --reload が残っている状態)
+#   FAKE_RUN_FAIL=1                   docker run(alpine でのコピー等)を失敗させる
+#   FAKE_DB_VOLUME_NAME / FAKE_UPLOADS_VOLUME_NAME / FAKE_NOTE_VOLUME_NAME
+#                                     compose の設定(external の name)として出すボリューム名
+#   FAKE_NOTE_RECORDS=missing|fail|数   note_records の件数(missing はテーブルが無い。既定)
+#   FAKE_NET_SUBNET=10.200.0.0/24     既存の fast-api-lms_react_default ネットワークのサブネット(空ならネットワーク無し)
 echo "docker $*" >> "$FAKE_LOG"
 all="$*"
 case "$1" in
@@ -28,11 +32,19 @@ case "$1" in
             echo "    volumes:"; echo "      - type: volume"; echo "        source: uploads-data"; echo "        target: /app/uploads"
         fi
         echo "  db:"; echo "    image: postgres:16-alpine"
-        # 本番用 compose の external ボリューム（名前は compose の設定から取得される）
+        # 本番用 compose の external ボリューム(名前は compose の設定から取得される)
         echo "volumes:"
         echo "  postgres-data:"; echo "    name: ${FAKE_DB_VOLUME_NAME:-fast-api-lms_react_postgres-data}"; echo "    external: true"
         echo "  uploads-data:"; echo "    name: ${FAKE_UPLOADS_VOLUME_NAME:-fast-api-lms_react_uploads-data}"; echo "    external: true"
+        echo "  note-storage:"; echo "    name: ${FAKE_NOTE_VOLUME_NAME:-fast-api-lms_react_note-storage}"; echo "    external: true"
         exit 0;;
+      *" exec -T db psql"*note_records*)
+        # ノートの記録の件数(既定は、テーブルが無い = ノート機能を初めて入れる)
+        case "${FAKE_NOTE_RECORDS:-missing}" in
+          missing) echo 'ERROR:  relation "public.note_records" does not exist' >&2; exit 1;;
+          fail) echo 'psql: error: connection refused' >&2; exit 2;;
+          *) echo " ${FAKE_NOTE_RECORDS}"; exit 0;;
+        esac;;
       *" exec -T db psql"*)
         case "${FAKE_PSQL:-ok}" in
           fail) echo 'psql: error: FATAL: role "x" does not exist' >&2; exit 2;;
@@ -51,6 +63,8 @@ case "$1" in
     esac;;
   inspect)
     case "$all" in *Health*) echo healthy; exit 0;; esac
+    # lms-note は、ほかのコンテナとは別に「ある・ない」を決める(既定は無い = ノート機能を初めて入れる)
+    case "$all" in *lms-note*) [ "${FAKE_NOTE_CONTAINER:-}" = 1 ] && { echo running; exit 0; } || exit 1;; esac
     [ "${FAKE_CONTAINER:-}" = 1 ] || exit 1
     case "$all" in
       *Mounts*) printf '%s' "${FAKE_MOUNT:-}";;
@@ -73,7 +87,13 @@ case "$1" in
       inspect) echo "${FAKE_VOLUMES:-}" | tr ' ' '\n' | grep -qx "$3" && exit 0 || exit 1;;
       ls) echo "${FAKE_VOLUMES:-}" | tr ' ' '\n' | grep -v '^$'; exit 0;;
     esac;;
-  network) exit 0;;
+  network)
+    [ -n "${FAKE_NET_SUBNET:-}" ] || exit 0
+    case "$2" in
+      ls) echo "fast-api-lms_react_default";;
+      inspect) echo "$FAKE_NET_SUBNET";;
+    esac
+    exit 0;;
   run) [ "${FAKE_RUN_FAIL:-}" = 1 ] && exit 1; exit 0;;
 esac
 exit 0

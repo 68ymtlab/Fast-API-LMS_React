@@ -33,7 +33,7 @@ try:
     for name in ("docker-compose.yml", "docker-compose.prod.yml"):
         shutil.copy(os.path.join(ROOT, name), tmp)
     # compose は env_file の存在を確認するので、example からダミーを作る
-    for d, example in (("backend", ".env.example"), ("frontend/server", ".env.example"), ("db", ".env.example"), ("tutor", ".env.example")):
+    for d, example in (("backend", ".env.example"), ("frontend/server", ".env.example"), ("db", ".env.example"), ("tutor", ".env.example"), ("note", ".env.example")):
         os.makedirs(os.path.join(tmp, d), exist_ok=True)
         shutil.copy(os.path.join(ROOT, d, example), os.path.join(tmp, d, ".env"))
     proc = subprocess.run(

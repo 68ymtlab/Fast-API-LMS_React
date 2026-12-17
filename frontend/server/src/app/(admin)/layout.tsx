@@ -2,7 +2,9 @@
 
 import {
 	Book,
+	Bot,
 	ClipboardList,
+	FileText,
 	FileType,
 	Home,
 	LogIn,
@@ -46,6 +48,16 @@ const sidebarGroups: SidebarGroups[] = [
 				title: "演習問題ログ",
 				url: "/admin/flow-log",
 				icon: FileType,
+			},
+			{
+				title: "AIチューター分析",
+				url: "/t/tutor",
+				icon: Bot,
+			},
+			{
+				title: "学生のノート",
+				url: "/admin/notes",
+				icon: FileText,
 			},
 		],
 	},

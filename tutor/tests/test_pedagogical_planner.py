@@ -19,7 +19,7 @@ from pedagogical_planner import (  # noqa: E402
     is_social_only,
     validate_and_normalize_plan,
 )
-from deeprag_search import select_relevant_page_text  # noqa: E402
+from deeprag_search import _strip_next_step_tail, select_relevant_page_text  # noqa: E402
 from learner_evidence import select_relevant_learner_evidence  # noqa: E402
 import tutor_session as tutor_session_module  # noqa: E402
 from tutor_session import TutorSession  # noqa: E402
@@ -28,6 +28,9 @@ from tutor_session import TutorSession  # noqa: E402
 def candidate_plan(**overrides):
     plan = {
         "schema_version": "2",
+        "math_related": True,
+        "suggest_next_step": False,
+        "textbook_coverage": "covered",
         "intent": ["concept_question"],
         "target_concepts": ["固有値"],
         "action": "answer",
@@ -201,7 +204,107 @@ class PedagogicalPlannerTests(unittest.TestCase):
         turn = session.handle_turn("おはよう")
         self.assertEqual(searcher.search_calls, [])
         self.assertIsNone(turn["diagnosis"])
-        self.assertIn("おはようございます", turn["reply"])
+        # 定型文ではなく、検索なしで LLM（generate_answer）が答える
+        self.assertEqual(turn["reply"], "自然な応答")
+        self.assertEqual(turn["turn_class"], "meta")
+
+    def test_off_topic_plan_is_trusted_not_forced_into_retrieval(self):
+        # LLM が「数学の学習説明は不要」と判断した発話（英語の挨拶でも）は、ルールで検索や診断を強制しない
+        plan = validate_and_normalize_plan(
+            candidate_plan(
+                math_related=False, intent=["social"], action="answer", source_scope="rag",
+                pedagogical_move="guided_question", target_concepts=[],
+                diagnostic={"needed": True, "target": None, "reason": "x"},
+                reason_codes=["social_turn"], retrieval={"queries": ["hello"], "prerequisite_concepts": []},
+            ),
+            text="hello", page_context=None, learner_evidence=[],
+        )
+        self.assertEqual(plan["source_scope"], "no_retrieval")
+        self.assertEqual(plan["action"], "answer")
+        self.assertFalse(plan["diagnostic"]["needed"])
+        self.assertEqual(plan["retrieval"]["queries"], [])
+        self.assertEqual(plan["pedagogical_move"], "guided_question")
+
+    def test_math_related_plan_still_forces_retrieval_and_rejects_social_response(self):
+        # 数学の学習説明が必要なら、従来どおりサーバー側のルールを適用する
+        plan = validate_and_normalize_plan(
+            candidate_plan(math_related=True, action="social_response", source_scope="no_retrieval"),
+            text="固有値って何？", page_context=None, learner_evidence=[],
+        )
+        self.assertEqual(plan["action"], "answer")
+        self.assertEqual(plan["source_scope"], "rag")
+
+    def test_next_step_tail_is_stripped_only_at_the_end(self):
+        body = "固有値は方向を変えない数です。"
+        self.assertEqual(_strip_next_step_tail(body + "\n\n## 次に学ぶと良い概念\nここまで掴めたら、次は行列式を見ると繋がりますよ。"), body)
+        self.assertEqual(_strip_next_step_tail(body + "\n\nここまで掴めたら、次は行列式を見ると繋がりますよ。"), body)
+        mid = "「次に学ぶと良い概念」という言葉を含む説明です。\n\n続きの本文。"
+        self.assertEqual(_strip_next_step_tail(mid), mid)
+
+    def _coverage_session(self, corpus_nodes):
+        searcher = _FakeSearcher()
+        searcher.graph = SimpleNamespace(nodes={i: n for i, n in enumerate(corpus_nodes)}, get_dependencies=lambda *a, **k: [])
+        return _make_session(searcher)
+
+    def test_coverage_is_confirmed_by_the_textbook_text(self):
+        session = self._coverage_session([{"section": "## 行列の対角化", "title": "固有値と固有ベクトル", "content": "固有値 λ"}])
+        # planner が partial でも、概念が教科書に実在すれば covered（誤った「教科書に無い」バナーを出さない）
+        plan = session._refine_textbook_coverage(candidate_plan(textbook_coverage="partial", target_concepts=["固有値"]))
+        self.assertEqual(plan["textbook_coverage"], "covered")
+        # 教科書に出てこない概念は、planner が partial でも not_covered
+        plan = session._refine_textbook_coverage(candidate_plan(textbook_coverage="partial", target_concepts=["ランク（階数）"]))
+        self.assertEqual(plan["textbook_coverage"], "not_covered")
+        self.assertEqual(plan["coverage_check"]["terms"], {"ランク": 0, "階数": 0})
+
+    def test_coverage_without_target_concepts_does_not_show_a_false_banner(self):
+        session = self._coverage_session([{"section": "s", "title": "t", "content": "c"}])
+        plan = session._refine_textbook_coverage(candidate_plan(textbook_coverage="partial", target_concepts=[]))
+        self.assertEqual(plan["textbook_coverage"], "covered")
+
+    def test_not_covered_is_overridden_only_when_the_text_clearly_has_the_concept(self):
+        session = self._coverage_session([{"section": "転置", "title": "転置行列", "content": "転置 転置"}])
+        plan = session._refine_textbook_coverage(candidate_plan(textbook_coverage="not_covered", target_concepts=["転置"]))
+        self.assertEqual(plan["textbook_coverage"], "covered")
+
+    def test_clarify_without_context_asks_back_without_retrieval(self):
+        searcher = _FakeSearcher()
+        session = _make_session(searcher)
+        vague = candidate_plan(
+            math_related=True, intent=["clarification_request"], action="clarify", source_scope="no_retrieval",
+            target_concepts=[], retrieval={"queries": [], "prerequisite_concepts": []},
+        )
+        session._make_pedagogical_plan = lambda text: validate_and_normalize_plan(
+            vague, text=text, page_context=None, learner_evidence=[]
+        )
+        turn = session.handle_turn("どういうこと？")
+        self.assertEqual(searcher.search_calls, [])
+        self.assertEqual(turn["reply"], "自然な応答")
+        self.assertEqual(turn["citations"], [])
+        self.assertEqual(turn["banner"], "")
+
+    def test_off_topic_never_suggests_next_step(self):
+        plan = validate_and_normalize_plan(
+            candidate_plan(math_related=False, suggest_next_step=True, intent=["social"]),
+            text="hello", page_context=None, learner_evidence=[],
+        )
+        self.assertFalse(plan["suggest_next_step"])
+
+    def test_off_topic_question_is_answered_without_retrieval_and_marked_extra(self):
+        searcher = _FakeSearcher()
+        session = _make_session(searcher)
+        off_topic = candidate_plan(
+            math_related=False, intent=["other"], action="answer", source_scope="no_retrieval",
+            pedagogical_move="direct_explanation", target_concepts=[], reason_codes=["unrelated_new_topic"],
+            retrieval={"queries": [], "prerequisite_concepts": []},
+        )
+        session._make_pedagogical_plan = lambda text: validate_and_normalize_plan(
+            off_topic, text=text, page_context=None, learner_evidence=[]
+        )
+        turn = session.handle_turn("このシステムの使い方を教えて")
+        self.assertEqual(searcher.search_calls, [])
+        self.assertEqual(turn["reply"], "自然な応答")
+        self.assertEqual(turn["knowledge_mode"], "extra")
+        self.assertEqual(turn["banner"], "")
 
     def test_tutor_page_question_keeps_current_page_on_retrieval_and_citation(self):
         searcher = _FakeSearcher()

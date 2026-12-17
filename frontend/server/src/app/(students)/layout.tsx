@@ -5,6 +5,7 @@ import {
 	Book,
 	ChevronRight,
 	FileText,
+	History,
 	Home,
 	ListChecks,
 	MessageCircle,
@@ -35,6 +36,11 @@ const sidebarGroups: SidebarGroups[] = [
 				title: "AIチューター",
 				url: "/tutor",
 				icon: MessageCircle,
+			},
+			{
+				title: "ノート解析",
+				url: "/note",
+				icon: FileText,
 			},
 		],
 	},
@@ -380,6 +386,54 @@ export const StudentBreadcrumbInline = memo(() => {
 						<BarChart2 className="size-3.5" />
 						学習状況照会
 					</span>
+				</>
+			)}
+
+			{/* /note（ノート解析） */}
+			{paths[0] === "note" && !paths[1] && (
+				<>
+					<ChevronRight className="size-3.5 mx-0.5" />
+					<span className="flex items-center gap-1 text-gray-600 font-medium">
+						<FileText className="size-3.5" />ノート解析
+					</span>
+				</>
+			)}
+
+			{/* /note/history, /note/history/[id], /note/dashboard */}
+			{paths[0] === "note" && (paths[1] === "history" || paths[1] === "dashboard") && (
+				<>
+					<ChevronRight className="size-3.5 mx-0.5" />
+					<button
+						onClick={() => router.push("/note")}
+						className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+					>
+						<FileText className="size-3.5" />ノート解析
+					</button>
+					<ChevronRight className="size-3.5 mx-0.5" />
+					{paths[1] === "history" && !paths[2] && (
+						<span className="flex items-center gap-1 text-gray-600 font-medium">
+							<History className="size-3.5" />履歴
+						</span>
+					)}
+					{paths[1] === "history" && paths[2] && (
+						<>
+							<button
+								onClick={() => router.push("/note/history")}
+								className="flex items-center gap-1 hover:text-gray-600 transition-colors"
+							>
+								<History className="size-3.5" />履歴
+							</button>
+							<ChevronRight className="size-3.5 mx-0.5" />
+							<span className="flex items-center gap-1 text-gray-600 font-medium">
+								<FileText className="size-3.5" />解析結果
+							</span>
+						</>
+					)}
+					{paths[1] === "dashboard" && (
+						<span className="flex items-center gap-1 text-gray-600 font-medium">
+							<BarChart2 className="size-3.5" />ダッシュボード
+						</span>
+					)}
 				</>
 			)}
 
