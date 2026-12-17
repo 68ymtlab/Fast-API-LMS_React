@@ -53,6 +53,26 @@ services:
       timeout: 10s
       retries: 5
       start_period: 180s
+  
+  # ===== note(本番用) =====
+
+  note:
+    restart: unless-stopped
+    # 本番ではソースバインドマウントを外し、保存先のボリュームだけ残す
+    # （volumes は target 単位でマージされるため !override で dev 側の bind を確実に外す）
+    volumes: !override
+      - note-storage:/app/storage
+    # Dockerfile の CMD（--reload なし）で起動する
+    command: !reset null
+    # ホストへのポート公開を削除（backend からの内部呼び出しのみ）
+    ports: !reset []
+    # イメージに curl がないため、Python で /health を確認する
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
 
   # ---- Frontend (本番) ----
   frontend:
@@ -123,6 +143,7 @@ services:
     volumes:
       - ./db/backups:/backups
       - uploads-data:/data/uploads:ro
+      - note-storage:/data/note:ro
     healthcheck:
       test: ["CMD", "/usr/local/bin/lms-backup", "--healthcheck"]
       interval: 10m
@@ -171,3 +192,6 @@ volumes:
   uploads-data:
     external: true
     name: ${LMS_UPLOADS_VOLUME:-fast-api-lms_react_uploads-data}
+  note-storage:
+    external: true
+    name: ${LMS_NOTE_VOLUME:-fast-api-lms_react_note-storage}

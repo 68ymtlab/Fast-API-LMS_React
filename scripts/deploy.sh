@@ -97,6 +97,7 @@ check_env "backend/.env"           "backend/.env.prod.example"
 check_env "frontend/server/.env"   "frontend/server/.env.prod.example"
 check_env "db/.env"                "db/.env.prod.example"
 check_env "tutor/.env"             "tutor/.env.example"
+check_env "note/.env"              "note/.env.example"
 
 if [ "$MISSING" -ne 0 ]; then
     echo ""
@@ -111,7 +112,7 @@ fi
 echo ""
 echo "=== CHANGE_ME チェック ==="
 FOUND=0
-for f in backend/.env frontend/server/.env db/.env tutor/.env; do
+for f in backend/.env frontend/server/.env db/.env tutor/.env note/.env; do
     # 行番号付きで、コメント行（先頭が # の行）を除いた CHANGE_ME を探す。値は表示せず、項目名だけ出す
     HITS="$(grep -n 'CHANGE_ME' "$f" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*#' | sed -E 's/^([0-9]+):([^=]*)=.*/\1 行目: \2/' || true)"
     if [ -n "$HITS" ]; then
@@ -129,6 +130,31 @@ else
     echo "デプロイを中止します。上の項目を書き換えてから再実行してください（作り方は docs/ops/runbook-deploy.md の「初回セットアップ」）。"
     exit 1
 fi
+
+# --- note（ノート解析）の前提チェック ---
+# backend と note の間の共有シークレット。空だと、compose ネットワーク上のどのコンテナからでも note を叩ける。
+# note は AI_SERVER_TOKEN が空だと起動しない。backend 側と値が違うと、すべての要求が 401 になる。値は表示しない
+echo ""
+echo "=== note（ノート解析）の前提チェック ==="
+env_value() {
+    sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1 | tr -d '\r "'
+}
+NOTE_TOKEN="$(env_value note/.env AI_SERVER_TOKEN)"
+BACKEND_NOTE_TOKEN="$(env_value backend/.env AI_SERVER_TOKEN)"
+if [ -z "$NOTE_TOKEN" ]; then
+    echo "[ERROR] note/.env の AI_SERVER_TOKEN が空です。次のようなランダムな値を作り、backend/.env にも同じ値を設定してください:"
+    echo "        python3 -c \"import secrets; print(secrets.token_urlsafe(32))\""
+    exit 1
+fi
+if [ -z "$BACKEND_NOTE_TOKEN" ]; then
+    echo "[ERROR] backend/.env の AI_SERVER_TOKEN が空です。note/.env と同じ値を設定してください。"
+    exit 1
+fi
+if [ "$NOTE_TOKEN" != "$BACKEND_NOTE_TOKEN" ]; then
+    echo "[ERROR] backend/.env と note/.env の AI_SERVER_TOKEN が一致しません。同じ値にしてください。"
+    exit 1
+fi
+echo "[OK]    AI_SERVER_TOKEN（backend と note で一致）"
 
 # --- ネットワーク帯域の変更が未適用でないか確認（DB に触る前に行う）---
 # docker-compose.prod.yml で default ネットワークのサブネットを固定しているが、
@@ -190,6 +216,8 @@ EXPECTED_DB_VOLUME="$(volume_name postgres-data)"
 EXPECTED_DB_VOLUME="${EXPECTED_DB_VOLUME:-${PROJECT}_postgres-data}"
 EXPECTED_UPLOADS_VOLUME="$(volume_name uploads-data)"
 EXPECTED_UPLOADS_VOLUME="${EXPECTED_UPLOADS_VOLUME:-${PROJECT}_uploads-data}"
+EXPECTED_NOTE_VOLUME="$(volume_name note-storage)"
+EXPECTED_NOTE_VOLUME="${EXPECTED_NOTE_VOLUME:-${PROJECT}_note-storage}"
 
 # 既に lms-db コンテナがあるなら、実際にマウントされているボリュームが compose の想定と一致するか確認する。
 # 不一致のまま `up` すると compose が別の（空の）ボリュームで db を作り直し、データが消えたように見える。
@@ -315,8 +343,27 @@ else
             fi
         fi
 
-        # 古いバックアップを間引く（DB / uploads それぞれ最新 KEEP_BACKUPS 世代を残す）
-        for prefix in db uploads; do
+        # ノート機能（note）の画像と SQLite もバックアップ（失敗しても、DB は取得済みなので続行）
+        if docker volume inspect "$EXPECTED_NOTE_VOLUME" >/dev/null 2>&1; then
+            echo "→ ノート機能のデータをバックアップ中..."
+            NOTE_BACKUP="$BACKUP_DIR/note-$TS.tar.gz"
+            # 動いている SQLite をそのまま tar に入れると、書き込み中なら壊れたコピーになる。
+            # note が動いていれば、SQLite の backup 機能で一貫したコピー（app.db.backup）を作ってから入れる
+            NOTE_EXCLUDE=""
+            if docker exec lms-note python3 -c "import sqlite3; s=sqlite3.connect('/app/storage/app.db'); d=sqlite3.connect('/app/storage/app.db.backup'); s.backup(d); d.close(); s.close()" >/dev/null 2>&1; then
+                NOTE_EXCLUDE="--exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm"
+            fi
+            if docker run --rm -v "$EXPECTED_NOTE_VOLUME":/data:ro -v "$(pwd)/$BACKUP_DIR":/backup alpine \
+                sh -c "tar czf /backup/note-$TS.tar.gz $NOTE_EXCLUDE -C /data . 2>/dev/null"; then
+                echo "[OK] ノート機能 バックアップ: $NOTE_BACKUP ($(du -h "$NOTE_BACKUP" | cut -f1))"
+            else
+                echo "[WARN] ノート機能のバックアップに失敗しました（DB は取得済み）。続行します。"
+            fi
+            docker exec lms-note rm -f /app/storage/app.db.backup >/dev/null 2>&1 || true
+        fi
+
+        # 古いバックアップを間引く（DB / uploads / note それぞれ最新 KEEP_BACKUPS 世代を残す）
+        for prefix in db uploads note; do
             ls -1t "$BACKUP_DIR/$prefix-"*.* 2>/dev/null | tail -n +"$((KEEP_BACKUPS + 1))" | while read -r old; do
                 rm -f "$old"
             done
@@ -379,6 +426,49 @@ else
     echo "        提出物・画像が消えた可能性があります。ホストの db/backups/ にバックアップが無いか確認してください。"
     echo "        本当にアップロードを空で始めるなら ALLOW_FRESH_UPLOADS=1 を付けて再実行してください。"
     exit 1
+fi
+
+# ノート機能（note）のボリュームも external。ノート機能を初めて入れるときは、ここで作る。
+# ボリュームが無いのに、ノート機能を使っていた跡があるときは、消えた可能性があるので止める。跡とは:
+#   - note コンテナがある
+#   - LMS の DB に、ノートの記録（note_records）がある
+#   - ホストに、ノート機能のバックアップ（note-* / auto-note-* / periodic-note-*）がある
+if docker volume inspect "$EXPECTED_NOTE_VOLUME" >/dev/null 2>&1; then
+    echo "[OK]    $EXPECTED_NOTE_VOLUME"
+else
+    NOTE_TRACES=""
+    docker inspect lms-note >/dev/null 2>&1 && NOTE_TRACES="${NOTE_TRACES} note コンテナがある;"
+    if [ "${HAS_DATA:-}" = "1" ]; then
+        # テーブルが無い（07 をまだ流していない = 初めて入れる）ときは 0 件。それ以外の失敗は、確かめられないので止める
+        if NOTE_ROWS="$($COMPOSE exec -T db psql -U "$PGUSER" -d "$PGDB" -tAc "SELECT count(*) FROM public.note_records" 2>&1)"; then
+            NOTE_ROWS="$(printf '%s' "$NOTE_ROWS" | tr -d '[:space:]')"
+        else
+            case "$NOTE_ROWS" in
+                *"does not exist"*) NOTE_ROWS=0 ;;
+                *) NOTE_ROWS="" ;;
+            esac
+        fi
+        case "$NOTE_ROWS" in
+            ''|*[!0-9]*)
+                echo "[ERROR] ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）が無く、DB のノートの記録の数も確かめられませんでした。中止します。"
+                exit 1 ;;
+            0) ;;
+            *) NOTE_TRACES="${NOTE_TRACES} DB にノートの記録が ${NOTE_ROWS} 件ある;" ;;
+        esac
+    fi
+    for f in "$BACKUP_DIR"/note-*.tar.gz "$BACKUP_DIR"/auto-note-*.tar.gz "$BACKUP_DIR"/periodic-note-*.tar.gz; do
+        if [ -e "$f" ]; then NOTE_TRACES="${NOTE_TRACES} ノート機能のバックアップがある;"; break; fi
+    done
+    if [ -z "$NOTE_TRACES" ] || [ "${ALLOW_FRESH_NOTE:-}" = "1" ]; then
+        docker volume create "$EXPECTED_NOTE_VOLUME" >/dev/null
+        echo "[INFO] ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）を作成しました"
+        [ -n "$NOTE_TRACES" ] && echo "[WARN] ALLOW_FRESH_NOTE=1: 使っていた跡がありますが（${NOTE_TRACES}）、空で始めます"
+    else
+        echo "[ERROR] ノート機能のボリューム（${EXPECTED_NOTE_VOLUME}）がありませんが、使っていた跡があります:${NOTE_TRACES}"
+        echo "        ノートの画像・データが消えた可能性があります。ホストの db/backups/ のノート機能のバックアップから戻してください（docs/ops/backup-restore.md）。"
+        echo "        本当に空で始めるなら ALLOW_FRESH_NOTE=1 を付けて再実行してください。"
+        exit 1
+    fi
 fi
 
 # --- 旧形式の画像（./static/images/...）の移行 ---

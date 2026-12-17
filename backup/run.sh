@@ -4,6 +4,15 @@
 # 目的: コンテナやボリュームを誤って消しても、データが残っているようにする。
 #   - DB（pg_dump）を数時間ごとに、アップロード（提出物・画像）を1日ごとに、ホストのディレクトリ（/backups = ./db/backups）へ保存する。
 #   - 保存先は Docker のボリュームの外（ホストのディレクトリ）。`docker compose down -v` や `docker volume rm` でも消えない。
+#   - ノート機能（note の画像と SQLite。/data/note）も、アップロードと同じ間隔で取る。
+#     SQLite は、書き込み中にそのまま tar に入れると壊れたコピーになるので、一貫したコピーを
+#     別のファイル（periodic-note-db-<日時>.sqlite）に取る。tar（periodic-note-<日時>.tar.gz）には app.db を入れない。
+#     コピーの取り方: sqlite3 があれば .backup。無ければ（このイメージは apk で足さない方針）、
+#     「app.db と app.db-wal を一緒にコピーし、コピーのあとで元と同じか確かめる」を数回試す
+#     （note は WAL モードなので、最新の内容の一部は app.db-wal にある。-wal があれば periodic-note-db-<日時>.sqlite-wal に保存する）。
+#     どちらもできないときは、その回のノート機能のバックアップは失敗にする（壊れたかもしれないコピーを、成功として残さない）。
+#     1世代（tar・.sqlite・.sqlite-wal）は、一時ディレクトリにまとめて検証してから、.sqlite-wal → .sqlite → tar の順に置く。
+#     tar が、その世代が揃っている印（途中で止まって tar の無い .sqlite などは、次の回に消す）。
 #   - 起動直後（= デプロイのたび）にも1回取る。
 #
 # 使い方:
@@ -29,6 +38,7 @@ set -u
 
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
 UPLOADS_DIR="${UPLOADS_DIR:-/data/uploads}"
+NOTE_DIR="${NOTE_DIR:-/data/note}"
 INTERVAL_HOURS="${BACKUP_INTERVAL_HOURS:-4}"
 INTERVAL_SECONDS="${BACKUP_INTERVAL_SECONDS:-$((INTERVAL_HOURS * 3600))}"
 UPLOADS_INTERVAL_HOURS="${BACKUP_UPLOADS_INTERVAL_HOURS:-24}"
@@ -82,6 +92,7 @@ write_status() {
         echo "updated_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "db=${LAST_DB_RESULT:-unknown}"
         echo "uploads=${LAST_UPLOADS_RESULT:-unknown}"
+        echo "note=${LAST_NOTE_RESULT:-unknown}"
     } > "$STATUS_FILE.tmp" 2>/dev/null && mv "$STATUS_FILE.tmp" "$STATUS_FILE" 2>/dev/null
     fix_owner "$STATUS_FILE"
     return 0
@@ -177,10 +188,112 @@ backup_uploads() {
     return 0
 }
 
+# ---- ノート機能（note の画像と SQLite）----
+note_due() {
+    newest="$(ls -1t "$BACKUP_DIR"/periodic-note-*.tar.gz 2>/dev/null | head -1)"
+    [ -z "$newest" ] && return 0
+    [ -z "$(find "$newest" -mmin "-$((UPLOADS_INTERVAL_HOURS * 60))" 2>/dev/null)" ]
+}
+
+# ノートの1世代の日時(periodic-note-<日時>.tar.gz の <日時>)
+note_ts() { basename "$1" .tar.gz | sed 's/^periodic-note-//'; }
+
+rotate_note() {
+    ls -1t "$BACKUP_DIR"/periodic-note-*.tar.gz 2>/dev/null | tail -n +"$((KEEP_UPLOADS + 1))" | while read -r old; do
+        t="$(note_ts "$old")"
+        rm -f "$old" "$BACKUP_DIR/periodic-note-db-$t.sqlite" "$BACKUP_DIR/periodic-note-db-$t.sqlite-wal"
+    done
+}
+
+# 途中で止まった世代の後片付け: 作業用の一時ディレクトリと、tar の無い .sqlite / .sqlite-wal を消す
+cleanup_note_partial() {
+    for d in "$BACKUP_DIR"/.periodic-note-*.tmp; do
+        [ -e "$d" ] && rm -rf "$d"
+    done
+    for f in "$BACKUP_DIR"/periodic-note-db-*.sqlite "$BACKUP_DIR"/periodic-note-db-*.sqlite-wal; do
+        [ -e "$f" ] || continue
+        t="$(basename "$f" | sed -E 's/^periodic-note-db-(.*)\.sqlite(-wal)?$/\1/')"
+        if [ ! -f "$BACKUP_DIR/periodic-note-$t.tar.gz" ]; then
+            log "[WARN] 揃っていないノート機能のバックアップを消します: $(basename "$f")"
+            rm -f "$f"
+        fi
+    done
+}
+
+# sqlite3 が無いときの、一貫したコピー。app.db と app.db-wal を一緒にコピーし、
+# コピーのあとで、どちらも元と同じ（その間に書き込みが無かった）なら成功。-wal があれば "$dst-wal" に置く
+copy_sqlite_stable() {
+    src="$1"; dst="$2"; n=0
+    while [ "$n" -lt 5 ]; do
+        n=$((n + 1))
+        rm -f "$dst" "$dst-wal"
+        if [ -e "$src-journal" ]; then sleep 1; continue; fi        # 古い方式(journal)の書き込みの途中
+        cp "$src" "$dst" 2>/dev/null || return 1
+        if [ -e "$src-wal" ]; then cp "$src-wal" "$dst-wal" 2>/dev/null || { sleep 1; continue; }; fi
+        if [ ! -e "$src-journal" ] && cmp -s "$src" "$dst" \
+            && { { [ -e "$src-wal" ] && [ -e "$dst-wal" ] && cmp -s "$src-wal" "$dst-wal"; } \
+                 || { [ ! -e "$src-wal" ] && [ ! -e "$dst-wal" ]; }; } \
+            && [ "$(head -c 15 "$dst")" = "SQLite format 3" ]; then
+            return 0
+        fi
+        sleep 1
+    done
+    rm -f "$dst" "$dst-wal"
+    return 1
+}
+
+backup_note() {
+    cleanup_note_partial
+    if [ ! -d "$NOTE_DIR" ]; then
+        LAST_NOTE_RESULT="skipped: $NOTE_DIR が無い"; log "[WARN] $NOTE_DIR が無いので、ノート機能のバックアップをスキップします"; return 0
+    fi
+    ts="$(date -u +%Y%m%d-%H%M%S)"
+    work="$BACKUP_DIR/.periodic-note-$ts.tmp"     # 1世代を、ここにまとめて作り、検証してから置く
+    final="$BACKUP_DIR/periodic-note-$ts.tar.gz"
+    dbfinal="$BACKUP_DIR/periodic-note-db-$ts.sqlite"
+    fail_note() { LAST_NOTE_RESULT="error: $1"; log "[ERROR] ノート機能のバックアップに失敗しました（$1）。古いものは残します"; rm -rf "$work"; return 1; }
+    rm -rf "$work"
+    mkdir -p "$work" || { LAST_NOTE_RESULT="error: 作業用ディレクトリを作れない"; log "[ERROR] $work を作れません"; return 1; }
+
+    # SQLite（app.db）は、一貫したコピーを取る。取れなければ、この回は失敗にする
+    if [ -f "$NOTE_DIR/app.db" ]; then
+        if command -v sqlite3 >/dev/null 2>&1 \
+            && sqlite3 -readonly "$NOTE_DIR/app.db" ".backup '$work/db.sqlite'" 2>/dev/null \
+            && [ "$(sqlite3 "$work/db.sqlite" 'PRAGMA integrity_check;' 2>/dev/null)" = "ok" ]; then
+            :
+        else
+            rm -f "$work/db.sqlite" "$work/db.sqlite-wal"
+            copy_sqlite_stable "$NOTE_DIR/app.db" "$work/db.sqlite" || { fail_note "SQLite の一貫したコピーを取れない（書き込みが続いている可能性）"; return 1; }
+        fi
+        [ "$(head -c 15 "$work/db.sqlite")" = "SQLite format 3" ] || { fail_note "SQLite のコピーが不正"; return 1; }
+    fi
+    # 画像など（app.db とその付属ファイルは入れない）
+    if ! tar czf "$work/files.tar.gz" --exclude=./app.db --exclude=./app.db-journal --exclude=./app.db-wal --exclude=./app.db-shm \
+            -C "$NOTE_DIR" . 2>/dev/null || ! tar tzf "$work/files.tar.gz" >/dev/null 2>&1; then
+        fail_note "tar 失敗"; return 1
+    fi
+
+    # 確定: .sqlite-wal → .sqlite → tar の順に置く（tar が、この世代が揃った印）。途中で失敗したら、置いた分を戻す
+    if [ -f "$work/db.sqlite-wal" ]; then
+        mv "$work/db.sqlite-wal" "$dbfinal-wal" || { rm -f "$dbfinal-wal"; fail_note "置けない"; return 1; }
+    fi
+    if [ -f "$work/db.sqlite" ]; then
+        mv "$work/db.sqlite" "$dbfinal" || { rm -f "$dbfinal" "$dbfinal-wal"; fail_note "置けない"; return 1; }
+    fi
+    mv "$work/files.tar.gz" "$final" || { rm -f "$final" "$dbfinal" "$dbfinal-wal"; fail_note "置けない"; return 1; }
+    rm -rf "$work"
+    for f in "$dbfinal-wal" "$dbfinal" "$final"; do [ -f "$f" ] && fix_owner "$f"; done
+    LAST_NOTE_RESULT="ok: $(basename "$final")"
+    log "[OK] ノート機能: $final ($(du -h "$final" | cut -f1))$( [ -f "$dbfinal" ] && echo " + $(basename "$dbfinal")")"
+    rotate_note
+    return 0
+}
+
 cycle() {
     rc=0
     backup_db || rc=1
     if uploads_due; then backup_uploads || rc=1; fi
+    if note_due; then backup_note || rc=1; fi
     write_status
     return "$rc"
 }
@@ -193,7 +306,7 @@ if [ "${1:-}" = "--once" ]; then
     exit $?
 fi
 
-log "定期バックアップを開始します（DB: ${INTERVAL_SECONDS} 秒ごと、アップロード: ${UPLOADS_INTERVAL_HOURS} 時間ごと、保存先: $BACKUP_DIR）"
+log "定期バックアップを開始します（DB: ${INTERVAL_SECONDS} 秒ごと、アップロード・ノート機能: ${UPLOADS_INTERVAL_HOURS} 時間ごと、保存先: $BACKUP_DIR）"
 trap 'log "停止します"; exit 0' TERM INT
 while true; do
     cycle || log "[WARN] このサイクルは失敗しました。次の周期で再試行します"

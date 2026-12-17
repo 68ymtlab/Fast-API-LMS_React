@@ -46,6 +46,7 @@ jobs:
           cp frontend/server/.env.example frontend/server/.env
           cp db/.env.example db/.env
           cp tutor/.env.example tutor/.env
+          cp note/.env.example note/.env
       - run: docker compose version
       - run: docker compose -f docker-compose.yml config -q
       - run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q

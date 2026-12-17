@@ -1,3 +1,4 @@
+import asyncio
 import secrets
 from fastapi import FastAPI, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +22,10 @@ from api.routers.assignments_router import assignments_router
 from api.routers.announcements_router import announcements_router
 from api.routers.tutor_router import tutor_router
 from api.core.tutor_errors import register_tutor_error_handler
+from api.routers.notes_router import notes_router
+
+# ノートの処理待ちの列(裏で1件ずつ変換・採点する)
+from api.services.notes_service import run_note_worker
 
 app = FastAPI(
     title="Fast-API-LMS_API",
@@ -28,7 +33,7 @@ app = FastAPI(
     description="LMSのバックエンドAPIです。",
     docs_url=None,
     redoc_url=None,
-    openapi_url=None 
+    openapi_url=None
 )
 
 # --- Docs Security (Basic Auth) ---
@@ -76,6 +81,25 @@ app.include_router(progress_router, prefix="/api")
 app.include_router(assignments_router, prefix="/api")
 app.include_router(announcements_router, prefix="/api")
 app.include_router(tutor_router, prefix="/api")
+app.include_router(notes_router, prefix="/api")
+
+# --- ノートの処理待ちの列 ---
+# 起動したら裏で動かし続け、終了するときに止める。
+# LMS が複数のプロセスで動いても、DBのロックで、処理は全体で同時に1件だけになる。
+@app.on_event("startup")
+async def start_note_worker():
+    app.state.note_worker = asyncio.create_task(run_note_worker())
+
+@app.on_event("shutdown")
+async def stop_note_worker():
+    task = getattr(app.state, "note_worker", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
 # --- Root Endpoint ---
 @app.get("/", tags=["Root"])
 async def read_root():
@@ -95,4 +119,3 @@ async def get_documentation():
 @app.get("/redoc", include_in_schema=False, dependencies=[docs_dependency])
 async def get_redoc_documentation():
     return get_redoc_html(openapi_url="/openapi.json", title="redoc")
-
