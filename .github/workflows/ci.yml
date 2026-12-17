@@ -13,6 +13,12 @@ concurrency:
 permissions:
   contents: read
 
+# イメージのビルドは学内では host ネットワークで行う（docker-compose*.yml の build.network、既定は host）。
+# runner の Docker Compose が v5.1（v5.7.0 より前）になり、host のビルドに要る許可（network.host）を bake に渡さないため、
+# 「additional privileges requested」で止まる（v5.7.0 以上は自分で渡すので止まらない）。CI には学内プロキシが無く host にする理由も無いので、ふつうのネットワークでビルドする
+env:
+  BUILD_NETWORK: default
+
 jobs:
   # デプロイ・バックアップ系スクリプトの安全装置と、ドキュメントのリンク切れ
   scripts:

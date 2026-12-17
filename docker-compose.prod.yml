@@ -130,7 +130,7 @@ services:
   backup:
     build:
       context: ./backup
-      network: host
+      network: ${BUILD_NETWORK:-host}
     restart: unless-stopped
     depends_on:
       db:
