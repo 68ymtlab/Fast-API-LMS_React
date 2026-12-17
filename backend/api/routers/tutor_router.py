@@ -11,6 +11,7 @@ import os
 import re
 from datetime import datetime
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -785,10 +786,21 @@ async def tutor_source(uid: Optional[str] = Query(default=None, max_length=80), 
     return await _forward("GET", "/session/source" + (f"?{httpx.QueryParams(params)}" if params else ""), current_user)
 
 
+# 教科書の図のパス（images/ より下。「第10回/w10_08.png」）。区切りの「.」「..」・空、「?」「#」「%」「\\」・制御文字は断る。
+# path はデコード済みなので、「..%2F」「%3F」から tutor の別の窓口（/admin/…）にサービスのトークン付きで届かせない。
+_BOOK_IMG_RE = re.compile(r"^[^?#%\\\x00-\x1f\x7f]+\.(?:png|jpe?g|gif|svg)$", re.IGNORECASE)
+
+
+def _book_image_path_ok(path: str) -> bool:
+    return bool(_BOOK_IMG_RE.fullmatch(path)) and not any(seg in ("", ".", "..") for seg in path.split("/"))
+
+
 @tutor_router.get("/book-images/{path:path}")
 async def tutor_book_image(path: str, current_user: Users = Depends(get_current_active_user)):
     """教科書の図（tutor サービスがフォルダの外を読ませないように確かめる）。"""
-    url = f"{settings.TUTOR_SERVICE_URL.rstrip('/')}/session/book-images/{path}"
+    if not _book_image_path_ok(path):
+        raise HTTPException(status_code=404, detail="not found")
+    url = f"{settings.TUTOR_SERVICE_URL.rstrip('/')}/session/book-images/{quote(path, safe='/')}"
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             res = await client.get(url, headers=_headers(current_user))

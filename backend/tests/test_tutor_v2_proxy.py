@@ -106,6 +106,32 @@ class V2ProxyTests(unittest.TestCase):
         self.assertEqual(json.loads(self.seen[0].content)["payload"], {"level": "partial"})
         self.assertEqual(c.post("/tutor/event", json={"event": "Bad!"}).status_code, 422)
 
+    def test_book_image_is_relayed(self):
+        c = self._client(lambda r: httpx.Response(200, content=b"PNG", headers={"content-type": "image/png"}))
+        r = c.get("/tutor/book-images/%E7%AC%AC3%E5%9B%9E/fig_01.png")  # 画面は encodeURI したパスを送る
+        self.assertEqual((r.status_code, r.content), (200, b"PNG"))
+        self.assertEqual(self.seen[0].url.raw_path.decode(), "/session/book-images/%E7%AC%AC3%E5%9B%9E/fig_01.png")
+        self.assertEqual(self.seen[0].headers["x-student-id"], "5")
+
+    def test_book_image_path_cannot_reach_other_endpoints(self):
+        c = self._client(lambda r: httpx.Response(200, json={"turns": []}))
+        for bad in (
+            "..%2F..%2Fadmin%2Fexperiment_export%3Fstudent_ids%3D1,2",
+            "..%2Fadmin%2Fstats%3Fx%3D.png",
+            "%2E%2E%2F%2E%2E%2Fhealth%23.png",
+            "a/../../admin/settings.png",
+            "a/%2E/b.png",
+            "a//b.png",
+            "fig%3F.png",
+            "fig%2523.png",
+            "fig%5C..%5Cb.png",
+            "fig%0A.png",
+            "fig.txt",
+        ):
+            self.assertEqual(c.get(f"/tutor/book-images/{bad}").status_code, 404, bad)
+        self.assertEqual(self.seen, [])  # 形の違うパスは tutor に送らない
+        self.assertFalse(tutor_router._book_image_path_ok("fig.png\n"))  # 末尾の改行（クライアントが落とすので直接）
+
     def test_aux_figure_is_relayed_as_html(self):
         html = "<!doctype html><svg></svg><script>1</script>"
         c = self._client(lambda r: httpx.Response(200, text=html, headers={"content-type": "text/html; charset=utf-8"}))
