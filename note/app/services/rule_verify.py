@@ -11,6 +11,7 @@ import sympy as sp
 from .claim_verify import verify_claim
 from . import integral_check as ic
 from .safe_expr import det_limited, inv_limited, matrix_simplify_limited, simplify_limited
+from .safe_expr import budget_exhausted, current_budget, _spend
 from .math_check import (latex_to_expr, same_value, check_matrix, check_parity,
                          matrix_definitions, eval_matrix_expr, bare_matrix, last_number,
                          vector_definitions, eval_vector_expr, eval_step_value, last_vector,
@@ -379,7 +380,25 @@ _NOT_EQ = re.compile(r"\\(?:neq?|leq?|geq?)(?![A-Za-z])|[≠≦≧≤≥]|<=|>=|
 
 def _compare(a: str, b: str, defs: dict, mdefs: dict | None = None):
     """2つの部分が同じ値か。両側とも読めて、含む文字が同じものだけ比べる(名前と値は比べない)。
-    問題文に行列の定義があれば、|A| や A^{-1} も行列の値として比べる。"""
+    問題文に行列の定義があれば、|A| や A^{-1} も行列の値として比べる。
+    採点の計算時間の予算を使い切っていたら、比べずに判定不能(None)。
+    式や行列の読み取り(この場で行う分)にかかった時間も、予算から引く
+    (別プロセスの計算の分は run_limited が引くので、それ以外の時間だけ。行列を何十個も並べた行で、
+    予算を使い切っても読み取りだけが続き、採点が長引くのを防ぐ)"""
+    if budget_exhausted():
+        return None
+    budget = current_budget()
+    left0 = budget.left if budget is not None else 0.0
+    t0 = time.monotonic()
+    try:
+        return _compare_impl(a, b, defs, mdefs)
+    finally:
+        if budget is not None:
+            in_child = max(0.0, left0 - budget.left)
+            _spend(max(0.0, time.monotonic() - t0 - in_child))
+
+
+def _compare_impl(a: str, b: str, defs: dict, mdefs: dict | None = None):
     va, vb = eval_step_value(a, defs), eval_step_value(b, defs)
     if va is not None and vb is not None:
         return _same_val(va, vb)
@@ -539,8 +558,29 @@ def _claim_or_text_eval(p: dict, kind: str, defs: dict, mdefs: dict | None) -> d
     if r is None:
         r = verify_claim(p["text"], p.get("question_text") or "", prev)
     comment = {True: None, False: "この主張は、問題に当てはめると成り立ちません。確かめてみましょう。", None: None}[r]
-    return {**base, "is_correct": r, "verification_method": "rule" if r is not None else "undecided",
-            "comment": comment}
+    ev = {**base, "is_correct": r, "verification_method": "rule" if r is not None else "undecided",
+          "comment": comment}
+    if r is None:
+        # 「BA = (B)(A) = (展開式)」のように、新しい式の書き出しでも、その行の「=」の前後だけで値の流れを
+        # 確かめられる行は、直前の行とは比べずに、行の中だけで判定する(「=」ごとの行にも分ける)
+        try:
+            text = p["text"].strip().strip("$").strip()
+            chain = chain_results(text, defs, None, mdefs)
+            if len(chain) >= 2 and all(x["is_correct"] is not None for x in chain):
+                r = all(x["is_correct"] for x in chain)
+                ev["is_correct"] = r
+                ev["verification_method"] = "rule"
+                if r:
+                    ev["comment"] = None
+                else:
+                    bad = next(x for x in chain if x["is_correct"] is False)
+                    ev["comment"] = f"この行の{bad['eq']}つ目の「=」の前後で、値が一致しません。計算を確認してみましょう。"
+                ev["parts"] = chain
+                lead = not split_top(text, seps="=")[0].strip()
+                ev["rows"] = _rows_for_display(chain, lead, attribute_errors(chain, defs, mdefs))
+        except Exception:
+            pass
+    return ev
 
 
 _PLUS_C_END = re.compile(r"\+\s*C\s*$")
