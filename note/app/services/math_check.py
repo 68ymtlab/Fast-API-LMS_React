@@ -145,13 +145,17 @@ def same_value(a, b, trials=12) -> bool | None:
 # ---------- 行列(型B) ----------
 _PM = re.compile(r"\\begin\{pmatrix\}(.*?)\\end\{pmatrix\}", re.S)
 
+def _cell_expr(c: str):
+    """行列の1成分を式にする。成分の末尾の「,」「;」(展開式を「2·1+1·4, …」と書いたとき)は外す"""
+    return latex_to_expr(c.strip().rstrip(",;，、").strip())
+
 def parse_matrix(text: str):
     ms = list(_PM.finditer(text))
     if not ms: return None
     m = ms[-1]
     rows = []
     for row in [r for r in m.group(1).split("\\\\") if r.strip()]:
-        cells = [latex_to_expr(c) for c in row.split("&")]
+        cells = [_cell_expr(c) for c in row.split("&")]
         if any(c is None for c in cells): return None
         rows.append(cells)
     if not rows or len({len(r) for r in rows}) != 1: return None
@@ -430,7 +434,7 @@ _MAT_TRANS = standard_transformations + (split_symbols, implicit_multiplication,
 def _matrix_body(body: str):
     rows = []
     for row in [r for r in body.split("\\\\") if r.strip()]:
-        cells = [latex_to_expr(c) for c in row.split("&")]
+        cells = [_cell_expr(c) for c in row.split("&")]
         if any(c is None for c in cells): return None
         rows.append(cells)
     if not rows or len({len(r) for r in rows}) != 1: return None
