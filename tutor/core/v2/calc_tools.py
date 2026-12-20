@@ -1058,7 +1058,8 @@ def matrix_from_images(images, point=None) -> Tool:
     return Tool(answer=answer,
                 method="基本ベクトル $\\boldsymbol{e}_1, \\boldsymbol{e}_2, \\dots$ の像を、順に列として並べます。", steps=steps,
                 why="A に e_j を掛けると A の j 列目が取り出されるので、e_j の像がそのまま j 列目になります。",
-                check=check if ok else "", ok=ok)
+                check=check if ok else "", ok=ok,
+                extra={"answer_matrix": [[str(x) for x in A.row(i)] for i in range(A.rows)]})
 
 
 def matrix_from_point_images(points, images, point=None) -> Tool:
@@ -1091,7 +1092,8 @@ def matrix_from_point_images(points, images, point=None) -> Tool:
         ok = ok and (Q * c - y).is_zero_matrix
         answer += f" 点 $({', '.join(_l(v) for v in x)})$ は $({', '.join(_l(v) for v in y)})$ に移ります。"
         what += f"と、点 {list(point)} の像"
-    return Tool(answer=answer, extra={"what": what},
+    # answer_matrix：答え合わせで学生の行列と成分ごとに比べる相手（turn._matrix_diff_note）
+    return Tool(answer=answer, extra={"what": what, "answer_matrix": [[str(x) for x in A.row(i)] for i in range(A.rows)]},
                 method="元の点を列に並べた行列 $P$ と行き先を並べた行列 $Q$ で $AP = Q$ と書き、右から $P^{-1}$ を掛けて $A = QP^{-1}$ を求めます。",
                 steps=steps, why="1 次変換は Ap₁ = q₁、Ap₂ = q₂ を満たすので、まとめて A(p₁ p₂) = (q₁ q₂) と書けます。元の点が 1 次独立なら P は逆行列をもちます。",
                 check=("A に " + "、".join(f"{_vt(list(P.col(j)))} を掛けると {_vt(list(Q.col(j)))}" for j in range(P.cols)) + " になる") if ok else "",
@@ -2325,7 +2327,7 @@ def _system_parts(equations, unknowns=None):
 
     if isinstance(equations, str):
         equations = [e for e in re.split(r"[,、，;]", equations) if "=" in e]
-    exprs = [parse_equation(e) for e in equations]
+    exprs = [e if isinstance(e, sp.Basic) else parse_equation(e) for e in equations]  # 読み取り済みの式（左辺 − 右辺）もそのまま受ける
     syms = set().union(*(e.free_symbols for e in exprs)) if exprs else set()
     xs = _unknowns(syms, unknowns)
     if not exprs or not xs:

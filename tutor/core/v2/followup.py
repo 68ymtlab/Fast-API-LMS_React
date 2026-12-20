@@ -39,10 +39,18 @@ SYSTEM = (
     "- 前の説明について聞いている（「もっと簡単に」「なんで？」「さっきの ad−bc って？」）なら、その説明を求めた学生の発言を選ぶ。"
     "チューターの結果を使う質問（「その逆行列で」）なら、その結果を求めた学生の発言を選ぶ。\n"
     "- [0] の確かめの問題があり、最新の発言がその答え（「5 で合ってる？」「正則だと思うけど正しい？」など）なら、0 だけを選ぶ。\n"
-    'JSON だけを返す：{"use": [番号, ...]}'
+    "- act も選ぶ。最新の発言が、直前のチューターの説明の「出し方」だけを変えてほしい注文なら \"redo\"："
+    "別の例で・教科書以外の例で・具体的な数で見せて（kind \"example\"）、もっとわかりやすく・分からない・やさしく（kind \"simpler\"）、"
+    "もう一回・言い換えて（kind \"again\"）、もっと詳しく（kind \"detail\"）。"
+    "新しい行列・式・条件・数、理由（なぜ・どうして）、正誤の確認、ほかの話題や用語、別の方法・別の場合を求める発言は、"
+    "短くても \"ask\"（kind \"none\"）。迷ったら \"ask\"。\n"
+    'JSON だけを返す：{"use": [番号, ...], "act": "ask" か "redo", "kind": "none" / "example" / "simpler" / "again" / "detail"}'
 )
-SCHEMA = {"type": "object", "properties": {"use": {"type": "array", "items": {"type": "integer"}}}, "required": ["use"],
-          "additionalProperties": False}
+SCHEMA = {"type": "object", "properties": {"use": {"type": "array", "items": {"type": "integer"}},
+                                           "act": {"type": "string", "enum": ["ask", "redo"]},
+                                           "kind": {"type": "string", "enum": ["none", "example", "simpler", "again", "detail"]}},
+          "required": ["use"], "additionalProperties": False}
+REDO_KINDS = ("example", "simpler", "again", "detail")
 # つないだ質問の形：今の発言を先に置き（後ろの段の「最初の問い」「先頭の主張」が今の発言になるように：r21）、そのあとに前の発言
 SEP = "\n（この質問は、学生が前に送った次の発言の続き）\n"
 SEP_CQ = "\n（この質問は、チューターが出した次の確かめの問題への答え）\n"
@@ -84,6 +92,8 @@ def _listing(history: list[dict], check_q: str = "", turns: int = TURNS) -> tupl
     lines, items = [], []
     for h in rows:
         if h["role"] == "user":
+            if h.get("redo"):  # 直前の説明への注文（「もっとわかりやすく」）はつなぎ先にしない。話題の語が無い（会話 48）
+                continue
             said = _one(h.get("text"))
             if not said or said == "[matrix]" or _CHOICE_ID.fullmatch(said):  # 選択肢の id（more_detail、op:det …）
                 continue
@@ -115,6 +125,10 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
     user = f"前のやりとり:\n{listing}\n\n学生の最新の発言: {text.strip()}"
     data = llm.json("followup", SYSTEM, user, schema_name="v2_followup", schema=SCHEMA, max_tokens=200)
     raw = (data or {}).get("use") if isinstance(data, dict) else None
+    # 直前の説明の出し方だけを変える注文か（2026-12-18：「教科書の例以外で」「もっとわかりやすく」を新しい質問として検索し直し、
+    # 「教科書に無い」と同意を求めたり、話題が飛んだりした）。使うかどうかは turn が前の回答の材料の有無とあわせて決める
+    if isinstance(data, dict) and data.get("act") == "redo" and data.get("kind") in REDO_KINDS:
+        info["act"], info["redo_kind"] = "redo", data["kind"]
     use: list[int] = []
     for i in raw if isinstance(raw, list) else []:
         if isinstance(i, int) and not isinstance(i, bool) and (1 <= i <= len(items) or (i == 0 and check_q)) and i not in use:
@@ -124,8 +138,15 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         info["dropped"] = [x for x in raw if x not in use][:5]
     if not use:
         return None
-    if 0 in use and not _ANSWERISH.search(text):  # 確かめの問題の答えに見えない発言は、確かめの問題につながない（r22）
+    if 0 in use and not (_ANSWERISH.search(text) and not (_ASK_ANSWER.search(text) and not _HAS_VALUE.search(text))):
+        # 確かめの問題の答えに見えない発言は、確かめの問題につながない（r22）。値も主張も無く答えを求める発言（「で、答えは?」のような）は、
+        # 答えではなく答えを求める発言（2026-12-17 の実験の流し直しで、確かめの問題につないで、その別の問題の解を出した）。
+        # 前は値・主張の言葉が無いと全部外し、「一次独立かな」のような用語の答えもつながなかった（2026-12-19 Opus のレビュー）
         use = [i for i in use if i != 0]
+        if not use and items and _ASK_ANSWER.search(text) and len(text.strip()) <= 20:
+            # 答えだけを求める短い発言（「で、答えは?」のような）は、直前の学生の発言（解いてほしいと頼んだ問題）の続き
+            use = [len(items)]
+            info["ask_answer_to_last"] = True
         info["use"] = use
         if not use:
             return None
@@ -177,6 +198,9 @@ def rewrite(llm, text: str, history: list[dict], info: dict | None = None, check
         parts = kept
         if not parts:
             return None
+        if topic_switch(text, parts):
+            info["rejected"] = "topic_switch"
+            return None
     q = text.strip() + SEP + "\n".join(parts)
     if len(q) > MAX_OUT:
         info["rejected"] = "too_long"
@@ -189,6 +213,10 @@ _CALL = re.compile(r"^[^\n。]*ましょう。\s*")  # 「同じ手順で解い�
 _ANSWERISH = re.compile(r"合って|あって|正し|ですか|でしょうか|でいい|で大丈夫|でOK|かな|答えは|になった|になりました")
 _WORK = re.compile(r"(?:に|と)(?:なった|なりました)|(?:計算し|求め|解い|出し|やっ|かけ|掛け|変形し)(?:たら|てみたら|た結果|たところ)"
                    r"|(?:が|と)出た|が出ました|でした|だった")  # plan._DID と同じ範囲
+# 値か主張がある（確かめの問題への答えになりうる）：数・式・行列、「思う」「合ってる」「正しい」、はい・いいえ・正則など
+_HAS_VALUE = re.compile(r"[\d０-９√=＝\[]|思|合って|あって|正し|はい|いいえ|正則|存在|できる|できない|ない|ある")
+# 答えだけを求める発言（「で、答えは?」「答え教えて」）
+_ASK_ANSWER = re.compile(r"(答え|解)(は|って|を)?\s*(何|なに|教えて|ください|出して)?\s*[?？!！。…]*\s*$")
 _CLAIM = re.compile(r"思|合って|あって|正し|だよね|でいい|で大丈夫|でOK")
 # 「は v=」「は、v=」「: v=」「→ v=」のあとの中身は、学生の答え（「A=…、B=… のとき」の区切りは含めない）
 _ANSWER_SLOT = re.compile(r"(?:(?:は|が|って)\s*[、，,]?|[:：→]|で)\s*[A-Za-z](?:_?\w)?\s*=\s*$")
@@ -314,7 +342,51 @@ def _mask_redefined(part: str, later: list[str]) -> str:
     return out
 
 
-_LEAD = re.compile(r"^（(?:(?:前の)?「.*?」(?:の続き)?|確かめの問題への答え)として答えます）\s*", re.DOTALL)
+# 話題の語（つないだ前の発言と今の発言で比べる）。一次・1次・線形 の書き方の違いはそろえてから見る
+_TOPICS = ("行列式", "逆行列", "固有値", "固有ベクトル", "対角化", "階数", "ランク", "1次変換", "線形写像", "合成", "回転",
+           "連立1次方程式", "連立方程式", "掃き出し", "外積", "内積", "転置", "1次独立", "1次従属", "基底", "次元", "余因子",
+           "クラメル", "部分空間", "直交", "ベクトル空間", "LU分解", "ケーリー", "ジョルダン")
+# やり方・意味を一般的に聞く言い回し（「どうするんだっけ」「とは」「って何」）
+_GENERAL_ASK = re.compile(r"どう(?:やれば|やる|やって|すれば|する|いう)|やり方|求め方|方法|とは|って(?:何|なに|なん)|んだっけ|意味")
+
+
+def _topic_terms(text: str) -> set[str]:
+    t = re.sub(r"[一１]次", "1次", re.sub(r"\s+", "", text or ""))
+    t = t.replace("線形変換", "1次変換").replace("線型", "線形").replace("ランク", "階数")
+    return {w for w in _TOPICS if w in t}
+
+
+# 同じ話のまとまり（どれかを共有すれば話題は変わっていない）。Opus のレビュー：「A の固有値を求めて」→「固有ベクトルの
+# 求め方は？」、「行列式を計算して」→「逆行列の求め方は？」を別の話題として切り離した
+_FAMILIES = (
+    {"行列式", "逆行列", "余因子", "クラメル"},
+    {"固有値", "固有ベクトル", "対角化", "ケーリー", "ジョルダン"},
+    {"連立1次方程式", "連立方程式", "掃き出し", "階数", "逆行列", "LU分解", "クラメル"},
+    {"1次変換", "線形写像", "合成", "回転"},
+    {"外積", "内積", "直交"},
+    {"1次独立", "1次従属", "基底", "次元", "部分空間", "ベクトル空間", "階数"},
+)
+
+
+def _families(terms: set[str]) -> set[int]:
+    return {i for i, f in enumerate(_FAMILIES) if terms & f} | {f"w:{w}" for w in terms if not any(w in f for f in _FAMILIES)}
+
+
+def topic_switch(text: str, parts: list[str]) -> bool:
+    """今の発言が、つなぐ前の発言に無い話題の語を持ち、やり方・意味を一般的に聞いていて、前を指す言葉（それ・その・じゃあ…）が
+    無ければ、新しい話題の質問としてつながない。
+    2026-12-17 の実験：連立方程式を解いたあとに、1 次変換の合成のやり方を一般的に聞いた発言を前の連立方程式に
+    つなぎ、合成変換の説明に、関係のない連立方程式の計算の手順が付いた。「固有値は？」のように一般的に聞く言い回しが無い
+    短い問い（前の行列についての問い）はつなぐ。"""
+    mine = _topic_terms(text)
+    if not mine or _MARK.search((text or "").strip()) or not _GENERAL_ASK.search(text or ""):
+        return False
+    theirs = set().union(*(_topic_terms(p) for p in parts)) if parts else set()
+    return not (mine & theirs) and not (_families(mine) & _families(theirs))
+
+
+_LEAD = re.compile(r"^（(?:(?:(?:前の)?「.*?」(?:の続き)?|確かめの問題への答え)として答えます|前の「.*?」の説明(?:を、|への、)[^）\n]*)）\s*",
+                   re.DOTALL)
 
 
 def strip_lead(text: str) -> str:

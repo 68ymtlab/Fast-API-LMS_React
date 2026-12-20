@@ -43,8 +43,9 @@ POLICY: dict[tuple[str, str | None], tuple[str, str, str]] = {
     ),
     ("solve", None): (
         "拡大係数行列 $(A \\mid \\boldsymbol{b})$ を、掃き出し法で簡約化します。",
-        "行基本変形は、式どうしを足したり定数倍したりすることと同じなので、解は変わりません。"
-        "左下を 0 にしていくと、下の式から順に未知数が決まります。",
+        # 「左下を 0 にしていくと、下の式から順に未知数が決まる」は外した：手順は左下だけでなく上も 0 にする（簡約化）ので
+        # 手順と合わず、解が無数のときは未知数が決まらない（astra6.3 の見直し、会話 h5・a6）
+        "行基本変形は、式どうしを足したり定数倍したりすることと同じなので、解は変わりません。",
         "",
     ),
     ("solve", "cramer"): (
@@ -55,6 +56,11 @@ POLICY: dict[tuple[str, str | None], tuple[str, str, str]] = {
     ("solve", "inverse_method"): (
         "係数行列 $A$ の逆行列を求め、$\\boldsymbol{x} = A^{-1}\\boldsymbol{b}$ で解きます。",
         "$A\\boldsymbol{x} = \\boldsymbol{b}$ の両辺に左から $A^{-1}$ を掛けると、$A^{-1}A = E$ なので $\\boldsymbol{x} = A^{-1}\\boldsymbol{b}$ になります（$|A| \\neq 0$ のときだけ使えます）。",
+        "",
+    ),
+    ("inverse", "formula"): (
+        "2 次の公式 $A^{-1} = \\frac{1}{ad-bc}\\begin{pmatrix}d&-b\\\\-c&a\\end{pmatrix}$ で求めます（$ad-bc \\neq 0$ のときだけ使えます）。",
+        "",
         "",
     ),
     ("inverse", "cofactor"): (

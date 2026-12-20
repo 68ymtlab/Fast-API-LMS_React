@@ -219,6 +219,12 @@ def _has_own_numbers(question: str) -> bool:
 
 
 # 「x=y=0 以外に解がない」は解が1つの話（「解がない」で解なしの図を出していた：hv60 の i134）
+# 解が無数・解なしをはっきり書いた質問（その図は出してよい）
+_MANY_OR_NONE = re.compile(r"0\s*[=＝]\s*0|無数|無限|重な|解(なし|が?ない|が無い)|平行")
+# 未知数に値を置く・自由変数・一般解の話
+_FREE_VAR = re.compile(r"自由変数|任意|パラメータ|媒介変数|一般解|とお(く|いて|いた)|と置|に(して|おいて|置いて)(も)?(いい|よい|良い|大丈夫)|"
+                       # 「z = t」のように未知数を媒介変数で置く書き方だけ（「Ax=b」の x=b は当てない：Opus のレビュー）
+                       r"[w-zｗ-ｚ]\s*[=＝]\s*[c-ks-uｃ-ｋｓ-ｕ](?![a-zａ-ｚ])")
 _ONLY_SOL = re.compile(r"以外(に|の)解(が|は)?(ない|無い|存在しない|をもたない|を持たない)")
 
 
@@ -257,7 +263,11 @@ def select(question: str, results: list[dict] | None, ex: dict | None = None,
     topic = _topic(question, results)
     if not topic or f"T:{topic}" in hidden:
         return None
+    if topic == "solve" and _FREE_VAR.search(question or "") and not _MANY_OR_NONE.search(question or ""):
+        return None  # 自由変数の話：例の行列があっても、解が 1 つの例の図は回答（解は無数）と食い違う
     plan = _from_example(topic, ex)
+    if plan is None and ex is not None:
+        return None  # 計算の例があるのに、その行列で描けない：別の行列の図を並べると、例と図が混ざる
     if plan is None and ex is None:
         plan = _own_example(topic, question)
         if plan is None and _has_own_numbers(question):
@@ -279,8 +289,11 @@ def select(question: str, results: list[dict] | None, ex: dict | None = None,
             # 学生の言葉（「解なしだよね？」）より、式の形（0 = 0）と「〜以外に解がない」を先に見る
             key = ("solve_inf" if re.search(r"0\s*[=＝]\s*0|無数|無限|重な", q) else
                    "solve" if _ONLY_SOL.search(q) else
-                   "solve_none" if re.search(r"解(なし|が?ない|が無い)|平行", q) else "solve")
-            plan = solve_plan(*DEFAULTS[key])
+                   "solve_none" if re.search(r"解(なし|が?ない|が無い)|平行", q) else
+                   None if _FREE_VAR.search(q) else "solve")
+            # 未知数に値を置く・自由変数の話（自由変数に好きな数を入れてよいか、など）は、解が無数にあるかを質問から決められない。
+            # 2026-12-17 の実験で、この質問に「交点がただ 1 つの解」の例の図を付け、回答（解は無数）と食い違った。図は付けない
+            plan = solve_plan(*DEFAULTS[key]) if key else None
     if plan and _is_exercise(plan):  # 演習の行列の図は出さない（固有値などが見えてしまう）
         plan = None
     if plan:

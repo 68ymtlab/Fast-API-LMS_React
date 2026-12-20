@@ -533,6 +533,11 @@ def looks_like_answer(cq: dict, text: str) -> bool:
     has_answer = re.search(r"[=＝]\s*[-−]?\s*[\d√(（\[]", t)  # 「det B = -1」は答え
     if detect_operations(t) and not has_answer:  # 「4x4の行列式」のように操作の名前がある文は新しい質問
         return False
+    if (detect_operations(t) and re.search(r"(?<![A-Za-z])[A-Z]\s*[=＝]\s*\[\s*\[", t)
+            and re.search(r"(?:は|を|って|の)\s*[、。…!！]*\s*$", t) and not re.search(r"になり|になっ|でした|です|出た|求まっ|答え", t)):
+        # 「A = [[…]]、の逆行列は」の形：名前を付けた行列と操作の名前は、新しい問題（2026-12-17 の実験の流し直しで、
+        # 確かめの問題の答えとして採点し「値の個数が違います」と返した）
+        return False
     if cq["gold"]["type"] == "yesno":
         # はい／いいえは、文の頭で答えているか、ごく短いときだけ答えとみなす
         if _yesno_leading(t) is None and len(_norm(t)) > 12:

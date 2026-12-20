@@ -319,7 +319,21 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
             checks=[Check(method="A·A^{-1}=E", ok=ok, detail="A と求めた逆行列の積が単位行列 E になる" if ok else "積が E にならない")],
             structured={"inverse": str_mat(inv), "det": fmt(d), "method": "cofactor"})
     if n == 2 and p.method_hint == "formula":
-        formula_step()
+        # 公式で、と指定されたとき：公式の手順を段に分けて出し、掃き出しは続けない（前は公式の 1 段で答えまで出したあと、
+        # 掃き出しの手順も続けた。ヒントで 1 段ずつ出すと、最初の段で答えが見えた：2026-12-18）
+        a, b = A[0]
+        c, dd = A[1]
+        _, txt = det2_text(A)
+        rec.add("ad − bc を計算する（0 でないので逆行列がある）", [f"ad − bc = {txt}"], before=A, value=fmt(d))
+        rec.add("a と d を入れかえ、b と c の符号を変える：(d, −b ; −c, a)", after=[[dd, -b], [-c, a]])
+        inv = [[simp(dd / d), simp(-b / d)], [simp(-c / d), simp(a / d)]]
+        rec.add(f"1/(ad − bc) = 1/{paren(d)} を掛ける", after=inv)
+        ok = _mat_eq(sp.Matrix(A) * sp.Matrix(inv), sp.eye(n))
+        return CalcResult(
+            operation="inverse", answer=f"{name}⁻¹ = {disp_mat(inv)}（|{name}| = {disp(d)}）",
+            answer_latex=rf"{name}^{{-1}} = {latex_mat(inv)}", steps=rec.steps,
+            checks=[Check(method="A·A^{-1}=E", ok=ok, detail="A と求めた逆行列の積が単位行列 E になる" if ok else "積が E にならない")],
+            structured={"inverse": str_mat(inv), "det": fmt(d), "method": "formula"})
     rec.add("(A | E) をつくる", before=A, after=aug)
     R, _ = gauss_jordan(aug, n, rec)
     inv = [r[n:] for r in R]

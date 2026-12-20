@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+os.environ.setdefault("TUTOR_ASK_REVEAL", "0")  # 計算の答えをすぐ出す前の流れを確かめる（答えの前の確認は専用のテスト）
 import sys
 import unittest
 from pathlib import Path

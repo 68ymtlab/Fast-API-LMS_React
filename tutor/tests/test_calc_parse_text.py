@@ -1,6 +1,8 @@
 """calc.parse_text: LLM を使わない行列・操作の読み取りのテスト（ネットワーク不要）。"""
 from __future__ import annotations
 
+import os
+os.environ.setdefault("TUTOR_ASK_REVEAL", "0")  # 計算の答えをすぐ出す前の流れを確かめる（答えの前の確認は専用のテスト）
 import sys
 import unittest
 from pathlib import Path

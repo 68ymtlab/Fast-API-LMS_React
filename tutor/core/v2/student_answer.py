@@ -101,8 +101,9 @@ def _infinite_solution(tool):
     return res, st
 
 
-def partial_solution_note(question: str, tools: list) -> str:
-    """学生の答えが解の 1 つだけのときの 1 文（答えのモデルへの材料）。決められなければ ""。"""
+def partial_solution_note(question: str, tools: list, general: bool = True) -> str:
+    """学生の答えが解の 1 つだけのときの 1 文（答えのモデルへの材料）。決められなければ ""。
+    general=False：一般解そのものは書かない（答えを預けている学生の答え合わせ：turn._check_facts）。"""
     q = question or ""
     if not (_ASKS_ANSWER.search(q) or (_ASKS_RIGHT.search(q) and _SOLVED.search(q))):
         return ""
@@ -128,8 +129,12 @@ def partial_solution_note(question: str, tools: list) -> str:
             continue   # 方程式を満たさない（ふつうの誤答）・一意に決まらない
         at = "、".join(f"{p} = {sp.sstr(found[0][p])}" for p in params if p in found[0])
         shown = ", ".join(f"{n} = {sp.sstr(vals[n])}" for n in names)
-        general = str(getattr(res, "answer", "") or "").replace("解は無数にあります：", "")
+        if not general:
+            return (f"学生の答えの確かめ（学生が書いた値を、システムが計算した一般解と照らし合わせた）：学生の答え {shown} は、"
+                    "すべての式を満たす解の 1 つ。しかしこの連立方程式の解は無数にあり、答えは文字（任意の数）を含む一般解で書く。"
+                    "解の 1 つだけでは、この問題の答えとしては不完全。")
+        sol_md = str(getattr(res, "answer", "") or "").replace("解は無数にあります：", "")
         return (f"学生の答えの確かめ（学生が書いた値を、システムが計算した一般解と照らし合わせた）：学生の答え {shown} は、"
-                f"すべての式を満たす解の 1 つ（{at} のとき）。しかしこの連立方程式の解は無数にあり、答えは一般解 {general}。"
+                f"すべての式を満たす解の 1 つ（{at} のとき）。しかしこの連立方程式の解は無数にあり、答えは一般解 {sol_md}。"
                 "解の 1 つだけでは、この問題の答えとしては不完全。")
     return ""
