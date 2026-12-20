@@ -11,6 +11,7 @@ import { useState } from "react";
 import {
 	type AnswerSection,
 	type AnswerSegment,
+	bookExamplePlace,
 	bookMd,
 	bookSummary,
 	CONFIRM_MATRIX_DEFAULT,
@@ -62,7 +63,7 @@ function InlineMd({
 
 function Md({ text }: { text: string }) {
 	return (
-		<div className="prose prose-sm max-w-none dark:prose-invert">
+		<div className="tv2-md prose prose-sm max-w-none dark:prose-invert">
 			<SafeMathJax text={protectMath(text)} />
 		</div>
 	);
@@ -112,15 +113,19 @@ function BookSection({
 	figures,
 	turnId,
 	defaultOpen,
+	label,
+	raw,
 }: {
 	md: string;
 	figures?: V2Figure[];
 	turnId?: number | null;
 	defaultOpen: boolean;
+	label?: string; // 指定があれば見出しをこれにする（教科書の例の原文）
+	raw?: boolean; // 教科書の原文の直し（bookMd）をかけない（システムの計算の手順：行列の \\ が崩れる）
 }) {
 	const [open, setOpen] = useState(defaultOpen);
 	const { first, more } = bookSummary(md);
-	const body = bookMd(md.replace(/^>[ \t]?/gm, "")); // 引用の印は外し、枠で示す
+	const body = raw ? md : bookMd(md.replace(/^>[ \t]?/gm, "")); // 引用の印は外し、枠で示す
 	return (
 		<div className="tv2-book">
 			<button
@@ -135,8 +140,8 @@ function BookSection({
 				/>
 				<BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
 				<span className="min-w-0">
-					教科書の原文
-					{first ? `（${first}${more ? ` ほか ${more} か所` : ""}）` : ""}
+					{label ??
+						`教科書の原文${first ? `（${first}${more ? ` ほか ${more} か所` : ""}）` : ""}`}
 				</span>
 			</button>
 			{open ? (
@@ -185,6 +190,53 @@ function AnswerBody({
 							<SectionLabel>
 								システムの計算（数はシステムが計算して確かめた）
 							</SectionLabel>
+							<MdWithFigures md={x.md} figures={figures} turnId={turnId} />
+						</div>
+					);
+				if (x.kind === "bookExample")
+					return (
+						<div key={key} className="tv2-example">
+							<SectionLabel>教科書の例（教科書の文のまま）</SectionLabel>
+							<div className="tv2-example-book">
+								<MdWithFigures
+									md={bookMd(x.md.replace(/^>[ \t]?/gm, ""))}
+									figures={figures}
+									turnId={turnId}
+								/>
+							</div>
+						</div>
+					);
+				if (x.kind === "bookExampleSource") {
+					// 説明の中で使った教科書の例の原文：説明だけで読めるので閉じておき、確かめたいときに開く
+					const place = bookExamplePlace(x.md);
+					return (
+						<BookSection
+							key={key}
+							md={x.md}
+							figures={figures}
+							turnId={turnId}
+							defaultOpen={false}
+							label={`説明で使った教科書の例の原文${place ? `（${place}）` : ""}`}
+						/>
+					);
+				}
+				if (x.kind === "calcExampleSteps")
+					// 説明の中でたどったシステムの計算の例の手順：数はシステムが計算して確かめたもの。閉じておき、確かめたいときに開く
+					return (
+						<BookSection
+							key={key}
+							md={x.md}
+							figures={figures}
+							turnId={turnId}
+							defaultOpen={false}
+							raw
+							label="説明で使った例の計算の手順（数はシステムが計算して確かめた）"
+						/>
+					);
+				if (x.kind === "calcExample")
+					return (
+						<div key={key} className="tv2-calc">
+							<SectionLabel>例（数はシステムが計算して確かめた）</SectionLabel>
 							<MdWithFigures md={x.md} figures={figures} turnId={turnId} />
 						</div>
 					);

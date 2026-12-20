@@ -265,6 +265,22 @@
 	max-width: 100%;
 }
 
+/* 回答の段落の間を空ける。prose の余白（typography プラグイン）は入っていないので、空行で分けた段落が
+   1 行の改行にしか見えなかった（2026-12-17 の実験のあとの見直し：説明を段落に分けても詰まって見えた）。
+   教科書の原文・教科書の例は、原文の行ごとに段落になっているので狭くする */
+.tv2-md p {
+	margin: 0;
+}
+.tv2-md p + p,
+.tv2-md p + mjx-container,
+.tv2-md mjx-container + p {
+	margin-top: 0.8em;
+}
+.tv2-book-body .tv2-md p + p,
+.tv2-example-book .tv2-md p + p {
+	margin-top: 0.35em;
+}
+
 /* 回答の出どころごとの見た目（AI の説明・システムの計算・システムの図・教科書の原文） */
 .tv2-calc,
 .tv2-sysfig {
@@ -352,6 +368,26 @@
 }
 .tv2-aux .tv2-fig-hide {
 	color: var(--muted-foreground, #7a7a82);
+}
+/* 教科書の例：教科書の原文と同じ紙の色の枠で、最初から開いて出す */
+.tv2-example {
+	margin: 12px 0;
+}
+.tv2-example-book {
+	padding: 4px 14px 8px;
+	border: 1px solid #ddd5c4;
+	border-radius: 10px;
+	background: #fbf9f4;
+	color: #26241f;
+	font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif;
+}
+.tv2-example-book .prose {
+	color: #26241f;
+}
+.tv2-example-book .prose strong {
+	font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+	font-size: 12.5px;
+	color: #5c5546;
 }
 /* 教科書の原文は紙の色の枠（明るい地に固定。教科書の図と同じく、暗い表示でも白地で読む） */
 .tv2-book {
