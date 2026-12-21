@@ -117,6 +117,8 @@ class Step(BaseModel):
     after: Matrix | None = None              # この段の後の行列
     value: str | None = None                 # この段で出る値（行列式の積、固有多項式など）
     latex: str | None = None                 # 表示用の LaTeX（任意）
+    detail: list[dict] | None = None         # 段の中の小さな段 [{text, expr, value}]（成分ごとの式。expr・value は LaTeX）
+    answer: bool = False                     # この段の結果が答え（の一部）。ヒントはこの段の手前で止める（固有値の段など）
 
 
 class Check(BaseModel):

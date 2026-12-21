@@ -128,7 +128,10 @@ class HintLimitTest(unittest.TestCase):
 
     def test_det_keeps_the_old_rule(self):
         t = CT.matrix_op("det", A=[["2", "1", "0"], ["1", "3", "1"], ["0", "1", "2"]])
-        self.assertEqual(hint_limit(t.steps), len(t.steps) - 1)
+        # 2 次の行列式の段（前に出した数を掛ける前の値）で止める（2026-12-21：その値が見えると、あとは掛けるだけだった）
+        at = next(i for i, s in enumerate(t.steps) if s.get("answer"))
+        self.assertTrue(t.steps[at]["label"].startswith("2次の行列式"))
+        self.assertEqual(hint_limit(t.steps), at)
 
     def test_empty(self):
         self.assertEqual(hint_limit([]), 0)

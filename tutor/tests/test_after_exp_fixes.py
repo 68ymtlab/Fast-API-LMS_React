@@ -245,6 +245,8 @@ class CheckQuestionJoinTest(unittest.TestCase):
         from v2 import check_question as CQ
         cq = {"gold": {"type": "matrix", "value": [["1", "2"], ["3", "4"]]}}
         self.assertFalse(CQ.looks_like_answer(cq, "A = [[3,5],[1,2]]、の逆行列は"))
+        self.assertFalse(CQ.looks_like_answer(cq, "P = [[3,1],[1,4]], Q = [[2,0],[5,1]] のとき PQ を求めて"))  # 新しい問題
+        self.assertFalse(CQ.looks_like_answer(cq, "[[2,7],[1,3]] の逆行列を計算して"))
 
 
 if __name__ == "__main__":

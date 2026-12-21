@@ -58,7 +58,7 @@ class Recorder:
     steps: list[Step] = field(default_factory=list)
     assumptions: list = field(default_factory=list)   # 0 でないと仮定した式（文字を含むとき）
 
-    def add(self, label: str, ops=None, before=None, after=None, value=None, latex=None) -> Step:
+    def add(self, label: str, ops=None, before=None, after=None, value=None, latex=None, detail=None, answer=False) -> Step:
         st = Step(
             id=f"S{len(self.steps) + 1}",
             label=label,
@@ -67,6 +67,8 @@ class Recorder:
             after=str_mat(after) if after is not None else None,
             value=value,
             latex=latex,
+            detail=detail or None,
+            answer=bool(answer),
         )
         self.steps.append(st)
         return st
@@ -134,7 +136,10 @@ def gauss_jordan(M, ncols: int, rec: Recorder | None, *, record: bool = True):
             before = copy_m(M)
             M[r], M[p] = M[p], M[r]
             if rec_on:
-                rec.add(f"({r + 1},{k + 1}) 成分が0なので {r + 1}行と{p + 1}行を入れかえる（Ⅲ）",
+                # 文字を含む成分（k など）は 0 とは限らないので「0なので」と書かない（astra6.3 のレビュー）
+                why = ("が0なので" if zero_status(before[r][k]) == "zero"
+                       else f"は文字を含むので、0 でないと分かっている {p + 1}行の成分を使うため")
+                rec.add(f"({r + 1},{k + 1}) 成分{why} {r + 1}行と{p + 1}行を入れかえる（Ⅲ）",
                         [f"{r + 1}行 ↔ {p + 1}行"], before, M)
         piv = simp(M[r][k])
         if simp(piv - 1) != 0:
@@ -226,7 +231,9 @@ def det_row_reduction(M, rec: Recorder):
             M[k], M[p] = M[p], M[k]
             sign = -sign
             swaps += 1
-            rec.add(f"({k + 1},{k + 1}) 成分が0なので {k + 1}行と{p + 1}行を入れかえる（Ⅲ）。行列式の符号が変わる",
+            why = ("が0なので" if zero_status(before[k][k]) == "zero"
+                   else f"は文字を含むので、0 でないと分かっている {p + 1}行の成分を使うため")
+            rec.add(f"({k + 1},{k + 1}) 成分{why} {k + 1}行と{p + 1}行を入れかえる（Ⅲ）。行列式の符号が変わる",
                     [f"{k + 1}行 ↔ {p + 1}行"], before, M)
         targets = [i for i in range(k + 1, n) if not is_zero(M[i][k])]
         if targets:
@@ -405,7 +412,9 @@ def det_textbook(M, rec: Recorder | None, name: str = "A"):
                 add("1次の行列式は成分そのもの", before=cur, value=fmt(d))
             else:
                 d, txt = det2_text(cur)
-                add("2次の行列式 ad − bc を計算する", [txt], before=cur, value=fmt(d), latex=sp.latex(d))
+                # 前に数を出してあるときも、この値に掛けるだけで答えになるので答えの段（ヒントで 2 次の行列式の値が見えて、
+                # 最後の掛け算だけを伏せていた：2026-12-21 の手元の確認）
+                add("2次の行列式 ad − bc を計算する", [txt], before=cur, value=fmt(d), latex=sp.latex(d), answer=True)
             value = simp(F * d)
             if F != 1:
                 add("前に出した数を掛ける", [f"{paren(F)} × {paren(d)} = {disp(value)}"], value=fmt(value),

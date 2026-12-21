@@ -66,7 +66,8 @@ class ExerciseHintTests(unittest.TestCase):
         # 次のヒントで 1 段ずつ増えるが、最後の段は出さない
         for _ in range(n_steps + 2):
             resp, st = handle_turn(st, {"choice_id": "next_hint"}, deps(self.llm))
-        self.assertEqual(len(resp["steps"]), n_steps - 1)
+        self.assertLessEqual(len(resp["steps"]), n_steps - 1)  # 2 次の行列式の値の段も出さない（2026-12-21）
+        self.assertGreaterEqual(len(resp["steps"]), 2)
         self.assertEqual(resp["chips"], [])
         # 「解き方を見る」でも答えは出ない
         resp, st = handle_turn(st, {"choice_id": "show_solution"}, deps(self.llm))

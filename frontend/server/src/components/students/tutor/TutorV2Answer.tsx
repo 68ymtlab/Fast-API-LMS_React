@@ -31,6 +31,7 @@ import {
 	type V2Matrix,
 	type V2Option,
 	type V2Step,
+	type V2StepDetail,
 } from "@/lib/tutor/v2";
 import { SafeMathJax } from "./SafeMathJax";
 import { AuxFigure, V2FigureView } from "./TutorFigure";
@@ -279,7 +280,14 @@ export function TutorPartialAnswer({
 	);
 }
 
-function StepsBlock({ steps }: { steps: V2Step[] }) {
+// onHelp：段ごとの「この段を教えて」（いちばん新しい回答のときだけ渡す）
+function StepsBlock({
+	steps,
+	onHelp,
+}: {
+	steps: V2Step[];
+	onHelp?: (i: number) => void;
+}) {
 	const folded = steps.length > STEPS_FOLD;
 	const [collapsed, setCollapsed] = useState(folded);
 	return (
@@ -298,15 +306,32 @@ function StepsBlock({ steps }: { steps: V2Step[] }) {
 			</div>
 			<ol className="space-y-1.5">
 				{steps.map((s, i) => (
-					<li key={s.id ?? i} className="relative pl-8">
+					// 段の id は空のことがある（""）。?? では番号に替わらず、2 段以上で key が重なった（Next.js の警告）
+					<li key={s.id || `step-${i}`} className="relative pl-8">
 						<span className="absolute top-1 left-0 flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-[11px] font-bold text-primary">
 							{i + 1}
 						</span>
-						<div className="font-semibold">
-							<InlineMd text={s.label || s.id || ""} />
+						<div className="flex flex-wrap items-baseline gap-x-2">
+							<span className="font-semibold">
+								<InlineMd text={s.label || s.id || ""} />
+							</span>
+							{onHelp ? (
+								<button
+									type="button"
+									className="text-xs text-muted-foreground underline-offset-2 hover:text-primary hover:underline"
+									onClick={() => onHelp(i)}
+								>
+									この段を教えて
+								</button>
+							) : null}
 						</div>
 						{collapsed ? null : (
 							<div>
+								{s.hidden ? (
+									<div className="text-[13px] text-muted-foreground">
+										値は伏せています。下の式を計算してみてください。
+									</div>
+								) : null}
 								{s.ops?.length ? (
 									<div className="flex flex-wrap gap-1.5 text-[13px] text-muted-foreground">
 										{s.ops.map((o, j) => (
@@ -320,11 +345,50 @@ function StepsBlock({ steps }: { steps: V2Step[] }) {
 									</div>
 								) : null}
 								{s.after_latex ? <DisplayMath latex={s.after_latex} /> : null}
+								{s.detail?.length ? (
+									<StepDetail detail={s.detail} open={!!s.hidden} />
+								) : null}
 							</div>
 						)}
 					</li>
 				))}
 			</ol>
+		</div>
+	);
+}
+
+// 段の中の小さな段（成分ごとの式、公式の当てはめ）。ふだんは閉じておき「細かく見る」で開く。ヒントで値を伏せた段は開いて出す
+function StepDetail({
+	detail,
+	open,
+}: {
+	detail: V2StepDetail[];
+	open: boolean;
+}) {
+	const [shown, setShown] = useState(open);
+	return (
+		<div className="mt-1">
+			<button
+				type="button"
+				className="text-xs text-primary hover:underline"
+				onClick={() => setShown((v) => !v)}
+			>
+				{shown ? "細かい計算を閉じる" : `細かく見る（${detail.length}つ）`}
+			</button>
+			{shown ? (
+				<ul className="mt-1 space-y-2.5 border-l-2 border-primary/20 pl-3">
+					{detail.map((d, j) => (
+						<li key={`${j}-${d.text ?? ""}`} className="text-[13px] leading-6">
+							{d.text ? <InlineMd text={d.text} /> : null}
+							{d.expr ? (
+								<DisplayMath
+									latex={d.value ? `${d.expr} = ${d.value}` : d.expr}
+								/>
+							) : null}
+						</li>
+					))}
+				</ul>
+			) : null}
 		</div>
 	);
 }
@@ -388,8 +452,10 @@ function CheckQuestionBox({
 				: "答え";
 	return (
 		<div className="my-3 rounded-lg border bg-muted/20 px-3 py-2">
-			<div className="text-[11px] text-muted-foreground">確認問題</div>
-			<Md text={cq.text_md ?? ""} />
+			<div className="text-[11px] text-muted-foreground">
+				{cq.title || "確認問題"}
+			</div>
+			{cq.text_md ? <Md text={cq.text_md} /> : null}
 			{!enabled ? null : fmt === "yes_no" ? (
 				<div className="mt-2 flex gap-2">
 					{["はい", "いいえ"].map((v) => (
@@ -543,18 +609,24 @@ export function TutorV2Answer({
 			</div>
 		) : null;
 		const { before, after } = splitAtStepsMark(md);
+		const onHelp = live
+			? (i: number) => {
+					logTutorEvent("step_help", { step: i }, turnId);
+					onSend({ choice_id: `step_help:${i}` }, `${i + 1} 段目を教えて`);
+				}
+			: undefined;
 		body =
 			steps.length && after !== null ? (
 				<>
 					<AnswerBody md={before} figures={figures} turnId={turnId} />
-					<StepsBlock steps={steps} />
+					<StepsBlock steps={steps} onHelp={onHelp} />
 					{extraFigs}
 					<AnswerBody md={after} figures={figures} turnId={turnId} />
 				</>
 			) : (
 				<>
 					<AnswerBody md={md} figures={figures} turnId={turnId} />
-					{steps.length ? <StepsBlock steps={steps} /> : null}
+					{steps.length ? <StepsBlock steps={steps} onHelp={onHelp} /> : null}
 					{extraFigs}
 				</>
 			);
@@ -589,9 +661,9 @@ export function TutorV2Answer({
 				</p>
 			) : null}
 			{v2.notice ? (
-				<p className="mb-2 text-[13px] leading-6 text-amber-800 dark:text-amber-300">
+				<div className="mb-2 text-[13px] leading-6 text-amber-800 dark:text-amber-300">
 					<InlineMd text={v2.notice} />
-				</p>
+				</div>
 			) : null}
 
 			{body}

@@ -616,16 +616,27 @@ def numeric_structures(text: str, allowed: set | None = None) -> list[str]:
 
 def fallback_block(ex: dict) -> str:
     """説明の最後に付ける計算の例（計算エンジンの問題・手順・答え・検算をそのまま並べる。数はすべてコード）。"""
-    return "**計算の例**（数はシステムが計算）\n\n" + G.deterministic_calc_text(ex["problem"], ex["result"])
+    return "**計算の例**（数はシステムが計算）\n\n" + calc_text(ex)
 
 
 HEAD_EXAMPLE = "**計算の例**"
 HEAD_STEPS = "**計算の例の手順**"  # 例をたどる段を説明に入れたとき（画面は閉じた欄で出す）
 
 
+_EX_NAMES = {"A": "X", "B": "Y", "C": "Z"}
+
+
 def calc_text(ex: dict) -> str:
-    """計算の例の本文（問題・手順・答え・検算。数はすべてコード）。"""
-    return G.deterministic_calc_text(ex["problem"], ex["result"])
+    """計算の例の本文（問題・手順・答え・検算。数はすべてコード）。例の行列は質問の行列と別の名前（X, Y, Z）にして、
+    別の行列だと書く。質問と同じ A と呼んでいて、質問の行列（階数 2）を計算して階数 3 と間違えたように見えた
+    （2026-12-21 の手元の確認）。"""
+    t = G.deterministic_calc_text(ex["problem"], ex["result"])
+    p = ex["problem"]
+    names = set((p.get("matrices") if isinstance(p, dict) else getattr(p, "matrices", None)) or {})
+    for a, x in _EX_NAMES.items():
+        if a in names:
+            t = re.sub(rf"(?<![A-Za-z\\]){a}(?![A-Za-z])", x, t)
+    return "質問の行列とは別の、やり方を見るための行列です。\n\n" + t
 
 
 def qa_block(ex: dict, head: str = HEAD_EXAMPLE) -> str:

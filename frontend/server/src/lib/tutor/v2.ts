@@ -14,11 +14,17 @@ export type V2Kind =
 
 export type V2Option = { id: string; label: string };
 
+// 段の中の小さな段（成分ごとの式など）。value が空なら式だけ（ヒントで値を伏せたとき）
+export type V2StepDetail = { text?: string; expr?: string; value?: string };
+
 export type V2Step = {
 	id?: string;
 	label?: string;
 	ops?: string[];
-	after_latex?: string;
+	after_latex?: string | null;
+	detail?: V2StepDetail[];
+	answer?: boolean;
+	hidden?: boolean;
 };
 
 export type V2Echo = { latex?: string; operation_ja?: string };
@@ -34,6 +40,7 @@ export type V2CheckQuestion = {
 	id?: string;
 	text_md?: string;
 	answer_format?: V2AnswerFormat;
+	title?: string; // 欄の見出し（無ければ「確認問題」。手順の「一緒に一手」は「やってみよう」）
 };
 
 export type V2Ref = { label: string; uid: string };

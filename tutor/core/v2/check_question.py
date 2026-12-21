@@ -526,6 +526,10 @@ def looks_like_answer(cq: dict, text: str) -> bool:
         return False
     if re.search(r"[?？]|何|なに|どう|なぜ|教えて|とは|求め方|やり方|方法|意味|わから|分から|知りたい", t):
         return False
+    # 「A = …, B = … のとき AB を求めて」：頼む言い方・条件の「のとき」は新しい問題（行列の = を答えの = と読み、確認問題の
+    # 答えとして「値が違います」と採点した：2026-12-21 の画面の確認）
+    if re.search(r"求めて|求めよ|求めなさい|計算して|計算せよ|計算しなさい|出して|のとき|ときの", t):
+        return False
     from calc.parse_text import detect_operations
 
     if cq["gold"]["type"] == "yesno" and _yesno_leading(t) is not None:

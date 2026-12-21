@@ -306,7 +306,7 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
     if p.method_hint == "cofactor" and n <= 4:
         Mx = sp.Matrix(A)
         cof = [[simp((-1) ** (i + j) * Mx.minor_submatrix(i, j).det()) for j in range(n)] for i in range(n)]
-        rec.add(f"行列式 |{name}| を計算する（0 でないので逆行列がある）", before=A, value=fmt(d), ops=[f"|{name}| = {disp(d)}"])
+        rec.add(f"行列式 |{name}| を計算する（" + ("0 でないので逆行列がある）" if not is_symbolic(d) else "0 でないときに逆行列がある）"), before=A, value=fmt(d), ops=[f"|{name}| = {disp(d)}"])
         rec.add("すべての余因子 ã_ij を計算する", ops=[f"ã_{i + 1}{j + 1} = {disp(cof[i][j])}" for i in range(n) for j in range(n)])
         adj = [[cof[j][i] for j in range(n)] for i in range(n)]
         rec.add("余因子を転置の位置に並べる（(i, j) 成分に ã_ji）", after=adj)
@@ -324,7 +324,7 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
         a, b = A[0]
         c, dd = A[1]
         _, txt = det2_text(A)
-        rec.add("ad − bc を計算する（0 でないので逆行列がある）", [f"ad − bc = {txt}"], before=A, value=fmt(d))
+        rec.add("ad − bc を計算する（" + ("0 でないので逆行列がある）" if not is_symbolic(d) else "0 でないときに逆行列がある）"), [f"ad − bc = {txt}"], before=A, value=fmt(d))
         rec.add("a と d を入れかえ、b と c の符号を変える：(d, −b ; −c, a)", after=[[dd, -b], [-c, a]])
         inv = [[simp(dd / d), simp(-b / d)], [simp(-c / d), simp(a / d)]]
         rec.add(f"1/(ad − bc) = 1/{paren(d)} を掛ける", after=inv)
@@ -356,12 +356,35 @@ def _op_inverse(p: ExtractedProblem) -> CalcResult:
 # 連立1次方程式
 # ---------------------------------------------------------------------------
 
+def _mark_solved(steps, R, m: int) -> None:
+    """掃き出しで解が読める最初の段に答えの印（ヒントはその手前で止める）。最後の簡約な形になった段と、0 = c（c ≠ 0）の行が
+    出た段。1 元の [1 | 5/7]、自由に選べる未知数の残る x − 5z = −6、解の無い 0 = 1 がヒントに出ていた（2026-12-21
+    astra6.3 の再レビュー）。"""
+    final = str_mat(R)
+    # 最後の形で値が決まった未知数（係数が単位ベクトルの行）：途中の段に同じ行が出たら、そこで解が見える
+    # （7x = 5, 14x = 10 は、2 行目を消す前の [1 | 5/7] で答えが出ていた：再レビュー）
+    unit = lambda r: [c for c in r[:m] if c != "0"] == ["1"]  # noqa: E731
+    solved = {tuple(r) for r in final if len(r) == m + 1 and unit(r)}
+    for n, st in enumerate(steps):
+        rows = st.after
+        if rows is None:
+            continue
+        bad = any(all(c == "0" for c in r[:m]) and r[m] != "0" for r in rows if len(r) == m + 1)
+        early = n > 0 and any(tuple(r) in solved for r in rows)  # 最初の段（式そのもの）にある y = 3 は問題に書いてある
+        if rows == final or bad or early:
+            st.answer = True
+            return
+
+
 def _solve_core(A, b, rec: Recorder | None):
     n, m = _shape(A)
     aug = [list(A[i]) + [b[i]] for i in range(n)]
     if rec is not None:
         rec.add("拡大係数行列 (A | b) をつくる", after=aug)
+    k0 = len(rec.steps) - 1 if rec is not None else 0
     R, piv = gauss_jordan(aug, m, rec)
+    if rec is not None:
+        _mark_solved(rec.steps[k0:], R, m)
     bad = []
     for i, row in enumerate(R):
         if all(is_zero(x) for x in row[:m]):
@@ -402,11 +425,16 @@ def _solve_by_method(A, b, method: str) -> CalcResult | None:
             dj = simp(sp.Matrix(Aj).det())
             sol.append(simp(dj / d))
             # 分子が式のときは括弧を付ける（「a − 2 / (a² − 1)」は a − 2/(a² − 1) と読める：h071 の確認で見つけた）
-            rec.add(f"{j + 1}列目を右辺に置きかえた行列式 |A_{j + 1}|", before=Aj, value=fmt(dj),
-                    ops=[f"|A_{j + 1}| = {disp(dj)}", f"{names[j]} = |A_{j + 1}| / |A| = {paren(dj)} / {paren(d)} = {disp(sol[-1])}"])
+            # |A| = ±1 なら |A_j| がそのまま（符号を除いて）解なので答えの段（astra6.3 の指摘・2026-12-21 の手元の確認）
+            rec.add(f"{j + 1}列目を右辺に置きかえた行列式 |A_{j + 1}|", before=Aj, value=fmt(dj), ops=[f"|A_{j + 1}| = {disp(dj)}"],
+                    answer=simp(d * d - 1) == 0)
+        # 解（x = |A_1| / |A| …）は最後の段にまとめる。|A_j| の段に解を書くと、ヒントの途中の段で解が見えた
+        # （2026-12-21 の手順の洗い出し）
+        rec.add("解を |A_j| / |A| で求める", ops=[f"{names[j]} = |A_{j + 1}| / |A| = {paren(simp(sol[j] * d))} / {paren(d)} = {disp(sol[j])}"
+                                                for j in range(n)])
     else:
         inv = (M.inv()).applyfunc(simp)
-        rec.add("係数行列の逆行列 A⁻¹ を求める（|A| ≠ 0 なので逆行列がある）", before=A, after=inv.tolist(), ops=[f"|A| = {disp(d)}"])
+        rec.add("係数行列の逆行列 A⁻¹ を求める（" + ("|A| ≠ 0 なので逆行列がある）" if not is_symbolic(d) else "|A| ≠ 0 のときに逆行列がある）"), before=A, after=inv.tolist(), ops=[f"|A| = {disp(d)}"])
         x = (inv * sp.Matrix(b)).applyfunc(simp)
         sol = list(x)
         rec.add("x = A⁻¹b を計算する", after=[[c] for c in sol],
@@ -541,6 +569,28 @@ def _attach_cases(res: CalcResult, assumptions, numeric, describe):
 # rank・rref
 # ---------------------------------------------------------------------------
 
+def _mark_echelon(steps) -> None:
+    """階段形になった最初の段に答えの印（階数は 0 でない行を数えるだけなので、階段形が見えたら答えが見える。最後の
+    「0 でない行を数える」段だけを伏せて、ヒントで階段形まで見せていた：2026-12-21 の手元の確認）。"""
+    for st in steps:
+        rows = st.after
+        if not rows:
+            continue
+        lead, ok, zero_seen = -1, True, False
+        for r in rows:
+            nz = [j for j, c in enumerate(r) if c != "0"]
+            if not nz:
+                zero_seen = True
+                continue
+            if zero_seen or nz[0] <= lead:
+                ok = False
+                break
+            lead = nz[0]
+        if ok:
+            st.answer = True
+            return
+
+
 def _op_rank(p: ExtractedProblem, rref: bool = False) -> CalcResult:
     name, A = _need_main(p)
     rec = Recorder()
@@ -559,7 +609,8 @@ def _op_rank(p: ExtractedProblem, rref: bool = False) -> CalcResult:
             ok = _mat_eq(Rs, R)
             checks.append(Check(method="sympy_rref", ok=ok, detail="Matrix.rref() と一致" if ok else "Matrix.rref() と不一致"))
     else:
-        rec.add("0でない行の数を数える", before=R, value=str(r), ops=[f"0でない行は {r} 行"])
+        _mark_echelon(rec.steps)
+        rec.add("0でない行の数を数える", before=R, value=str(r), ops=[f"0でない行は {r} 行"], answer=True)
         res = CalcResult(operation="rank", answer=f"rank {name} = {r}", answer_latex=rf"\operatorname{{rank}} {name} = {r}",
                          steps=rec.steps, structured={"rank": r})
     if not rec.assumptions:
@@ -626,7 +677,9 @@ def _eigen_core(A, rec: Recorder, name: str = "A"):
     else:
         lab = "因数分解して固有値を求める"
         ops = [f"{disp(factored)} = 0", f"λ = {vals_txt}"]
-    rec.add(lab, ops, value=fmt(factored), latex=sp.latex(factored))
+    # 固有値は答え（の一部）：固有値・対角化（D）・ジョルダン標準形（J）。ヒントはこの段の手前で止める（2026-12-21：
+    # ヒントを最後まで押すと固有値・固有ベクトル・P まで見えていた。ヒントの漏れの洗い出し）
+    rec.add(lab, ops, value=fmt(factored), latex=sp.latex(factored), answer=True)
 
     entries = []
     for r in roots:
@@ -871,6 +924,29 @@ def _op_power(p: ExtractedProblem) -> CalcResult:
                       structured={"power": str_mat(res.tolist()), "n": str(k)})
 
 
+def _tex_term(x) -> str:
+    t = sp.latex(parse_entry(str(x)))
+    return f"\\left({t}\\right)" if (t.startswith("-") or "frac" in t or "+" in t or " - " in t) else t
+
+
+def _prod_detail_tex(A, B, nA: str, nB: str, limit: int = 36) -> list[dict]:
+    """積 AB の成分ごとの式（画面の「細かく見る」）。(i, j) 成分 = A の i 行目と B の j 列目の、同じ順番の数どうしを掛けて足す。"""
+    if len(A) * len(B[0]) > limit:
+        return []
+    out = []
+    for i in range(len(A)):
+        for j in range(len(B[0])):
+            row = "(" + ",\\ ".join(sp.latex(parse_entry(str(x))) for x in A[i]) + ")"
+            col = "(" + ",\\ ".join(sp.latex(parse_entry(str(B[k][j]))) for k in range(len(B))) + ")"
+            expr = " + ".join(f"{_tex_term(A[i][k])} \\times {_tex_term(B[k][j])}" for k in range(len(B)))
+            val = simp(sum(parse_entry(str(A[i][k])) * parse_entry(str(B[k][j])) for k in range(len(B))))
+            where = f"{i + 1} 番目の成分" if len(B[0]) == 1 else f"({i + 1}, {j + 1}) 成分"
+            right = f"{nB} ${col}$" if len(B[0]) == 1 else f"{nB} の {j + 1} 列目 ${col}$"
+            out.append({"text": f"{where}：{nA} の {i + 1} 行目 ${row}$ と {right} の、同じ順番の数どうしを掛けて足す",
+                        "expr": expr, "value": sp.latex(val)})
+    return out
+
+
 def _op_product(p: ExtractedProblem) -> CalcResult:
     nA, A = _need_main(p)
     sm = second_matrix(p)
@@ -888,9 +964,9 @@ def _op_product(p: ExtractedProblem) -> CalcResult:
                     {"error": "size_mismatch", "defined": False})
     C = (sp.Matrix(A) * sp.Matrix(B)).applyfunc(simp).tolist()
     rec = Recorder()
-    terms = " + ".join(f"{paren(A[0][k])}×{paren(B[k][0])}" for k in range(c1))
-    rec.add(f"(1,1) 成分 = {nA} の1行目と {nB} の1列目の成分を掛けて足す", [f"{terms} = {disp(C[0][0])}"], value=fmt(C[0][0]))
-    rec.add("ほかの成分も i行目 × j列目 で同じように計算する", before=A, after=C)
+    # 1 段にまとめ、成分ごとの式は小さな段に持たせる。前は 1 段目に (1,1) 成分の値を書いていて、ヒントで答えの成分が
+    # 見えた（1×1 の積では答えそのもの：2026-12-21 astra6.3 のレビュー）
+    rec.add(f"{nA}{nB} を計算する（i 行目 × j 列目）", before=A, after=C, detail=_prod_detail_tex(A, B, nA, nB))
     ok = _mat_eq(C, sp.Matrix(A) * sp.Matrix(B))
     return CalcResult(operation="product", answer=f"{nA}{nB} = {disp_mat(C)}",
                       answer_latex=rf"{nA}{nB} = {latex_mat(C)}", steps=rec.steps,
@@ -902,10 +978,9 @@ def _op_matvec(nA: str, A, vname: str, v) -> CalcResult:
     x = [parse_entry(str(c)) for c in v]
     y = [simp(sum(parse_entry(str(A[i][k])) * x[k] for k in range(len(x)))) for i in range(len(A))]
     rec = Recorder()
-    for i in range(len(A)):
-        terms = " + ".join(f"{paren(A[i][k])}×{paren(x[k])}" for k in range(len(x)))
-        rec.add(f"{i + 1} 番目の成分 = {nA} の {i + 1} 行目と {disp_vec(x)} の成分を掛けて足す", [f"{terms} = {disp(y[i])}"],
-                value=fmt(y[i]))
+    # 1 段にまとめる（成分ごとの段にすると、ヒントの 1 段目で答えの成分が見えた。_op_product と同じ）
+    rec.add(f"{nA}{disp_vec(x)} を計算する（i 行目 × ベクトル）", before=A, after=[[c] for c in y],
+            detail=_prod_detail_tex(A, [[c] for c in x], nA, "ベクトル"))
     ok = _mat_eq([[c] for c in y], sp.Matrix(A) * sp.Matrix([[c] for c in x]))
     vec = disp_vec(x)
     return CalcResult(operation="product", answer=f"{nA}{vec} = {disp_vec(y)}（点 {vec} は点 {disp_vec(y)} に移ります）",
@@ -944,6 +1019,7 @@ def _op_independence(p: ExtractedProblem) -> CalcResult:
     rec.add(f"{', '.join(names)} を列に並べた行列をつくる", after=M)
     R, piv = gauss_jordan(M, k, rec)
     r = nonzero_rows(R)
+    _mark_echelon(rec.steps[1:])  # 1 段目は並べただけの行列（もとから階段形でも、それは問題そのもの）
     rec.add("0でない行の数（rank）とベクトルの個数を比べる", before=R, value=str(r),
             ops=[f"rank = {r}、ベクトルは {k} 個"])
     structured = {"independent": r == k, "rank": r, "count": k}
@@ -1092,7 +1168,7 @@ def _op_lu(p: ExtractedProblem) -> CalcResult:
             mults.append(f"({i + 1},{k + 1}) 成分 = {disp(lk)}")
         rec.add(f"{k + 1}列目の {positions_text(below, k)} 成分を0にする（Ⅰ）", ops, before, U,
                 value="L の " + "、".join(mults))
-    rec.add("掃き出した後の上三角行列が U", after=U)
+    rec.add("掃き出した後の上三角行列が U", after=U, answer=True)
     rec.add("倍率を並べて L をつくる",
             ["対角成分は 1、(i,j) 成分（i > j）は j列目を掃き出すときに i行から引いた j行の倍率"], after=L)
     ok = _mat_eq(sp.Matrix(L) * sp.Matrix(U), A)
@@ -1166,7 +1242,7 @@ def _op_gram_schmidt(p: ExtractedProblem) -> CalcResult:
             ops = [f"係数 ({vn[i]}, {un[j]})/({un[j]}, {un[j]}) = {disp(c)}" for j, c in enumerate(coefs)]
             ops.append(f"{un[i]} = {expr} = {disp_vec(u)}")
             rec.add(f"{vn[i]} から {'・'.join(un[:i])} の方向の成分を引いて {un[i]} をつくる", ops,
-                    before=[v], after=[u], value=_vec_value(u))
+                    before=[v], after=[u], value=_vec_value(u), answer=True)
         if all(is_zero(x) for x in u):
             if i == 0:
                 why = f"{vn[0]} が零ベクトルなので、{un[0]} = 0 になります"

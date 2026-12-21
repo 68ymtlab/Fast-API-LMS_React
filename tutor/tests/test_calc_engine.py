@@ -245,7 +245,11 @@ class SmallOpsTest(unittest.TestCase):
     def test_product_transpose(self):
         res = compute_direct(P("product", matrices={"A": [["1", "2"], ["3", "4"]], "B": [["5", "6"], ["7", "8"]]}))
         self.assertEqual(res.structured["product"], [["19", "22"], ["43", "50"]])
-        self.assertEqual(res.steps[0].ops, ["1×5 + 2×7 = 19"])
+        # 1 段にまとめ、成分ごとの式は小さな段に（段の ops に (1,1) 成分の値を書くと、ヒントで答えの成分が見えた）
+        self.assertEqual(len(res.steps), 1)
+        self.assertEqual(res.steps[0].ops, [])
+        self.assertEqual([(d["expr"], d["value"]) for d in res.steps[0].detail][:1], [("1 \\times 5 + 2 \\times 7", "19")])
+        self.assertEqual(len(res.steps[0].detail), 4)
         bad = compute_direct(P("product", matrices={"A": [["1", "2"]], "B": [["5", "6"]]}))
         self.assertEqual(bad.structured.get("error"), "size_mismatch")
         res = compute_direct(P("transpose", matrices={"A": [["1", "2", "3"], ["4", "5", "6"]]}))

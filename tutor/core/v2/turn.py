@@ -43,6 +43,7 @@ from . import qa_flow as QA
 from . import verdict as V
 from . import followup as FU
 from . import progress as PG
+from . import step_help as SH
 from . import student_answer as SAN
 from . import verify_claims as VC
 from .llm import LLM
@@ -111,6 +112,9 @@ def new_state() -> dict:
         "turn": 0,
         "pending": None,          # clarify / confirm_matrix / request_input / choose_operation
         "check_q": None,          # 出した確認問題（正解を含む。応答には出さない）
+        "step_view": None,        # 手順を出した回答の段（画面に出した形と、値を伏せる前の形）。「ここが分からない」が指す
+        "step_q": None,           # 「一緒に一手」で出した小さな段（段・番号・値。値は応答に出さない）
+        "step_offer": None,       # 「次の 1 つもやる」で出した [段, 番号]（このボタンだけを受ける）
         "clarify_used": [],       # 聞き返した話題
         "last_kind": None,
         "last_answer": None,      # チップ（もっと詳しく・短く）で作り直す元
@@ -358,10 +362,33 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
         st.update(copy.deepcopy(keep_state or {}))
         return resp, st
     st = ctx.state
+    if resp.get("steps"):
+        if not ctx.debug.get("step_view_set"):
+            SH.record(st, resp["steps"], None, resp.get("echo"))  # 手順を出した：次の「ここが分からない」が指す段
+    elif not str(ctx.debug.get("route") or "").startswith("step_") and ctx.debug.get("route") != "check_answer" \
+            and ctx.debug.get("short_reason") not in ("empty", "too_long"):
+        # 新しい質問に答えた：前の手順の段は指さない。確認問題の答え・空の入力では残す（「一緒に一手」の欄に数を入れたあと、
+        # 確認問題の経路に回ったターンで段が消え、「言葉で説明して」が「どの段か分かりません」になった：2026-12-21 の 18 会話）
+        st.pop("step_view", None)
+        st["step_q"] = None
+    if ctx.debug.get("route") == "check_answer":
+        # 確認問題の答えに移った：「やってみよう」の問いは閉じる（確認問題をやり直して打った数が、見えない「やってみよう」の
+        # 問いで「惜しいです」になった：2026-12-21 astra6.3 の再レビュー）。段の指し先（step_view）は残す
+        st["step_q"] = None
+    # 「一緒に一手」のやりとりの中か（次のターンの数をどこに回すかに使う）。外に出たら「次の 1 つもやる」は受けない
+    st["step_mode"] = str(ctx.debug.get("route") or "").startswith("step_")
+    if not st["step_mode"]:
+        st["step_offer"] = None
     if not ctx.debug.get("qa_base_set"):  # 注文（別の例・やさしく…）が指せるのは、直前の教科書の説明だけ
         st.pop("qa_base", None)
     st["turn"] = int(st.get("turn", 0)) + 1
     st["last_kind"] = resp["kind"]
+    if (str(ctx.debug.get("route") or "").startswith("step_") and resp.get("kind") == "answer" and not resp.get("check_question")
+            and _check_active(st)):
+        # 「この段を教えて」の応答にも、答えていない確認問題の欄を付け直す（欄は最新の発言にしか出ないので、押すと確認問題に
+        # 答えられなくなった：2026-12-21 の画面の確認）
+        resp["check_question"] = CQ.public_view(st["check_q"])
+    st["last_cq"] = str((resp.get("check_question") or {}).get("id") or "")  # このターンで出した答えの欄（次の答えの行き先）
     user_txt = (getattr(ctx, "chip_text", None) or req.get("text") or req.get("answer") or req.get("choice_id")
                 or (_grid_text(req.get("matrix")) if req.get("matrix") else ""))
     hist = list(st.get("history") or [])
@@ -409,6 +436,19 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     if choice:
         return _handle_choice(ctx, str(choice), text)
     if answer is not None and str(answer).strip():
+        # 欄の答えは、その欄を出した問い（answer_to：画面が送る問いの id）に回す。id が無い古い画面は、待っている問いに
+        # 今の画面は id を送らないので、直前のターンで出した欄の id（last_cq）で決める（欄が出るのは最新のターンだけ）
+        to = str(req.get("answer_to") or st.get("last_cq") or "")
+        if to.startswith("step") and to != SH.open_box_id(st):  # 前の欄・終わった欄の答え
+            return SH.stale_response(ctx, buttons=_step_buttons(st))
+        cqs = st.get("check_q") or {}
+        if to and not to.startswith("step") and _check_active(st) and to != cqs.get("id"):
+            # 前の問題の確認問題の欄（画面が id を送るとき）：今の確認問題として採点しない
+            ctx.debug["route"] = "check_stale"
+            return ctx.response("answer", "その欄は前の確認問題のものなので、採点していません。いまの確認問題は下の欄です。",
+                                check_question=CQ.public_view(cqs))
+        if st.get("step_q") and (not to or to.startswith("step")):
+            return SH.grade_response(ctx, str(answer), buttons=_step_buttons(st))
         return CF.grade_answer(ctx, str(answer))
     if matrix:
         merged = CF.grid_into_text(matrix, text, st.get("pending"))
@@ -443,6 +483,26 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         r = CF.from_pending_text(ctx, text)
         if r is not None:
             return r
+    if SH.parse_number(text) is not None:
+        last = str(st.get("last_cq") or "")
+        if st.get("step_q") and (not last or last.startswith("step")):
+            return SH.grade_response(ctx, text, buttons=_step_buttons(st))  # 「一緒に一手」の数を欄でなく文で送った
+        offer = st.get("step_offer")
+        if st.get("step_mode") and offer:
+            # 「一緒に一手」が済んだ直後に数だけ：次の成分のつもりか、確認問題の答えか分からない（次の成分のつもりの数が、
+            # 別の問いの「値が違います」になった：2026-12-21 astra6.3 のレビュー）。採点せず、出せるものだけを示す。
+            # 確認問題の欄は前のターンの欄が使えなくなるので、ここでもう一度出す（欄の無い案内をしていた：再レビュー）
+            ctx.debug["route"] = "step_help"
+            opts = [{"id": f"{SH.NEXT}{offer[0]}:{offer[1]}", "label": "次の 1 つもやる"}] + _step_buttons(st)
+            if _check_active(st):
+                return ctx.response("answer", "どちらの答えか分からなかったので、採点していません。確認問題の答えなら、下の欄に入れてください。"
+                                    "「やってみよう」の続きなら「次の 1 つもやる」を押してください。", options=opts,
+                                    check_question=CQ.public_view(st["check_q"]))
+            return ctx.response("answer", "いまは「やってみよう」の問いが出ていません。次の 1 つをやるなら「次の 1 つもやる」を押してください。",
+                                options=opts)
+    stuck = SH.stuck_step(st, text)
+    if stuck is not None:
+        return SH.help_response(ctx, stuck, buttons=_step_buttons(st))
     if _check_active(st) and CQ.looks_like_answer(st["check_q"], text):
         return CF.grade_answer(ctx, text)
     # 待ちへの返事ではない → 新しい質問（前の聞き返し・確認は捨てる）
@@ -1020,10 +1080,24 @@ def _hold_buttons(st: dict, back: bool = False) -> list[dict]:
     shown = int(hold.get("shown") or 0)
     pre = "問題に戻る：" if back else ""
     out = []
-    if steps and shown < hint_limit(steps):
+    if steps and shown < hint_count(steps):
         out.append({"id": "next_hint", "label": pre + ("次のヒント" if shown else ("ヒント" if back else "この問題のヒント"))})
     out.append({"id": "show_answer", "label": pre + ("答えを見る" if back else SHOW_ANSWER_LABEL)})
     return out
+
+
+def _step_buttons(st: dict) -> list[dict]:
+    """「ここが分からない」の応答に付けるボタン：預けた問題のボタン、または教科書の演習のヒントの続き（演習のヒントの途中で
+    「ここが分からない」を押すと「次のヒント」が消えていた：2026-12-21 astra6.3 のレビュー）。"""
+    if st.get("reveal_hold"):
+        return _hold_buttons(st, back=True)
+    h = st.get("hint") or {}
+    if h.get("result"):
+        from calc.schema import CalcResult
+
+        if int(h.get("shown") or 0) < hint_count(CF._steps_view(CalcResult.model_validate(h["result"]))):
+            return [{"id": "next_hint", "label": "次のヒント"}]
+    return []
 
 
 def _with_hold_buttons(ctx: Ctx, resp: dict) -> dict:
@@ -1053,7 +1127,12 @@ def _latex_rows(latex: str | None) -> list[list[str]]:
 
 def _cell(c: str) -> str:
     """成分の書き方をそろえる（\\frac{4}{5} と 4/5、空白・マイナスの字）。"""
-    c = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}", r"\1/\2", c)
+    def frac(m):  # 分子・分母が式なら括弧で囲む（\\frac{a - 2}{a^{2} - 1} と答えの文の (a − 2)/(a² − 1) をそろえる）
+        x, y = (f"({t})" if re.search(r"[+\-−]", t.strip()[1:]) else t for t in (m.group(1), m.group(2)))
+        return f"{x}/{y}"
+
+    c = re.sub(r"\\frac\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", frac, c)
+    c = re.sub(r"\^\{?(\d)\}?", lambda m: "⁰¹²³⁴⁵⁶⁷⁸⁹"[int(m.group(1))], c)
     return re.sub(r"\s+", "", c).replace("−", "-").replace("{", "").replace("}", "")
 
 
@@ -1082,11 +1161,75 @@ def hint_limit(steps: list[dict]) -> int:
     from . import exercise_hint as EH
 
     limit = EH.max_steps(len(steps))
-    ans, _pairs = _answer_of(steps)
+    # 答えの段：印の付いた最初の段（無ければ最後の段）。その答えが前の段の行列に出ていれば、そこで止める（文字を含む連立方程式は
+    # 解の段のあとに「|A| = 0 になる値」の段が続き、最後の段と照らし合わせると、解の列が見える掃き出しの段まで出した）
+    at = next((i for i, st in enumerate(steps) if st.get("answer")), len(steps) - 1)
+    ans, _pairs = _answer_of(steps[:at + 1])
+    # 最後の段と、印の付いたどの段の答え（連立方程式の x = …, y = …）とも照らす。掃き出しの簡約な形の段に印を付けると、
+    # 最初の印の段の答えは行列になり、その手前の 0 1 | y の段を見逃した（2026-12-21 の再レビューの直しで、自分の確認で見つけた）
+    cands = [ans, _answer_of(steps)[0]] + [_answer_of(steps[:j + 1])[0] for j, st in enumerate(steps) if st.get("answer")]
     for i, st in enumerate(steps[:limit]):
-        if _ends_with(_latex_rows(st.get("after_latex")), ans):
+        # 計算の道具が「答えの段」と印を付けた段（AB と BA を両方聞かれたときの AB の段：最後の段と照らし合わせるだけでは、
+        # ヒントの 1 段目で AB が見えた。2026-12-21 の手元の確認、astra6.3 の指摘）
+        rows = _latex_rows(st.get("after_latex"))
+        if st.get("answer") or any(_ends_with(rows, a) or _solves_part(rows, a) for a in cands):
             return i
     return limit
+
+
+def _solves_part(rows: list[list[str]], ans: list[list[str]]) -> bool:
+    """掃き出しの途中の行列に、解けた行（係数が単位ベクトルで、右端がその未知数の答え）があるか。最後の変数の値が先に
+    出る段（(2,2) 成分を 1 にした段の 0 1 | y）を、ヒントで見せていた（2026-12-21 の手順の直しのテスト）。"""
+    if not ans or any(len(a) != 1 for a in ans):
+        return False
+    for r in rows:
+        if len(r) != len(ans) + 1:
+            continue
+        coef = r[:-1]
+        if coef.count("1") == 1 and all(c in ("0", "1") for c in coef) and r[-1] == ans[coef.index("1")][0]:
+            return True
+    return False
+
+
+def _formula_only(st: dict) -> dict:
+    """答えの段を、値を伏せて式だけにする（ヒントの最後の 1 段）。画面に送るのは見出しと小さな段の text・expr だけ
+    （結果の行列・ops・値・成分ごとの cells は送らない。cells に値が残っていた：2026-12-21 astra6.3 のレビュー）。
+    result の付いた小段は、式そのものが前の小段の値から作られる（逆行列の公式の 1/|A| と、入れかえた行列）ので式も伏せ、
+    hint_text があれば値を含まない見出しにする（行列式が ±1 なら入れかえた行列がそのまま答え）。"""
+    return {"id": st.get("id", ""), "label": st.get("label", ""), "ops": [], "after_latex": None, "hidden": True,
+            "detail": [{"text": d.get("hint_text", d.get("text", "")), "expr": "" if d.get("result") else d.get("expr", ""), "value": ""}
+                       for d in st.get("detail") or []]}
+
+
+def _formula_steps(steps: list[dict]) -> list[int]:
+    """式だけを見せてよい、答えの段（hint_limit から先）の番号。見せた段のすぐ次の段（式は見せた段の結果から作る）と、
+    与えられた行列だけから作る段（independent：AB と BA の BA）。それより後の段の式は、伏せた段の値を使う
+    （掃き出しの次の段の式に解が入り、|AB| の式に AB の成分が入った：2026-12-21 の 18 会話・astra6.3 のレビュー）。"""
+    limit = hint_limit(steps)
+    return [i for i in range(limit, len(steps)) if steps[i].get("detail") and (i == limit or steps[i].get("independent"))]
+
+
+def hint_view_pair(steps: list[dict], shown: int) -> tuple[list[dict], list[dict]]:
+    """ヒントで shown 段目まで見せるときの手順（画面に出す形と、値を伏せる前の形。並びは同じ）。hint_limit までは
+    段をそのまま、その次は答えの段の式だけ（値は伏せる）。積だけの問題は答えの段しか無く、ヒントが 1 つも出なかった
+    （2026-12-21 の手元の確認、問 1）。"""
+    limit = hint_limit(steps)
+    full = steps[:min(shown, limit)]
+    view = list(full)
+    if shown > limit:
+        idx = _formula_steps(steps)
+        full = full + [steps[i] for i in idx]
+        view = view + [_formula_only(steps[i]) for i in idx]
+    return view, full
+
+
+def hint_view_steps(steps: list[dict], shown: int) -> list[dict]:
+    return hint_view_pair(steps, shown)[0]
+
+
+def hint_count(steps: list[dict]) -> int:
+    """ヒントの段の数：そのまま見せる段と、答えの段の式だけを見せる 1 段（式を見せられる段があるとき）。"""
+    return hint_limit(steps) + (1 if _formula_steps(steps) else 0)
 
 
 _PMAT = re.compile(r"\\begin\{([pbvBV]?matrix)\}.*?\\end\{\1\}", re.S)
@@ -1095,16 +1238,16 @@ _PMAT = re.compile(r"\\begin\{([pbvBV]?matrix)\}.*?\\end\{\1\}", re.S)
 def drop_answer_sentences(text: str, steps: list[dict]) -> tuple[str, list[str]]:
     """預けた答え（行列・連立方程式の解）を書いた文を消す。説明の LLM に計算の値を渡さなくても、学生の数を公式に代入して
     答えまで書いた（2026-12-18 の会話で、2 次の行列の逆行列の求め方を聞かれ、本文に逆行列が出た）。"""
-    ans, pairs = _answer_of(steps)
-    if not ans:
+    # 最後の段と、答えの印の付いたどの段の答えも照らす（|AB|, A*B では最後の段が行列式で、AB を書いた文が残った：再レビュー）
+    cands = [a for a in [_answer_of(steps)] + [_answer_of(steps[:j + 1]) for j, s in enumerate(steps) if s.get("answer")] if a[0]]
+    if not cands:
         return text, []
     drop = []
     for _ln, sents in QA._sentence_split(text):
         for sent in sents:
-            hit = any(_ends_with(_latex_rows(m.group(0)), ans) for m in _PMAT.finditer(sent))
-            if not hit and pairs:
-                flat = _cell(re.sub(r"\\[,;!]|\\text|\$", "", sent)).replace("，", ",").replace("、", ",")
-                hit = all(f"{v}={x}" in flat for v, x in pairs)
+            hit = any(_ends_with(_latex_rows(m.group(0)), ans) for m in _PMAT.finditer(sent) for ans, _p in cands)
+            flat = _cell(re.sub(r"\\[,;!]|\\text|\$", "", sent)).replace("，", ",").replace("、", ",")
+            hit = hit or any(pairs and all(f"{v}={x}" in flat for v, x in pairs) for _a, pairs in cands)
             if hit:
                 drop.append(sent)
     return QA.drop_sentences(text, drop), drop
@@ -1115,13 +1258,16 @@ def _hint_view(ctx: Ctx, shown: int) -> dict:
     hold = ctx.state["reveal_hold"]
     full = hold["resp"]
     steps = full.get("steps") or []
-    limit = hint_limit(steps)
+    limit = hint_count(steps)
     shown = max(0, min(shown, limit))
     hold["shown"] = shown
     ctx.debug["route"] = "calc"
     ctx.debug["reveal"] = {**(ctx.debug.get("reveal") or {}), "hint_shown": shown, "limit": limit}
+    view, view_full = hint_view_pair(steps, shown)
     if shown == 0:
         msg = "ヒントから進めます。この問題は手順が短いので、まず自分で解いてみてください。"
+    elif any(st.get("hidden") for st in view):
+        msg = "答えの段の式までを示します。値は伏せてあるので、式を計算して自分で仕上げてみてください。"
     elif shown < limit:
         msg = f"ヒントから進めます。下に {shown} 段目までの手順を示します。続きは自分で解いてみてください。"
     else:
@@ -1129,7 +1275,9 @@ def _hint_view(ctx: Ctx, shown: int) -> dict:
     # 「次のヒント」「この問題の答えを見る」は、回答の下の小さなリンク（chips）ではなく枠のあるボタン（options）で出す
     # （2026-12-18 利用者：次のヒントのボタンが欲しい。リンクは目立たなかった）
     buttons = ([{"id": "next_hint", "label": "次のヒント"}] if shown < limit else []) + [{"id": "show_answer", "label": SHOW_ANSWER_LABEL}]
-    return ctx.response("answer", msg, echo=full.get("echo"), steps=steps[:shown], options=buttons,
+    SH.record(ctx.state, view, view_full, full.get("echo"))
+    ctx.debug["step_view_set"] = True
+    return ctx.response("answer", msg, echo=full.get("echo"), steps=view, options=buttons,
                         citations=full.get("citations") or [])
 
 
@@ -1197,6 +1345,10 @@ def _handle_choice(ctx: Ctx, choice: str, text: str) -> dict:
     st = ctx.state
     pend = st.get("pending") or {}
     ptype = pend.get("type")
+    # 手順の段ごとの「ここが分からない」（一緒に一手・言葉で説明）。問題を預けていればそのボタンも付ける
+    r = SH.choice_response(ctx, choice, buttons=_step_buttons(st))
+    if r is not None:
+        return r
     if ptype == "clarify":
         opt = CL.pick(pend, choice)
         if opt is not None:
