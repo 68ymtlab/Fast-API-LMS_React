@@ -71,6 +71,32 @@ function normalizeSolutionText(t: string): string {
   return s.trim();
 }
 
+// 「$」で囲まれていない累乗・添字(A^{-1}、x^2、a_1 など)を、数式として表示できるように「$…$」で囲む。
+// 画像から読み取った文章で、行列は数式になっているのに、同じ行の A^{-1} だけが文字のまま出るのを防ぐ。
+// すでに「$」で囲まれた部分は変えない。「$」の数が合わないときは、何もしない。表示だけを変え、保存する文字列は変えない。
+// 対象にしないもの(意味が変わったり、表示が壊れたりするため):
+//   x^10・a_12(中かっこのない2文字以上の指数・添字)、A^-1(中かっこのないマイナス)、x^{n^{2}}(入れ子)、
+//   A_01.pdf(後ろに英数字・「.」などが続く)、\begin{…}…\end{…} の中(MathJax が数式として表示する)
+const MATH_SPAN = /\\begin\{([A-Za-z*]+)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]+?\$\$|\$[^$]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g;
+const BARE_SCRIPT = /(?<![\\\w${}])((?:(?:\([^()$]*\)|[A-Za-z])(?:[\^_](?:\{[^{}]*\}|[A-Za-z0-9](?![A-Za-z0-9])))+)+)(?![\^_{}$A-Za-z0-9.\-\/\\])/g;
+function wrapBareScripts(text: string): string {
+  if (!text || !/[\^_]/.test(text)) return text;
+  if (((text.replace(MATH_SPAN, "")).match(/\$/g) || []).length % 2 === 1) return text;
+  // 前後の数式の区切り(「$」)も見て、「A^{-1}$B$」が「$A^{-1}$$B$」(区切りが壊れる)にならないようにする
+  const fix = (t: string, pre: string, post: string) => {
+    // 囲む候補の中に、中かっこのない2文字以上の指数・添字や「^-」があれば囲まない((x^10+1)^2 の x^10 など)
+    const r = (pre + t + post).replace(BARE_SCRIPT, (m0, a: string) => (/[\^_](?:-|[A-Za-z0-9]{2})/.test(a) ? m0 : `$${a}$`));
+    return r.slice(pre.length, r.length - post.length);
+  };
+  const re = new RegExp(MATH_SPAN.source, "g");
+  let out = "", last = 0, m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    out += fix(text.slice(last, m.index), last > 0 ? text[last - 1] : "", text[m.index]) + m[0];
+    last = m.index + m[0].length;
+  }
+  return out + fix(text.slice(last), last > 0 ? text[last - 1] : "", "");
+}
+
 type InlinePart = { type: "text"; content: string } | { type: "math"; content: string };
 
 function splitInlineMath(text: string): InlinePart[] {
@@ -91,7 +117,8 @@ function splitInlineMath(text: string): InlinePart[] {
   return parts;
 }
 
-function InlineMathText({ text }: { text: string }) {
+function InlineMathText({ text: rawText }: { text: string }) {
+  const text = wrapBareScripts(rawText);
   const parts = splitInlineMath(text);
   if (parts.length === 1 && parts[0].type === "text") {
     return <span className="nb-solution-text">{text}</span>;
@@ -1001,7 +1028,7 @@ function InlineMemo({ memo }: { memo: SideBlock }) {
     <div className="nb-inline-memo" role="note">
       <span className="nb-memo-icon">📝</span>
       <span className="nb-inline-memo-text">
-        <BetterMathJax dynamic hideUntilTypeset="first" inline>{text}</BetterMathJax>
+        <BetterMathJax dynamic hideUntilTypeset="first" inline>{wrapBareScripts(text)}</BetterMathJax>
       </span>
     </div>
   );
@@ -1304,7 +1331,7 @@ export function NoteBook({
     if (b.tag === "solution" && isSolutionMath(t)) {
       return <BetterMathJax dynamic hideUntilTypeset="first">{`$$${normalizeSolutionText(t)}$$`}</BetterMathJax>;
     }
-    return <BetterMathJax dynamic hideUntilTypeset="first" inline>{b.text}</BetterMathJax>;
+    return <BetterMathJax dynamic hideUntilTypeset="first" inline>{wrapBareScripts(b.text)}</BetterMathJax>;
   };
 
   const currentMarkdown = editableBlocks.length > 0 ? blocksToMarkdown(editableBlocks) : markdown;
@@ -1334,7 +1361,7 @@ export function NoteBook({
             if (block.tag === "header_info") {
               return (
                 <div key={block.id} className="nb-header-info-row">
-                  <BetterMathJax dynamic hideUntilTypeset="first" inline>{block.text}</BetterMathJax>
+                  <BetterMathJax dynamic hideUntilTypeset="first" inline>{wrapBareScripts(block.text)}</BetterMathJax>
                 </div>
               );
             }
@@ -1342,7 +1369,7 @@ export function NoteBook({
             if (block.tag === "main_question") {
               return (
                 <div key={block.id} className="nb-main-question-row">
-                  <BetterMathJax dynamic hideUntilTypeset="first" inline>{block.text}</BetterMathJax>
+                  <BetterMathJax dynamic hideUntilTypeset="first" inline>{wrapBareScripts(block.text)}</BetterMathJax>
                 </div>
               );
             }
@@ -1354,7 +1381,7 @@ export function NoteBook({
                 <div key={block.id} className="nb-question-row">
                   <div className="nb-question-content">
                     <h3 className="nb-question-heading">
-                      <BetterMathJax dynamic hideUntilTypeset="first" inline>{block.text}</BetterMathJax>
+                      <BetterMathJax dynamic hideUntilTypeset="first" inline>{wrapBareScripts(block.text)}</BetterMathJax>
                     </h3>
                   </div>
                   {problemEval && <div className="nb-question-eval"><ProblemEvalBadge evaluation={problemEval} /></div>}
@@ -1434,14 +1461,14 @@ export function NoteBook({
               return (
                 <div key={block.id} className="nb-self-correction-row">
                   <span className="nb-memo-icon">✏️</span>
-                  <BetterMathJax dynamic hideUntilTypeset="first" inline>{block.text}</BetterMathJax>
+                  <BetterMathJax dynamic hideUntilTypeset="first" inline>{wrapBareScripts(block.text)}</BetterMathJax>
                 </div>
               );
             }
 
             return (
               <div key={block.id}>
-                <BetterMathJax dynamic hideUntilTypeset="first" inline>{block.text}</BetterMathJax>
+                <BetterMathJax dynamic hideUntilTypeset="first" inline>{wrapBareScripts(block.text)}</BetterMathJax>
               </div>
             );
             })();
@@ -1640,7 +1667,7 @@ export function NoteBook({
           .nb-original-view { padding: 10px; }
           .nb-main-question-row { padding: 6px 10px; }
           .nb-question-row, .nb-solution-row { gap: 6px; }
-          .nb-solution-row { margin: 6px 0; }
+          .nb-solution-row { margin: 12px 0; }
           /* 採点バッジを式の下ではなく横に置くため、式側が縮められるようにする */
           .nb-question-content, .nb-solution-content { min-width: 0; }
           /* 長い式は、行の中だけ横にスクロールさせる(採点バッジは常に右端に見える) */
@@ -1745,7 +1772,7 @@ export function NoteBook({
         }
         .nb-main-question-row mjx-container { display: inline !important; font-size: 1em; }
 
-        .nb-question-row { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0; }
+        .nb-question-row { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; }
         .nb-question-content { flex: 1; min-width: 0; }
         .nb-question-eval { flex-shrink: 0; padding-top: 6px; }
         .nb-problem-badge {
@@ -1766,7 +1793,7 @@ export function NoteBook({
         }
         .nb-basis-computed { color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; }
         .nb-basis-ai { color: #92400e; background: #fffbeb; border: 1px solid #fde68a; }
-        .nb-solution-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+        .nb-solution-row { display: flex; align-items: center; gap: 8px; margin: 14px 0; }
         .nb-solution-content { flex: 1; min-width: 0; }
         .nb-solution-eval { flex-shrink: 0; padding-top: 0; }
         .nb-eval-badge {
@@ -1794,7 +1821,7 @@ export function NoteBook({
         }
         .nb-eval-comment-problem .nb-eval-comment-arrow { display: none; }
         .nb-block-row {
-          position: relative; padding: 4px 8px; margin: 2px -8px;
+          position: relative; padding: 8px 8px; margin: 6px -8px;
           border-radius: 6px; cursor: pointer; transition: background 0.15s ease;
           font-family: 'Noto Serif JP', serif; font-size: 14.5px; line-height: 2; color: #1a1a1a;
         }
@@ -1863,7 +1890,7 @@ export function NoteBook({
         .nb-eval-divider { color: #e2e8f0; }
         .nb-header-info-row {
           font-family: 'Inter', system-ui, sans-serif; font-size: 16px; font-weight: 600;
-          color: #1e3a5f; margin: 0.3em 0; line-height: 1.8;
+          color: #1e3a5f; margin: 0.6em 0; line-height: 1.9;
         }
         .nb-header-info-row mjx-container { display: inline !important; font-size: 1em; }
         .nb-memo-row {

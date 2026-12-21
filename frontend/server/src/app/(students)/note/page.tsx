@@ -366,7 +366,7 @@ function AiCaveatExample() {
 function LimitationsNote() {
   const others = [
     "手書きの文字を読み間違えることがあります。式が違って見えたら、編集して「保存して再評価」を押してください。",
-    "行列式・逆行列・微分など、対応している単元以外はAIの推定による採点です。各問題の「計算で確認」「AIの推定」は、その根拠を示しています。",
+    "行列式・逆行列・微分など、対応している単元以外はAIの推定による採点です。",
     "証明問題と手書きのグラフは採点できません。",
     "複数ページのノートは、1ページずつ別々に採点されます。",
     "解析は、全員のノートを1枚ずつ順番に行います。混んでいるときは、待ち時間が長くなります。送ったあとは、ページを離れても解析は続き、結果は履歴に保存されます。",
@@ -725,11 +725,11 @@ function ResultView({ item, patch }: { item: NoteItem; patch: (p: Partial<NoteIt
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <BookOpen size={15} className="text-amber-500" />
-                <span className="text-base font-semibold text-slate-800">苦手を克服する演習問題</span>
+                <span className="text-base font-semibold text-slate-800">今回のノートに関連した演習問題</span>
               </div>
               <span className="text-xs text-slate-400">{recommendQuestions.length}問</span>
             </div>
-            <p className="text-sm text-slate-500 mt-1">今回のミスに関連した演習問題です。その場で解いて、答え合わせができます。</p>
+            <p className="text-sm text-slate-500 mt-1">今回のノートに関連した演習問題です。その場で解いて、答え合わせができます。</p>
             <div className="flex items-center gap-2 mt-2 flex-wrap">
               {[...errorTags, ...unitTags].map(tag => (
                 <span key={tag} className="text-[10px] bg-slate-100 text-slate-500 border border-slate-200 px-2 py-0.5 rounded-full">{tag}</span>

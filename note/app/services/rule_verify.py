@@ -11,10 +11,13 @@ import sympy as sp
 from .claim_verify import verify_claim
 from . import integral_check as ic
 from .safe_expr import det_limited, inv_limited, matrix_simplify_limited, simplify_limited
+from .safe_expr import budget_exhausted, current_budget, inline_spent, spend
 from .math_check import (latex_to_expr, same_value, check_matrix, check_parity,
                          matrix_definitions, eval_matrix_expr, bare_matrix, last_number,
                          vector_definitions, eval_vector_expr, eval_step_value, last_vector,
-                         split_top, eval_matrix_step, matrix_expected)
+                         split_top, eval_matrix_step, matrix_expected,
+                         check_matrix_multi, matrix_multi_reference, matrix_targets,
+                         check_matrix_targets)
 
 # 正規表現は、量指定子(\s* と .+? など)が同じ文字を取り合わない形にする。取り合う形だと、空白の多い行で
 # 入力の長さの2乗・3乗の時間がかかり、照合中は GIL を離さないので、ほかの処理(health など)も止まる。
@@ -104,7 +107,9 @@ def spec_from_rules(question_text: str) -> dict | None:
         if name:
             return {"task": "inverse", "name": name, "question": q}
     if "\\begin{pmatrix}" in q and "求め" in last:
-        return {"task": "matrix_expr", "question": q}
+        # 求めるもの(AB、A+B など)をルールで読めたら添える。LLM の仕様書と、求めるものまで突き合わせる
+        targets = matrix_targets(q, matrix_definitions(q), min_parts=1)
+        return {"task": "matrix_expr", "question": q, "targets": targets} if targets else {"task": "matrix_expr", "question": q}
     if "偶関数" in q and "奇関数" in q:
         m = _FUNC.search(last)
         if m:
@@ -171,6 +176,20 @@ def _judge_vector_expr(spec, steps):
 
 
 def _judge_matrix_expr(spec, steps):
+    # 求めるもの(targets)が仕様書にあれば、それを1つずつ確かめる(ルールと LLM が一致したもの、
+    # またはルールが読めず LLM だけが読めたもの)。無ければ、問題文から読める範囲で確かめる
+    if spec.get("targets"):
+        multi = check_matrix_targets(spec["question"], steps, spec["targets"])
+    else:
+        # 「積 AB と BA を求めよ」のように、求めるものが複数ある問題は、1つずつ確かめる
+        multi = check_matrix_multi(spec["question"], steps)
+    if multi is not None:
+        r, names = multi
+        if r == "正":
+            return True, None, True
+        if r == "誤":
+            return False, f"{'・'.join(names)} の計算結果が正しくありません。行列の計算をもう一度確認してみましょう。", True
+        return None, None, True                  # 読めない答え・想定外の書き方は、判定不能(AI へ)
     r = check_matrix("", spec["question"], steps)
     if r == "判定不能":
         return None, None, True
@@ -281,6 +300,9 @@ def reference_answer(spec: dict, steps: list[str]) -> str | None:
             r = eval_vector_expr(spec["expr"], vector_definitions(spec["question"]))
             return None if r is None else sp.latex(r[1])
         if task == "matrix_expr":
+            multi = matrix_multi_reference(spec["question"], spec.get("targets"))
+            if multi is not None:
+                return multi
             M = matrix_expected(spec["question"], matrix_definitions(spec["question"]))
             return None if M is None else sp.latex(M)
         if task == "differentiate":
@@ -322,6 +344,11 @@ def judge_spec(question_index: int, spec: dict, steps: list[str]) -> dict | None
     ev["_spec"] = spec   # ×のときのヒント作りに使う内部の欄(evaluate_blocks が取り除く)
     if spec["task"] == "parity" and complete is False:
         ev["last_step_correct"] = True  # 偶奇を答えた行自体は正しい
+    if spec["task"] == "matrix_expr" and (len(spec.get("targets") or []) >= 2
+                                          or matrix_targets(spec["question"], matrix_definitions(spec["question"]))):
+        # 答えが複数ある問題は、最後の行の印を問題の判定で書き換えない
+        # (AB が誤りで BA が正しいとき、正しい BA の行に × が付かないように。行ごとの ○× はそのまま使う)
+        ev["last_step_correct"] = None
     return ev
 
 
@@ -361,8 +388,25 @@ def _matrix_compare(a: str, b: str, mdefs: dict | None):
     return _same_val(ma, mb)
 
 
+_MAT_NAME = re.compile(r"(?<![A-Za-z\\])([A-Z])(?![a-z])")
+
+
+def _has_matrix_name(text: str, mdefs: dict | None) -> bool:
+    """問題文で定義された行列の名前(A, B など)を含むか"""
+    if not mdefs:
+        return False
+    t = re.sub(r"\\(?:begin|end)\{[A-Za-z*]+\}", " ", text)
+    return any(m.group(1) in mdefs for m in _MAT_NAME.finditer(t))
+
+
 def _same_step(a_text: str, b_text: str, defs: dict, mdefs: dict | None = None):
-    """2つの式が同じ値か。ベクトル・数は値で、文字を含む式は今までどおり式として比べる"""
+    """2つの式が同じ値か。ベクトル・数は値で、文字を含む式は今までどおり式として比べる。
+    行列の名前を含む式は、行列としてだけ比べる(「B·A」と「A·B」を、入れ替えてよい文字の積として読まないため)"""
+    if budget_exhausted():
+        return None
+    # 行列の名前を含む式は、数として計算する前に、行列としてだけ比べる(A^{-1}A を 1、AB-BA を 0 にしない)
+    if _has_matrix_name(a_text, mdefs) or _has_matrix_name(b_text, mdefs):
+        return _matrix_compare(a_text, b_text, mdefs)
     va, vb = eval_step_value(a_text, defs), eval_step_value(b_text, defs)
     if va is not None and vb is not None:
         return _same_val(va, vb)
@@ -379,7 +423,29 @@ _NOT_EQ = re.compile(r"\\(?:neq?|leq?|geq?)(?![A-Za-z])|[≠≦≧≤≥]|<=|>=|
 
 def _compare(a: str, b: str, defs: dict, mdefs: dict | None = None):
     """2つの部分が同じ値か。両側とも読めて、含む文字が同じものだけ比べる(名前と値は比べない)。
-    問題文に行列の定義があれば、|A| や A^{-1} も行列の値として比べる。"""
+    問題文に行列の定義があれば、|A| や A^{-1} も行列の値として比べる。
+    採点の計算時間の予算を使い切っていたら、比べずに判定不能(None)。
+    式や行列の読み取り(この場で行う分)にかかった時間も、予算から引く
+    (行列を何十個も並べた行で、予算を使い切っても読み取りだけが続き、採点が長引くのを防ぐ)。
+    この場の分は、このスレッドの CPU 時間(time.thread_time)で数える。計算の枠の空きを待つ時間と、
+    別プロセスの計算の時間は入らない(run_limited が引く)。比べている間に、この場の簡約(simplify_limited)が
+    すでに予算から引いた分は差し引く(同じ時間を2回数えない)"""
+    if budget_exhausted():
+        return None
+    budget = current_budget()
+    c0 = time.thread_time()
+    s0 = inline_spent()
+    try:
+        return _compare_impl(a, b, defs, mdefs)
+    finally:
+        if budget is not None:
+            spend(max(0.0, (time.thread_time() - c0) - (inline_spent() - s0)))
+
+
+def _compare_impl(a: str, b: str, defs: dict, mdefs: dict | None = None):
+    # 行列の名前を含む式は、数として計算する前に、行列としてだけ比べる(読めなければ判定不能)
+    if _has_matrix_name(a, mdefs) or _has_matrix_name(b, mdefs):
+        return _matrix_compare(a, b, mdefs)
     va, vb = eval_step_value(a, defs), eval_step_value(b, defs)
     if va is not None and vb is not None:
         return _same_val(va, vb)
@@ -528,6 +594,15 @@ def classify_step(text: str, prev_steps: list[str] | None) -> str:
     return "claim"
 
 
+def _value_only(text: str, defs: dict, mdefs: dict | None) -> bool:
+    """式に、定義された行列・ベクトルの名前のほかに、文字(変数)が無いか"""
+    t = re.sub(r"\\(?:begin|end)\{[A-Za-z*]+\}", " ", text)
+    t = re.sub(r"\\[A-Za-z]+", " ", t)
+    names = set(mdefs or {}) | set(defs or {})
+    t = re.sub(r"[A-Za-z]+", lambda m: "" if m.group(0) in names or all(c in names for c in m.group(0)) else m.group(0), t)
+    return re.search(r"[A-Za-z]", t) is None
+
+
 def _claim_or_text_eval(p: dict, kind: str, defs: dict, mdefs: dict | None) -> dict:
     prev = [t for t in (p.get("previous_steps") or []) if not _is_text_line(t)]
     base = {"block_index": p["block_index"], "step_kind": kind}
@@ -539,8 +614,33 @@ def _claim_or_text_eval(p: dict, kind: str, defs: dict, mdefs: dict | None) -> d
     if r is None:
         r = verify_claim(p["text"], p.get("question_text") or "", prev)
     comment = {True: None, False: "この主張は、問題に当てはめると成り立ちません。確かめてみましょう。", None: None}[r]
-    return {**base, "is_correct": r, "verification_method": "rule" if r is not None else "undecided",
-            "comment": comment}
+    ev = {**base, "is_correct": r, "verification_method": "rule" if r is not None else "undecided",
+          "comment": comment}
+    if r is None:
+        # 「BA = (B)(A) = (展開式)」のように、新しい式の書き出しでも、その行の「=」の前後だけで値の流れを
+        # 確かめられる行は、直前の行とは比べずに、行の中だけで判定する(「=」ごとの行にも分ける)
+        try:
+            text = p["text"].strip().strip("$").strip()
+            # 値が決まる式(数だけの式と、問題文で定義された行列・ベクトルの名前)だけを対象にする。
+            # 文字を含む式は、問題の条件(「x^2 = x+1 のとき」など)を使った変形かもしれないので、比べない
+            if not _value_only(text, defs, mdefs):
+                return ev
+            chain = chain_results(text, defs, None, mdefs)
+            if len(chain) >= 2 and all(x["is_correct"] is not None for x in chain):
+                r = all(x["is_correct"] for x in chain)
+                ev["is_correct"] = r
+                ev["verification_method"] = "rule"
+                if r:
+                    ev["comment"] = None
+                else:
+                    bad = next(x for x in chain if x["is_correct"] is False)
+                    ev["comment"] = f"この行の{bad['eq']}つ目の「=」の前後で、値が一致しません。計算を確認してみましょう。"
+                ev["parts"] = chain
+                lead = not split_top(text, seps="=")[0].strip()
+                ev["rows"] = _rows_for_display(chain, lead, attribute_errors(chain, defs, mdefs))
+        except Exception as exc:   # 行の中で確かめられなければ、判定不能のまま(採点全体は止めない)
+            logging.getLogger(__name__).debug("主張の行の中の計算を確かめられませんでした: %s", exc)
+    return ev
 
 
 _PLUS_C_END = re.compile(r"\+\s*C\s*$")
@@ -605,6 +705,13 @@ def _verify_steps_impl(paired_solutions: list[dict]) -> list[dict]:
         defs = vector_definitions(p.get("question_text") or "")
         mdefs = matrix_definitions(p.get("question_text") or "")
         text = p["text"]
+        if budget_exhausted():
+            # 予算を使い切ったあとは、比べられる部分だけで ○ にしないよう、判定不能にする(説明の文章はそのまま)
+            kind = classify_step(text, prev)
+            out.append({"block_index": p["block_index"], "is_correct": None,
+                        "verification_method": "n/a" if kind == "text" else "undecided",
+                        "comment": None, "step_kind": kind})
+            continue
         iv = _integral_step_eval(p, text, prev)
         if iv is not None:
             out.append(iv)
@@ -619,6 +726,10 @@ def _verify_steps_impl(paired_solutions: list[dict]) -> list[dict]:
         chain = chain_results(text, defs, _rhs_top(prev[-1]) if prev else None, mdefs)
         cv = [x["is_correct"] for x in chain if x["is_correct"] is not None]
         c = None if not cv else all(cv)
+        if budget_exhausted() and r is not False and c is not False and any(x["is_correct"] is None for x in chain):
+            r = c = None   # 途中で予算が切れ、比べ残した「=」がある。残りの一致だけで ○ にしない
+        if r is True and c is None and chain and _has_matrix_name(text, mdefs):
+            r = None       # 行列の行で、行の中の「=」が全部読めない(√2·A など)。前の行との一致だけで ○ にしない
         if r is False or c is False:
             r = False
         elif r is True or c is True:
