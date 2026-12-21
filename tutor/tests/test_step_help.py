@@ -261,6 +261,26 @@ class AnswerRoutingTest(unittest.TestCase):
         resp, _ = handle_turn(st2, {"answer": "5"}, _d())
         self.assertEqual(resp["debug"].get("route"), "check_answer")
 
+    def test_wrapped_number_in_chat_grades_the_step(self):
+        # 「0です」と文で打つと数と読めず、前の確認問題の「値が違います」になった（2026-12-21 astra6.3 のレビュー）
+        st = StepHelpTest._answered(StepHelpTest())
+        _, st = handle_turn(st, {"choice_id": "step_help:0"}, _d())
+        st["check_q"] = {"id": "cq_w2", "text_md": "問い", "answer_format": "number", "gold": {"type": "number", "value": "5"}}
+        value = st["step_q"]["value"]
+        resp, st2 = handle_turn(st, {"text": f"{value}です"}, _d())
+        self.assertNotEqual(resp["debug"]["route"], "check_answer")
+        self.assertIn("正解", resp["text_md"])
+        for text in ["たぶん 5 です", "5 か 6 です"]:
+            resp, st3 = handle_turn(st, {"text": text}, _d())
+            self.assertNotEqual(resp["debug"]["route"], "check_answer", text)
+            self.assertIsNotNone(st3["step_q"], text)
+
+    def test_wrapped_number_parser(self):
+        for text, want in [("0です", 0), ("答えは 3", 3), ("-1 かな？", -1), ("7/2 だと思います。", 3.5)]:
+            self.assertEqual(SH.parse_number(text), want, text)
+        for text in ["です", "3 と 4 です", "x です"]:
+            self.assertIsNone(SH.parse_number(text), text)
+
     def test_hint_view_explanations_are_not_written_by_the_model(self):
         st = StepHelpTest._answered(StepHelpTest())
         st["step_view"]["hint"] = True

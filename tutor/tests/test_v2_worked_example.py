@@ -64,7 +64,8 @@ class WorkedExampleTests(unittest.TestCase):
     def test_example_appended_by_code(self):
         resp, llm = self._turn(example_plan=PLAN_RANK, answer_procedure="階数は階段形の0でない行の数です。")
         self.assertIn("**計算の例**（数はシステムが計算）", resp["text_md"])
-        self.assertIn("\\operatorname{rank} X = 2", resp["text_md"])
+        self.assertIn("\\operatorname{rank} A = 2", resp["text_md"])
+        self.assertIn(WE.EX_NOTE, resp["text_md"])
         self.assertNotIn("{{", resp["text_md"])
         user = [c for c in llm.calls if c["task"] == "answer_procedure"][0]["kwargs"]["messages"][-1]["content"]
         self.assertIn("下の計算の例", user)

@@ -82,6 +82,24 @@ def stale_response(ctx, buttons=None) -> dict:
                         options=[{"id": f"{EXPLAIN}{q['i']}", "label": explain_label(st)}] + list(buttons or []))
 
 
+def which_answer_response(ctx, buttons=None) -> dict:
+    """「やってみよう」の欄が開いているときに、数だけでない答えらしい文が来た：どの問いへの答えか決めず、今の問いと欄を出し直す。"""
+    st = ctx.state
+    q = st.get("step_q") or {}
+    full = (st.get("step_view") or {}).get("full") or []
+    d = None
+    if q and q.get("i") is not None and q["i"] < len(full):
+        items = _items(full[q["i"]])
+        d = items[q["k"]] if q.get("k") is not None and q["k"] < len(items) else None
+    ctx.debug["route"] = "step_stale"  # 今開いている問いは消さない
+    if not d:
+        return ctx.response("answer", "どの問いへの答えか分からなかったので、採点していません。", options=list(buttons or []))
+    return ctx.response("answer", "どの問いへの答えか分からなかったので、採点していません。"
+                        f"いまの「やってみよう」の答えなら、数だけを下の欄に入れてください：$${d['expr']}$$",
+                        check_question=box(st, q["i"], q["k"]),
+                        options=[{"id": f"{EXPLAIN}{q['i']}", "label": explain_label(st)}] + list(buttons or []))
+
+
 def stuck_step(st: dict, text: str) -> int | None:
     """「ここが分からない」「2 段目が分からない」「もっと細かく」と打った：どの段のことか（無ければ None）。
     段の番号が無ければ、値を伏せた段があればその最初、無ければ最後の段。"""
@@ -107,11 +125,19 @@ _HALF = str.maketrans("０１２３４５６７８９＋－．／（）＄−–
 _NUMBER = re.compile(r"([+-]?)(?:\\frac\{(\d+)\}\{(\d+)\}|(\d+(?:\.\d+)?|\.\d+)(?:/([+-]?\d+))?)")
 
 
+_WRAP_HEAD = re.compile(r"^(?:答えは|こたえは|答え\s*[:：]|値は)\s*")
+_WRAP_TAIL = re.compile(r"\s*(?:です|でした|だと思います|だと思う|と思います|かな|かも|だよ|だ|になります|になる)\s*[。．!！?？]*$")
+
+
 def parse_number(text) -> Fraction | None:
     """数 1 つ（-3、2.5、.5、7/2、4/-2、\\frac{7}{2}、(-3)、$-3$、全角の数字）だけを読む。それ以外（式・文字・行列・数の並び）は None。
     学生の答えと、システムが持つ値の両方をこれで読む（読み方が 2 通りあると「1+7」が正解・「2+5」が誤りになった）。
     文字を消してつなげない（「2\\left(3\\right)」「2$3」を 23 と読んだ：2026-12-21 astra6.3 のレビュー）。外側の括弧・$ だけを外す。"""
     t = str(text or "").translate(_HALF).strip().rstrip("。")
+    # 数に添えた言葉（「0です」「答えは 3」「-1 かな」）は外す。チャットで「0です」と打つと数と読めず、
+    # 前の確認問題の答えとして採点された（2026-12-21 astra6.3 のレビュー）
+    t = _WRAP_HEAD.sub("", t)
+    t = _WRAP_TAIL.sub("", t)
     if len(t) > 40:
         return None
     for _ in range(2):

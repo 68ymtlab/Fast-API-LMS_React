@@ -504,6 +504,11 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     if stuck is not None:
         return SH.help_response(ctx, stuck, buttons=_step_buttons(st))
     if _check_active(st) and CQ.looks_like_answer(st["check_q"], text):
+        last = str(st.get("last_cq") or "")
+        if st.get("step_q") and (not last or last.startswith("step")):
+            # 前のターンで出したのは「やってみよう」の欄：確認問題の答えか分からないので採点せず、今の問いを出し直す
+            # （「0です」が前の確認問題の「値が違います」になり、やってみようも閉じた：2026-12-21 astra6.3 のレビュー）
+            return SH.which_answer_response(ctx, buttons=_step_buttons(st))
         return CF.grade_answer(ctx, text)
     # 待ちへの返事ではない → 新しい質問（前の聞き返し・確認は捨てる）
     if ptype:

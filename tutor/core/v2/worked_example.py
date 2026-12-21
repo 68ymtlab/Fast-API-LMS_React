@@ -623,20 +623,15 @@ HEAD_EXAMPLE = "**計算の例**"
 HEAD_STEPS = "**計算の例の手順**"  # 例をたどる段を説明に入れたとき（画面は閉じた欄で出す）
 
 
-_EX_NAMES = {"A": "X", "B": "Y", "C": "Z"}
+EX_NOTE = "質問の行列とは別の、やり方を見るための行列です（記号が同じでも中身は違います）。"
 
 
 def calc_text(ex: dict) -> str:
-    """計算の例の本文（問題・手順・答え・検算。数はすべてコード）。例の行列は質問の行列と別の名前（X, Y, Z）にして、
-    別の行列だと書く。質問と同じ A と呼んでいて、質問の行列（階数 2）を計算して階数 3 と間違えたように見えた
-    （2026-12-21 の手元の確認）。"""
-    t = G.deterministic_calc_text(ex["problem"], ex["result"])
-    p = ex["problem"]
-    names = set((p.get("matrices") if isinstance(p, dict) else getattr(p, "matrices", None)) or {})
-    for a, x in _EX_NAMES.items():
-        if a in names:
-            t = re.sub(rf"(?<![A-Za-z\\]){a}(?![A-Za-z])", x, t)
-    return "質問の行列とは別の、やり方を見るための行列です。\n\n" + t
+    """計算の例の本文（問題・手順・答え・検算。数はすべてコード）。質問の行列と別の行列だと先に書く。
+    質問と同じ A と呼ぶ例を何も書かずに出していて、質問の行列（階数 2）を計算して階数 3 と間違えたように見えた
+    （2026-12-21 の手元の確認）。例の中の名前だけを X, Y に替えると、手順の名前（AB、P^{-1}AP、AA）が元のままで
+    食い違った（2026-12-21 astra6.3 のレビュー）ので、名前は替えずに書き添える。"""
+    return EX_NOTE + "\n\n" + G.deterministic_calc_text(ex["problem"], ex["result"])
 
 
 def qa_block(ex: dict, head: str = HEAD_EXAMPLE) -> str:
