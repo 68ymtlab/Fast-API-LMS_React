@@ -199,6 +199,81 @@ def matrix_value(text: str):
     if c is None or c.free_symbols: return None
     return c * M
 
+# ---------- 答えが複数ある行列の問題(「積 AB と BA を求めよ」) ----------
+_TARGET = re.compile(r"^[0-9]*[A-Z](?:[+\-]?[0-9]*[A-Z])*$")
+
+def matrix_targets(question_text: str, defs: dict) -> list[str]:
+    """「積 AB と BA を求めよ」→ ["AB", "BA"]。「と」「、」で並んだ求めるものを、問題文の最後の行から取り出す。
+    2つ以上そろわない(1つだけ、読めないものが混じる、行列の名前が定義にない)ときは []。
+    「AB = BA かどうか答えよ」のような、行列を求めない問いは含めない"""
+    if not defs: return []
+    last = question_text.strip().split("\n")[-1].replace("$", "")
+    m = re.search(r"([^。]*?)を求め", last)
+    if not m: return []
+    seg = m.group(1)
+    seg = re.split(r"のとき|とき|について|に対して", seg)[-1]
+    seg = re.sub(r"\\(?:times|cdot)", "", seg)
+    seg = re.sub(r"積|和|差|行列|それぞれ|の値", " ", seg).strip(" 、,，")
+    seg = re.sub(r"^\s*[（(]?\d+[）)]\s*", "", seg)   # 先頭の「(1)」は外す
+    parts = [x.replace(" ", "") for x in re.split(r"と|、|,|，|および|及び", seg)]
+    parts = [x for x in parts if x]
+    if len(parts) < 2 or len(parts) > 6: return []
+    if not all(_TARGET.match(x) and set(re.findall(r"[A-Z]", x)) <= set(defs) for x in parts): return []
+    return list(dict.fromkeys(parts))
+
+def matrix_answers_by_target(student_steps: list[str], targets: list[str]) -> dict:
+    """学生の解答から、求めるものごとの答え(行列)を探す。
+    「AB = … = (6 −3; 11 5)」のように、名前で始まる計算の流れの最後の値を、その名前の答えにする
+    (「= …」で始まる行は、直前の名前の続き)。「答え AB = (…) BA = (…)」のように1行に複数あってもよい。
+    あとに書かれた値ほど優先する(「答え」の行があれば、それが最後になる)"""
+    found: dict = {}
+    current = None
+    pat = re.compile(r"(?<![A-Za-z\\])(" + "|".join(re.escape(t) for t in sorted(targets, key=len, reverse=True)) + r")\s*=")
+    for st in student_steps:
+        t = st.replace("$", "").strip()
+        hits = list(pat.finditer(t))
+        if not hits:
+            if t.startswith("=") and current is not None:
+                v = matrix_value(t)
+                if v is not None: found[current] = v
+            else:
+                current = None
+            continue
+        for i, h in enumerate(hits):
+            end = hits[i + 1].start() if i + 1 < len(hits) else len(t)
+            piece = t[h.start():end].strip()
+            current = h.group(1)
+            v = matrix_value(piece)
+            if v is not None: found[current] = v
+    return found
+
+def check_matrix_multi(question_text: str, student_steps: list[str]):
+    """答えが複数ある行列の問題の判定。対象外なら None。
+    戻り値: ("正", []) / ("誤", 違っていた名前) / ("未完", 答えのない名前) / ("判定不能", [])"""
+    defs = matrix_definitions(question_text)
+    targets = matrix_targets(question_text, defs)
+    if not targets: return None
+    expected = {t: eval_matrix_expr(t, defs) for t in targets}
+    if any(v is None for v in expected.values()): return ("判定不能", [])
+    answers = matrix_answers_by_target(student_steps, targets)
+    wrong = [t for t in targets if t in answers and (answers[t].shape != expected[t].shape or not (answers[t] - expected[t]).is_zero_matrix)]
+    if wrong: return ("誤", wrong)
+    missing = [t for t in targets if t not in answers]
+    if missing: return ("未完", missing)
+    return ("正", [])
+
+def matrix_multi_reference(question_text: str) -> str | None:
+    """×のときのヒント用に、求めるものごとの正しい答えを「AB = …, BA = …」の形で返す(学生には見せない)"""
+    defs = matrix_definitions(question_text)
+    targets = matrix_targets(question_text, defs)
+    if not targets: return None
+    out = []
+    for t in targets:
+        M = eval_matrix_expr(t, defs)
+        if M is None: return None
+        out.append(f"{t} = {sp.latex(M)}")
+    return ", ".join(out)
+
 def check_matrix(setup_text, question_text, student_steps):
     exp = matrix_expected(question_text, matrix_definitions(setup_text + "\n" + question_text))
     ans = None

@@ -15,7 +15,8 @@ from .safe_expr import budget_exhausted, current_budget, _spend
 from .math_check import (latex_to_expr, same_value, check_matrix, check_parity,
                          matrix_definitions, eval_matrix_expr, bare_matrix, last_number,
                          vector_definitions, eval_vector_expr, eval_step_value, last_vector,
-                         split_top, eval_matrix_step, matrix_expected)
+                         split_top, eval_matrix_step, matrix_expected,
+                         check_matrix_multi, matrix_multi_reference)
 
 # 正規表現は、量指定子(\s* と .+? など)が同じ文字を取り合わない形にする。取り合う形だと、空白の多い行で
 # 入力の長さの2乗・3乗の時間がかかり、照合中は GIL を離さないので、ほかの処理(health など)も止まる。
@@ -172,6 +173,17 @@ def _judge_vector_expr(spec, steps):
 
 
 def _judge_matrix_expr(spec, steps):
+    # 「積 AB と BA を求めよ」のように、求めるものが複数ある問題は、1つずつ確かめる
+    multi = check_matrix_multi(spec["question"], steps)
+    if multi is not None:
+        r, names = multi
+        if r == "正":
+            return True, None, True
+        if r == "誤":
+            return False, f"{'・'.join(names)} の計算結果が正しくありません。行列の計算をもう一度確認してみましょう。", True
+        if r == "未完":
+            return False, f"{'・'.join(names)} の答えが書かれていません。", False
+        return None, None, True
     r = check_matrix("", spec["question"], steps)
     if r == "判定不能":
         return None, None, True
@@ -282,6 +294,9 @@ def reference_answer(spec: dict, steps: list[str]) -> str | None:
             r = eval_vector_expr(spec["expr"], vector_definitions(spec["question"]))
             return None if r is None else sp.latex(r[1])
         if task == "matrix_expr":
+            multi = matrix_multi_reference(spec["question"])
+            if multi is not None:
+                return multi
             M = matrix_expected(spec["question"], matrix_definitions(spec["question"]))
             return None if M is None else sp.latex(M)
         if task == "differentiate":
@@ -323,6 +338,8 @@ def judge_spec(question_index: int, spec: dict, steps: list[str]) -> dict | None
     ev["_spec"] = spec   # ×のときのヒント作りに使う内部の欄(evaluate_blocks が取り除く)
     if spec["task"] == "parity" and complete is False:
         ev["last_step_correct"] = True  # 偶奇を答えた行自体は正しい
+    if spec["task"] == "matrix_expr" and complete is False:
+        ev["last_step_correct"] = None  # 答えの足りない問題は、最後の行の印を変えない(書いた答え自体は合っている)
     return ev
 
 
