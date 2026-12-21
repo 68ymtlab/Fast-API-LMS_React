@@ -10,7 +10,7 @@ LLM が決めるのは「何の問題か」だけ。○×は必ず JUDGES(SymPy)
 """
 from __future__ import annotations
 import json, logging, os, re, threading, time, urllib.request
-from .math_check import latex_to_expr
+from .math_check import latex_to_expr, matrix_definitions, normalize_target, valid_matrix_targets, asked_part
 from .rule_verify import spec_from_rules, judge_spec
 
 logger = logging.getLogger(__name__)
@@ -36,20 +36,23 @@ SCHEMA = {
         "expr": {"type": ["string", "null"]},
         "var": {"type": ["string", "null"]},
         "name": {"type": ["string", "null"]},
+        "targets": {"type": ["array", "null"], "items": {"type": "string"}},
     },
-    "required": ["task", "expr", "var", "name"],
+    "required": ["task", "expr", "var", "name", "targets"],
 }
 SYSTEM = """あなたは数学の問題文を読んで、「どの種類の計算問題か」を JSON で答えます。答えを解いてはいけません。
 task は次のいずれか:
 - vector_expr: ベクトル(a=(1,2,3) や縦ベクトル)の和・差・スカラー倍・内積・外積を求める問題。expr に求める式(例: a+b, 2a-3b, a・b, a×b)
-- matrix_expr: 行列の和・差・積・スカラー倍などを計算して行列を求める問題
+- matrix_expr: 行列の和・差・積・スカラー倍などを計算して行列を求める問題。targets に、求める行列の式をすべて、
+  問題文に書かれたとおりに写す(例: 「積 AB と BA を求めよ」→ ["AB", "BA"]、「A+B を求めよ」→ ["A+B"])。
+  行列を求めない問い(「AB = BA かどうか答えよ」など)は targets に入れない
 - parity: 関数が偶関数か奇関数かを判定する問題。expr に関数の式、var に変数
 - differentiate: 関数の微分。expr に微分する式(問題文に書かれたとおり)、var に変数
 - determinant: 行列式を求める問題。expr に行列式の中身(例: A, 2A, B)
 - inverse: 逆行列を求める問題。name に行列の名前(例: A)
 - unsupported: 上のどれでもない(極限、積分、固有値、連立方程式など)
 expr は問題文に書かれている文字列をそのまま写すこと。書かれていない式を作ってはいけません。式は問題文の最後の行から写すこと。
-迷うとき、判断できないときは unsupported と答えること。該当しない項目は null。"""
+迷うとき、判断できないときは unsupported と答えること。該当しない項目は null(matrix_expr 以外の targets も null)。"""
 
 _EXPR_TASKS = ("parity", "differentiate", "determinant", "vector_expr")
 _VEC_MARK = r"\\(?:vec|mathbf|boldsymbol|overrightarrow|bm)\s*\{\s*([A-Za-z])\s*\}"
@@ -91,12 +94,27 @@ def key(spec):
     if spec.get("func") and not spec.get("expr"):
         spec["expr"] = spec["func"]
     t = spec.get("task")
-    if t in ("unsupported", "matrix_expr"): return (t,)
+    if t == "matrix_expr": return (t, _targets_id(spec))
+    if t == "unsupported": return (t,)
     if t == "vector_expr": return (t, vec_id(spec.get("expr")))
     if t in ("parity", "differentiate"): return (t, expr_id(spec.get("expr")), norm(spec.get("var")))
     if t == "determinant": return (t, expr_id(spec.get("expr")))
     if t == "inverse": return (t, norm(spec.get("name")))
     return (t,)
+
+
+def _targets_id(spec):
+    """求めるもの(行列の式)の集まりを、順番と書き方の揺れによらない形にする。無ければ None"""
+    ts = spec.get("targets")
+    if not ts or not isinstance(ts, list):
+        return None
+    return tuple(sorted({normalize_target(t) for t in ts if isinstance(t, str) and t.strip()})) or None
+
+
+def _stands_alone(expr, text):
+    """expr が text の中に、前後に式の続きのない形で現れるか(「A^2」の中の「A」は当てはまらない)"""
+    pat = r"(?<![A-Za-z0-9\\^_{+\-])" + re.escape(expr) + r"(?![A-Za-z0-9^_{(\[+\-])"
+    return re.search(pat, text) is not None
 
 
 def last_line(q):
@@ -114,6 +132,15 @@ def provenance_ok(spec, q):
         return bool(e) and norm(c) in norm(ll2)
     if t == "inverse":
         return bool(spec.get("name")) and spec["name"] in last_line(q)
+    if t == "matrix_expr" and spec.get("targets"):
+        # 求めるものが、問題文の最後の行に「独立した式として」書かれていて、定義された行列の名前だけでできていること。
+        # 「A^2 を求めよ」の A や、「AB^{-1}」の AB のように、式の一部だけを写したものは認めない
+        # 確かめる範囲は「…を求め」の部分(行列の定義「A = (…)」の中の A を、求めるものと取り違えないため)
+        tid = _targets_id(spec)
+        part = asked_part(q)
+        ll = normalize_target(part if part is not None else last_line(q))
+        return (bool(tid) and valid_matrix_targets(list(tid), matrix_definitions(q))
+                and all(_stands_alone(x, ll) for x in tid))
     return True
 
 
@@ -188,7 +215,8 @@ def to_judge_spec(llm, q):
     if t == "unsupported" or t not in ("vector_expr", "matrix_expr", "parity", "differentiate", "determinant", "inverse"):
         return None
     if t == "matrix_expr":
-        return {"task": t, "question": q}
+        tid = _targets_id(llm)
+        return {"task": t, "question": q, "targets": list(tid)} if tid else {"task": t, "question": q}
     if t == "inverse":
         return {"task": t, "name": llm["name"], "question": q} if llm.get("name") else None
     expr = clean_expr(llm.get("expr"))
@@ -215,6 +243,17 @@ def decide(rule, llm, reason, q):
     if rule and llm:
         if key(rule) == key(llm):
             return rule, "rule+llm", "confirmed"
+        if rule.get("task") == llm.get("task") == "matrix_expr":
+            if _targets_id(llm) is None:
+                # LLM は種類だけ答え、求めるものを書かなかった → 種類の一致で、ルールの仕様書を使う(前からの動き)
+                return rule, "rule+llm", "confirmed"
+            if _targets_id(rule) is not None and set(_targets_id(llm)) < set(_targets_id(rule)):
+                # LLM が求めるものの一部を書き落とした → ルールが並びとして読んだ求めるものを使う(確定ではなくルール扱い)
+                return rule, "rule", "rule"
+            if _targets_id(rule) is None:
+                # ルールは求めるものを読めず、LLM だけが読めた(3回一致・問題文にある・定義された行列)→ 推定として使う
+                js = to_judge_spec(llm, q)
+                return (js, "llm", "estimated") if js else (None, "llm-unsupported", None)
         return None, "conflict", None            # 食い違い → SymPy では採点しない
     if rule:
         return rule, "rule", "rule"              # LLM が使えない/採用できない → 従来どおり
@@ -236,7 +275,10 @@ def resolve_problem(pg, call=None):
         reason = "rule_only"                     # LLM は呼ばない(時間も節約できる)
     elif call is not None and os.environ.get("NOTEVLM_SPEC_LLM", "1") != "0":
         try:
-            llm, reason = write_spec(q, call, 1 if rule else 3)   # ルールがあるときは突き合わせ用に1回だけ
+            # ルールがあるときは突き合わせ用に1回だけ。ただし、行列の問題で、ルールが求めるものを読めないときは、
+            # LLM の求めるものだけで採点することがあるので、3回書かせて一致を確かめる
+            weak_rule = bool(rule) and rule.get("task") == "matrix_expr" and not rule.get("targets")
+            llm, reason = write_spec(q, call, 1 if rule and not weak_rule else 3)
         except Exception as exc:
             logger.warning("仕様書の作成で例外: %s", exc)
     write_s = time.monotonic() - t_ws

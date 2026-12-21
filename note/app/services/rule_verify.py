@@ -11,12 +11,13 @@ import sympy as sp
 from .claim_verify import verify_claim
 from . import integral_check as ic
 from .safe_expr import det_limited, inv_limited, matrix_simplify_limited, simplify_limited
-from .safe_expr import budget_exhausted, current_budget, _spend
+from .safe_expr import budget_exhausted, current_budget, inline_spent, spend
 from .math_check import (latex_to_expr, same_value, check_matrix, check_parity,
                          matrix_definitions, eval_matrix_expr, bare_matrix, last_number,
                          vector_definitions, eval_vector_expr, eval_step_value, last_vector,
                          split_top, eval_matrix_step, matrix_expected,
-                         check_matrix_multi, matrix_multi_reference, matrix_targets)
+                         check_matrix_multi, matrix_multi_reference, matrix_targets,
+                         check_matrix_targets)
 
 # 正規表現は、量指定子(\s* と .+? など)が同じ文字を取り合わない形にする。取り合う形だと、空白の多い行で
 # 入力の長さの2乗・3乗の時間がかかり、照合中は GIL を離さないので、ほかの処理(health など)も止まる。
@@ -106,7 +107,9 @@ def spec_from_rules(question_text: str) -> dict | None:
         if name:
             return {"task": "inverse", "name": name, "question": q}
     if "\\begin{pmatrix}" in q and "求め" in last:
-        return {"task": "matrix_expr", "question": q}
+        # 求めるもの(AB、A+B など)をルールで読めたら添える。LLM の仕様書と、求めるものまで突き合わせる
+        targets = matrix_targets(q, matrix_definitions(q), min_parts=1)
+        return {"task": "matrix_expr", "question": q, "targets": targets} if targets else {"task": "matrix_expr", "question": q}
     if "偶関数" in q and "奇関数" in q:
         m = _FUNC.search(last)
         if m:
@@ -173,8 +176,13 @@ def _judge_vector_expr(spec, steps):
 
 
 def _judge_matrix_expr(spec, steps):
-    # 「積 AB と BA を求めよ」のように、求めるものが複数ある問題は、1つずつ確かめる
-    multi = check_matrix_multi(spec["question"], steps)
+    # 求めるもの(targets)が仕様書にあれば、それを1つずつ確かめる(ルールと LLM が一致したもの、
+    # またはルールが読めず LLM だけが読めたもの)。無ければ、問題文から読める範囲で確かめる
+    if spec.get("targets"):
+        multi = check_matrix_targets(spec["question"], steps, spec["targets"])
+    else:
+        # 「積 AB と BA を求めよ」のように、求めるものが複数ある問題は、1つずつ確かめる
+        multi = check_matrix_multi(spec["question"], steps)
     if multi is not None:
         r, names = multi
         if r == "正":
@@ -292,7 +300,7 @@ def reference_answer(spec: dict, steps: list[str]) -> str | None:
             r = eval_vector_expr(spec["expr"], vector_definitions(spec["question"]))
             return None if r is None else sp.latex(r[1])
         if task == "matrix_expr":
-            multi = matrix_multi_reference(spec["question"])
+            multi = matrix_multi_reference(spec["question"], spec.get("targets"))
             if multi is not None:
                 return multi
             M = matrix_expected(spec["question"], matrix_definitions(spec["question"]))
@@ -336,7 +344,8 @@ def judge_spec(question_index: int, spec: dict, steps: list[str]) -> dict | None
     ev["_spec"] = spec   # ×のときのヒント作りに使う内部の欄(evaluate_blocks が取り除く)
     if spec["task"] == "parity" and complete is False:
         ev["last_step_correct"] = True  # 偶奇を答えた行自体は正しい
-    if spec["task"] == "matrix_expr" and matrix_targets(spec["question"], matrix_definitions(spec["question"])):
+    if spec["task"] == "matrix_expr" and (len(spec.get("targets") or []) >= 2
+                                          or matrix_targets(spec["question"], matrix_definitions(spec["question"]))):
         # 答えが複数ある問題は、最後の行の印を問題の判定で書き換えない
         # (AB が誤りで BA が正しいとき、正しい BA の行に × が付かないように。行ごとの ○× はそのまま使う)
         ev["last_step_correct"] = None
@@ -395,11 +404,12 @@ def _same_step(a_text: str, b_text: str, defs: dict, mdefs: dict | None = None):
     行列の名前を含む式は、行列としてだけ比べる(「B·A」と「A·B」を、入れ替えてよい文字の積として読まないため)"""
     if budget_exhausted():
         return None
+    # 行列の名前を含む式は、数として計算する前に、行列としてだけ比べる(A^{-1}A を 1、AB-BA を 0 にしない)
+    if _has_matrix_name(a_text, mdefs) or _has_matrix_name(b_text, mdefs):
+        return _matrix_compare(a_text, b_text, mdefs)
     va, vb = eval_step_value(a_text, defs), eval_step_value(b_text, defs)
     if va is not None and vb is not None:
         return _same_val(va, vb)
-    if _has_matrix_name(a_text, mdefs) or _has_matrix_name(b_text, mdefs):
-        return _matrix_compare(a_text, b_text, mdefs)
     ea, eb = latex_to_expr(a_text), latex_to_expr(b_text)
     r = same_value(eb, ea)
     if r is None:
@@ -418,24 +428,27 @@ def _compare(a: str, b: str, defs: dict, mdefs: dict | None = None):
     式や行列の読み取り(この場で行う分)にかかった時間も、予算から引く
     (行列を何十個も並べた行で、予算を使い切っても読み取りだけが続き、採点が長引くのを防ぐ)。
     この場の分は、このスレッドの CPU 時間(time.thread_time)で数える。計算の枠の空きを待つ時間と、
-    別プロセスの計算の時間(run_limited が引く)は入らない"""
+    別プロセスの計算の時間は入らない(run_limited が引く)。比べている間に、この場の簡約(simplify_limited)が
+    すでに予算から引いた分は差し引く(同じ時間を2回数えない)"""
     if budget_exhausted():
         return None
     budget = current_budget()
     c0 = time.thread_time()
+    s0 = inline_spent()
     try:
         return _compare_impl(a, b, defs, mdefs)
     finally:
         if budget is not None:
-            _spend(max(0.0, time.thread_time() - c0))
+            spend(max(0.0, (time.thread_time() - c0) - (inline_spent() - s0)))
 
 
 def _compare_impl(a: str, b: str, defs: dict, mdefs: dict | None = None):
+    # 行列の名前を含む式は、数として計算する前に、行列としてだけ比べる(読めなければ判定不能)
+    if _has_matrix_name(a, mdefs) or _has_matrix_name(b, mdefs):
+        return _matrix_compare(a, b, mdefs)
     va, vb = eval_step_value(a, defs), eval_step_value(b, defs)
     if va is not None and vb is not None:
         return _same_val(va, vb)
-    if _has_matrix_name(a, mdefs) or _has_matrix_name(b, mdefs):
-        return _matrix_compare(a, b, mdefs)   # 行列の名前を含む式は、行列としてだけ比べる(読めなければ判定不能)
     ea, eb = latex_to_expr(a), latex_to_expr(b)
     if ea is None or eb is None or ea.free_symbols != eb.free_symbols:
         return _matrix_compare(a, b, mdefs)
@@ -715,6 +728,8 @@ def _verify_steps_impl(paired_solutions: list[dict]) -> list[dict]:
         c = None if not cv else all(cv)
         if budget_exhausted() and r is not False and c is not False and any(x["is_correct"] is None for x in chain):
             r = c = None   # 途中で予算が切れ、比べ残した「=」がある。残りの一致だけで ○ にしない
+        if r is True and c is None and chain and _has_matrix_name(text, mdefs):
+            r = None       # 行列の行で、行の中の「=」が全部読めない(√2·A など)。前の行との一致だけで ○ にしない
         if r is False or c is False:
             r = False
         elif r is True or c is True:

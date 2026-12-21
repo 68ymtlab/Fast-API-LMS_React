@@ -84,7 +84,8 @@ function wrapBareScripts(text: string): string {
   if (((text.replace(MATH_SPAN, "")).match(/\$/g) || []).length % 2 === 1) return text;
   // 前後の数式の区切り(「$」)も見て、「A^{-1}$B$」が「$A^{-1}$$B$」(区切りが壊れる)にならないようにする
   const fix = (t: string, pre: string, post: string) => {
-    const r = (pre + t + post).replace(BARE_SCRIPT, (_m, a: string) => `$${a}$`);
+    // 囲む候補の中に、中かっこのない2文字以上の指数・添字や「^-」があれば囲まない((x^10+1)^2 の x^10 など)
+    const r = (pre + t + post).replace(BARE_SCRIPT, (m0, a: string) => (/[\^_](?:-|[A-Za-z0-9]{2})/.test(a) ? m0 : `$${a}$`));
     return r.slice(pre.length, r.length - post.length);
   };
   const re = new RegExp(MATH_SPAN.source, "g");

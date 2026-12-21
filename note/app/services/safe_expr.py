@@ -483,6 +483,18 @@ def _spend(seconds: float) -> None:
         b.spend(seconds)
 
 
+# 予算から引く(ほかのモジュールから使う公開の名前)
+spend = _spend
+
+# このスレッドで、別プロセスを使わずにこの場で計算して(小さい式の簡約など)予算から引いた時間の合計。
+# 呼び出し元が、この場の CPU 時間をまとめて予算から引くときに、同じ時間を2回数えないために使う
+_inline = threading.local()
+
+
+def inline_spent() -> float:
+    return getattr(_inline, "spent", 0.0)
+
+
 @contextmanager
 def inherit_budget(budget):
     """別のスレッドで、呼び出し元と同じ予算を使う(使った時間は、呼び出し元の予算から引かれる)"""
@@ -720,7 +732,9 @@ def simplify_limited(expr, seconds: float = SIMPLIFY_SECONDS):
         except Exception:
             return None
         finally:
-            _spend(time.monotonic() - started)
+            elapsed = time.monotonic() - started
+            _spend(elapsed)
+            _inline.spent = inline_spent() + elapsed    # この場で計算した分(呼び出し元の二重計上を防ぐ)
     return run_limited(lambda: sp.simplify(expr), seconds, default=None)
 
 

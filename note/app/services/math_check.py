@@ -147,7 +147,7 @@ _PM = re.compile(r"\\begin\{pmatrix\}(.*?)\\end\{pmatrix\}", re.S)
 
 def _cell_expr(c: str):
     """行列の1成分を式にする。成分の末尾の「,」「;」(展開式を「2·1+1·4, …」と書いたとき)は外す"""
-    return latex_to_expr(c.strip().rstrip(",;，、").strip())
+    return latex_to_expr(re.sub(r"(?<!\\)[,;，、]\s*$", "", c.strip()).strip())   # 「\,」(空白)の「,」は外さない
 
 def parse_matrix(text: str):
     ms = list(_PM.finditer(text))
@@ -207,8 +207,8 @@ _ASK = re.compile(r"([^。]*?)を(?:それぞれ|各々|おのおの)?求め")
 _LIST_SEP = r"と|、|,|，|および|及び"
 
 def _norm_names(t: str) -> str:
-    """名前の書き方の揺れをそろえる: 「A B」「A\cdot B」→「AB」、「A + B」→「A+B」"""
-    t = re.sub(r"(?<=[A-Z])\s*(?:\\cdot|\\times|\*)?\s*(?=[A-Z](?![a-z]))", "", t)
+    """名前の書き方の揺れをそろえる: 「A B」「A\\cdot B」→「AB」、「A + B」→「A+B」"""
+    t = re.sub(r"(?<=[A-Z])\s*(?:\\cdot|\\times|[*×・·⋅])?\s*(?=[A-Z](?![a-z]))", "", t)
     t = re.sub(r"(?<=[A-Z0-9])\s*([+\-])\s*(?=[0-9]*[A-Z](?![a-z]))", r"\1", t)
     return t
 
@@ -218,9 +218,16 @@ def _ask_segment(question_text: str):
     m = _ASK.search(last)
     if not m: return None, 0
     seg = re.split(r"のとき|とき|について|に対して", m.group(1))[-1]
+    # 「行列 A と B の積 AB」の「A と B」は、求めるものではない。「の」より後ろ(「積 AB」)だけを見る
+    seg = re.sub(r"の値|の成分", "", seg).split("の")[-1]
     return seg, len(re.findall(r"求め", last))
 
-def matrix_targets(question_text: str, defs: dict) -> list[str]:
+def asked_part(question_text: str) -> str | None:
+    """問題文の最後の行の「…を求め」の部分(「のとき」より後ろ)。行列の定義の部分は含まない。なければ None"""
+    seg, _ = _ask_segment(question_text)
+    return seg
+
+def matrix_targets(question_text: str, defs: dict, min_parts: int = 2) -> list[str]:
     """「積 AB と BA を求めよ」→ ["AB", "BA"]。「と」「、」で並んだ求めるものを、問題文の最後の行から取り出す。
     2つ以上そろわない(1つだけ、読めないものが混じる、行列の名前が定義にない、「を求め」が2つ以上ある)ときは []。
     「AB = BA かどうか答えよ」のような、行列を求めない問いは含めない"""
@@ -232,9 +239,18 @@ def matrix_targets(question_text: str, defs: dict) -> list[str]:
     seg = re.sub(r"^\s*[（(]?\d+[）)]\s*", "", seg)   # 先頭の「(1)」は外す
     parts = [x.replace(" ", "") for x in re.split(_LIST_SEP, _norm_names(seg))]
     parts = [x for x in parts if x]
-    if len(parts) < 2 or len(parts) > 6: return []
-    if not all(_TARGET.match(x) and set(re.findall(r"[A-Z]", x)) <= set(defs) for x in parts): return []
+    if len(parts) < min_parts or len(parts) > 6: return []
+    if not valid_matrix_targets(parts, defs): return []
     return list(dict.fromkeys(parts))
+
+def normalize_target(t: str) -> str:
+    """求めるものの書き方をそろえる(「A B」「A\\cdot B」→「AB」、$ と空白を外す)"""
+    return _norm_names((t or "").replace("$", "")).replace(" ", "")
+
+def valid_matrix_targets(targets, defs: dict) -> bool:
+    """求めるものが、問題文で定義された行列の名前だけでできた式(AB、2A-3B など)か"""
+    if not targets or not defs or len(targets) > 6: return False
+    return all(isinstance(x, str) and _TARGET.match(x) and set(re.findall(r"[A-Z]", x)) <= set(defs) for x in targets)
 
 def matrix_asks_several(question_text: str) -> bool:
     """答えが複数ありそうな問題文か(「を求め」が2つ以上、「それぞれ」、名前が「と」「、」で並ぶ)。
@@ -245,6 +261,7 @@ def matrix_asks_several(question_text: str) -> bool:
     if seg is None: return False
     return bool(re.search(r"[A-Z]\s*(?:" + _LIST_SEP + r")\s*[0-9]*[A-Z]", _norm_names(seg)))
 
+_NEGATION = re.compile(r"ではない|でない|とは限らない|成り立たない|ではありません|でありません|等しくない")
 _READ_FAIL = object()      # 名前はあるが、答えの行列が読めなかった
 
 def _matrix_answer(piece: str):
@@ -254,9 +271,11 @@ def _matrix_answer(piece: str):
     t = re.sub(r"(\\end\{pmatrix\})\s*\\right\s*[)\]]", r"\1", t)
     return matrix_value(t.strip().rstrip(" ,，、。.;；").strip())
 
-_LEAD_OK = re.compile(r"[\s、,，;；:：。]*(?:答え|答|よって|ゆえに|したがって|以上より|∴|\\therefore)?[\s:：]*")
+_LEAD_OK = re.compile(r"[\s、,，;；:：。]*(?:[(（]\d+[)）]|[①-⑳]|問\d+)?[\s、:：]*"
+                      r"(?:答え|答|よって|ゆえに|したがって|以上より|訂正|修正|正しくは|∴|\\therefore)?[\s:：]*")
+_LABEL_HEAD = re.compile(r"^\s*([(（]\d+[)）]|[①-⑳]|問\d+)")
 
-def matrix_answers_by_target(student_steps: list[str], targets: list[str]):
+def matrix_answers_by_target(student_steps: list[str], targets: list[str], defined: set | None = None):
     """学生の解答から、求めるものごとの答えを探す。(答えの辞書, 名前のない行列が答えのあとに残ったか) を返す。
     ・「=」の左辺全体が名前と一致するときだけ、その名前の答えにする(「2BA =」「-BA =」は拾わない)
     ・名前で始まる計算の流れの最後の値を答えにする(「= …」で始まる行は、直前の名前の続き)
@@ -270,6 +289,7 @@ def matrix_answers_by_target(student_steps: list[str], targets: list[str]):
     pat = re.compile(r"(?<![A-Za-z0-9\\\-+*/^_)}\].])(" + names + r")\s*=(?!=)")
     for i, st in enumerate(student_steps):
         t = _norm_names(st.replace("$", "").strip())
+        t = _LABEL_HEAD.sub(r"\1 ", t)        # 「(1)AB =」の番号と名前を離す
         hits, pos = [], 0
         for h in pat.finditer(t):
             if _LEAD_OK.fullmatch(t[pos:h.start()]) is None and pos == 0:
@@ -283,7 +303,9 @@ def matrix_answers_by_target(student_steps: list[str], targets: list[str]):
                 last_named = i
             else:
                 current = None
-                if "\\begin{" in t and last_named >= 0:
+                # 名前のない行列。ただし「A = (…)」のように、定義された行列を書き写した行は数えない
+                restated = defined and re.match(r"^\s*([A-Z])\s*=", t) and re.match(r"^\s*([A-Z])", t).group(1) in defined
+                if "\\begin{" in t and last_named >= 0 and not restated:
                     unnamed_after = True
             continue
         for k, h in enumerate(hits):
@@ -291,11 +313,11 @@ def matrix_answers_by_target(student_steps: list[str], targets: list[str]):
             current = h.group(1)
             piece = t[h.start():end]
             v = _matrix_answer(piece)
-            if v is None and "\\begin{" not in piece and re.search(names, piece[h.end() - h.start():]):
-                continue     # 「AB = BA ではない」のような、等しいかどうかの文。答えではないので、前の値を残す
+            if (v is None and "\\begin{" not in piece and re.search(names, piece[h.end() - h.start():])
+                    and _NEGATION.search(piece)):
+                continue     # 「AB = BA ではない」のような否定の文。答えではないので、前の値を残す
             found[current] = v if v is not None else _READ_FAIL
-        last_named = i
-        unnamed_after = False
+        last_named = i            # 名前のない行列の印(unnamed_after)は、一度立ったら戻さない
     return found, unnamed_after
 
 def check_matrix_multi(question_text: str, student_steps: list[str]):
@@ -306,9 +328,25 @@ def check_matrix_multi(question_text: str, student_steps: list[str]):
     targets = matrix_targets(question_text, defs)
     if not targets:
         return ("判定不能", []) if defs and matrix_asks_several(question_text) else None
+    return check_matrix_targets(question_text, student_steps, targets)
+
+def check_matrix_targets(question_text: str, student_steps: list[str], targets: list[str]):
+    """求めるもの(targets)が決まっているときの判定。戻り値は check_matrix_multi と同じ。
+    求めるものが1つで、名前を付けた答えが見つからないときは、前からの判定(行列のある最後の行)で確かめる"""
+    defs = matrix_definitions(question_text)
+    targets = [normalize_target(t) for t in targets]
+    if not valid_matrix_targets(targets, defs): return ("判定不能", [])
     expected = {t: eval_matrix_expr(t, defs) for t in targets}
     if any(v is None for v in expected.values()): return ("判定不能", [])
-    answers, unnamed_after = matrix_answers_by_target(student_steps, targets)
+    answers, unnamed_after = matrix_answers_by_target(student_steps, targets, set(defs))
+    if len(targets) == 1 and answers.get(targets[0]) is None:
+        # 名前を付けずに答えた(「= (行列)」で終わる)ときは、前からの判定と同じく、行列のある最後の行で確かめる
+        for st in reversed(student_steps):
+            if _PM.search(st.replace("bmatrix", "pmatrix")):
+                v = _matrix_answer(st.replace("$", ""))
+                answers = {targets[0]: v if v is not None else _READ_FAIL}
+                break
+        unnamed_after = False
     if unnamed_after: return ("判定不能", [])
     if any(answers.get(t) is None or answers.get(t) is _READ_FAIL for t in targets): return ("判定不能", [])
     wrong = []
@@ -321,11 +359,11 @@ def check_matrix_multi(question_text: str, student_steps: list[str]):
     if wrong: return ("誤", wrong)
     return ("正", [])
 
-def matrix_multi_reference(question_text: str) -> str | None:
+def matrix_multi_reference(question_text: str, targets: list[str] | None = None) -> str | None:
     """×のときのヒント用に、求めるものごとの正しい答えを「AB = …, BA = …」の形で返す(学生には見せない)"""
     defs = matrix_definitions(question_text)
-    targets = matrix_targets(question_text, defs)
-    if not targets: return None
+    targets = [normalize_target(t) for t in targets] if targets else matrix_targets(question_text, defs)
+    if not targets or not valid_matrix_targets(targets, defs): return None
     out = []
     for t in targets:
         M = eval_matrix_expr(t, defs)
