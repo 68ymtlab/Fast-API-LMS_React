@@ -92,7 +92,9 @@ class CheckParsingTest(unittest.TestCase):
         cq = {"gold": {"type": "number", "value": "5"}}
         for text in ["1=5", "5=5=5", "1²", "(5", "5$", "5()", "間違いは5"]:
             self.assertIsNone(CQ.parse_answer(cq, text), text)
-        for text in ["+5", "|B|は5", "(5)"]:
+        for text in ["3かも", "5かな"]:
+            self.assertIsNone(CQ.parse_answer(cq, text), text)
+        for text in ["+5", "|B|は5", "(5)", "内積は5", "ノルムは5", "Aのランクは5", "rank A は 5", "det A は 5"]:
             self.assertEqual(CQ.parse_answer(cq, text), 5, text)
 
     def test_product_question_follows_engine_order(self):

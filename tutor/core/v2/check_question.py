@@ -470,11 +470,12 @@ def parse_answer(cq: dict, text: str):
         if whole.count("=") > 1 or re.search(r"\d", whole.split("=")[0]) and "=" in whole:
             return None  # 「1=5」「5=5=5」の最後だけを読んでいた（astra6.3）
         s = whole.split("=")[-1].strip()
-        s = re.sub(r"^(?:答えは|こたえは|答え\s*[:：]|値は|結果は|行列式は|ランクは|階数は|rankは|detは|\|[A-Za-z]\|は)\s*", "", s, flags=re.I)
+        s = re.sub(r"^(?:答えは|こたえは|答え\s*[:：]|値は|結果は|(?:[A-Za-z]\s*の\s*)?(?:行列式|ランク|階数|内積|大きさ|ノルム|長さ|固有値)\s*は"
+                   r"|(?:rank|det)\s*\(?\s*[A-Za-z]?\s*\)?\s*は|\|[A-Za-z]\|\s*は)\s*", "", s, flags=re.I)
         s = re.sub(r"^\+\s*", "", s)
         if s.count("(") != s.count(")") or s.count("$") % 2 or re.search(r"\(\s*\)", s):
             return None
-        s = re.sub(r"\s*(?:です|でした|だと思います|だと思う|と思います|かな|かも|だよ|だ|になります|になりました|になる)?"
+        s = re.sub(r"\s*(?:です|でした|だと思います|だと思う|と思います|だよ|だ|になります|になりました|になる)?"
                    r"\s*[。．.,、，!！?？]*$", "", s).strip()
         s = re.sub(r"√\s+", "√", s)
         s = re.sub(r"(?<=\d)\s*/\s*(?=\d)", "/", s)
