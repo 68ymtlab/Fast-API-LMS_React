@@ -108,7 +108,7 @@ export function PracticeQuestion({ question }: { question: RecommendQuestion }) 
   // 問題文・ヒント・解説などの本文: 文字を小さめにそろえ、長い文字列は折り返し、広い数式は枠の中で横にスクロールする
   // 問題文が Markdown の見出し(# Q1 …)で書かれていると、見出しの大きな文字で出るので、見出しも本文と同じ大きさにそろえる
   const bodyClass =
-    "break-words leading-relaxed text-[13px] sm:text-sm [&_h1]:!text-[15px] [&_h1]:!font-semibold [&_h1]:!leading-relaxed [&_h1]:!m-0 [&_h1]:!p-0 [&_h1]:!border-0 [&_h2]:!text-[15px] [&_h2]:!font-semibold [&_h2]:!leading-relaxed [&_h2]:!m-0 [&_h2]:!p-0 [&_h2]:!border-0 [&_h3]:!text-[15px] [&_h3]:!font-semibold [&_h3]:!leading-relaxed [&_h3]:!m-0 [&_h3]:!p-0 [&_h3]:!border-0 [&_h4]:!text-[15px] [&_h4]:!font-semibold [&_h4]:!leading-relaxed [&_h4]:!m-0 [&_h4]:!p-0 [&_h4]:!border-0 [&_h5]:!text-[15px] [&_h5]:!font-semibold [&_h5]:!leading-relaxed [&_h5]:!m-0 [&_h5]:!p-0 [&_h5]:!border-0 [&_h6]:!text-[15px] [&_h6]:!font-semibold [&_h6]:!leading-relaxed [&_h6]:!m-0 [&_h6]:!p-0 [&_h6]:!border-0 [&_mjx-container]:!text-[1em] [&_mjx-container]:max-w-full [&_mjx-container]:overflow-x-auto [&_mjx-container]:overflow-y-hidden";
+    "break-words leading-relaxed text-[0.8125rem] sm:text-sm [&_h1]:!text-[0.9375rem] [&_h1]:!font-semibold [&_h1]:!leading-relaxed [&_h1]:!m-0 [&_h1]:!p-0 [&_h1]:!border-0 [&_h2]:!text-[0.9375rem] [&_h2]:!font-semibold [&_h2]:!leading-relaxed [&_h2]:!m-0 [&_h2]:!p-0 [&_h2]:!border-0 [&_h3]:!text-[0.9375rem] [&_h3]:!font-semibold [&_h3]:!leading-relaxed [&_h3]:!m-0 [&_h3]:!p-0 [&_h3]:!border-0 [&_h4]:!text-[0.9375rem] [&_h4]:!font-semibold [&_h4]:!leading-relaxed [&_h4]:!m-0 [&_h4]:!p-0 [&_h4]:!border-0 [&_h5]:!text-[0.9375rem] [&_h5]:!font-semibold [&_h5]:!leading-relaxed [&_h5]:!m-0 [&_h5]:!p-0 [&_h5]:!border-0 [&_h6]:!text-[0.9375rem] [&_h6]:!font-semibold [&_h6]:!leading-relaxed [&_h6]:!m-0 [&_h6]:!p-0 [&_h6]:!border-0 [&_mjx-container]:!text-[1em] [&_mjx-container]:max-w-full [&_mjx-container]:overflow-x-auto [&_mjx-container]:overflow-y-hidden";
 
   const inputClass =
     "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-sky-300 disabled:bg-slate-50";
@@ -117,11 +117,11 @@ export function PracticeQuestion({ question }: { question: RecommendQuestion }) 
     <MathJaxSetup>
       <div className="p-3 sm:p-5 flex flex-col gap-3 min-w-0">
         <div>
-          <p className="text-[13px] sm:text-sm font-semibold text-slate-700 break-words">{question.title}</p>
+          <p className="text-[0.8125rem] sm:text-sm font-semibold text-slate-700 break-words">{question.title}</p>
           {question.matched_tags.length > 0 && (
             <div className="flex items-center gap-1.5 mt-1 flex-wrap">
               {question.matched_tags.map(tag => (
-                <span key={tag} className="text-[10px] bg-amber-50 text-amber-600 border border-amber-100 px-2 py-0.5 rounded-full">{tag}</span>
+                <span key={tag} className="text-[0.625rem] bg-amber-50 text-amber-600 border border-amber-100 px-2 py-0.5 rounded-full">{tag}</span>
               ))}
             </div>
           )}
@@ -160,7 +160,7 @@ export function PracticeQuestion({ question }: { question: RecommendQuestion }) 
                   const selected = input.choice === choice.choice_id;
                   return (
                     <label key={choice.choice_id}
-                      className={`flex items-center gap-3 p-3 border rounded-xl text-[13px] sm:text-sm transition-colors min-w-0 ${
+                      className={`flex items-center gap-3 p-3 border rounded-xl text-[0.8125rem] sm:text-sm transition-colors min-w-0 ${
                         submitted ? "cursor-default" : "cursor-pointer"
                       } ${selected ? "bg-sky-50 border-sky-300" : "bg-white border-slate-200 hover:bg-slate-50"}`}>
                       <input type="radio" name={`practice-${question.id}`} checked={selected} disabled={submitted}

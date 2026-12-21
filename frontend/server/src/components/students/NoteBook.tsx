@@ -74,19 +74,26 @@ function normalizeSolutionText(t: string): string {
 // 「$」で囲まれていない累乗・添字(A^{-1}、x^2、a_1 など)を、数式として表示できるように「$…$」で囲む。
 // 画像から読み取った文章で、行列は数式になっているのに、同じ行の A^{-1} だけが文字のまま出るのを防ぐ。
 // すでに「$」で囲まれた部分は変えない。「$」の数が合わないときは、何もしない。表示だけを変え、保存する文字列は変えない。
-const MATH_SPAN = /\$\$[\s\S]+?\$\$|\$[^$]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g;
-const BARE_SCRIPT = /(?<![\\\w$])((?:(?:\([^()$]*\)|[A-Za-z])(?:[\^_](?:\{[^{}]*\}|-?[A-Za-z0-9]))+)+)(?![\^_{])/g;
+// 対象にしないもの(意味が変わったり、表示が壊れたりするため):
+//   x^10・a_12(中かっこのない2文字以上の指数・添字)、A^-1(中かっこのないマイナス)、x^{n^{2}}(入れ子)、
+//   A_01.pdf(後ろに英数字・「.」などが続く)、\begin{…}…\end{…} の中(MathJax が数式として表示する)
+const MATH_SPAN = /\\begin\{([A-Za-z*]+)\}[\s\S]*?\\end\{\1\}|\$\$[\s\S]+?\$\$|\$[^$]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g;
+const BARE_SCRIPT = /(?<![\\\w${}])((?:(?:\([^()$]*\)|[A-Za-z])(?:[\^_](?:\{[^{}]*\}|[A-Za-z0-9](?![A-Za-z0-9])))+)+)(?![\^_{}$A-Za-z0-9.\-\/\\])/g;
 function wrapBareScripts(text: string): string {
   if (!text || !/[\^_]/.test(text)) return text;
   if (((text.replace(MATH_SPAN, "")).match(/\$/g) || []).length % 2 === 1) return text;
-  const fix = (t: string) => t.replace(BARE_SCRIPT, (_m, a: string) => `$${a}$`);
+  // 前後の数式の区切り(「$」)も見て、「A^{-1}$B$」が「$A^{-1}$$B$」(区切りが壊れる)にならないようにする
+  const fix = (t: string, pre: string, post: string) => {
+    const r = (pre + t + post).replace(BARE_SCRIPT, (_m, a: string) => `$${a}$`);
+    return r.slice(pre.length, r.length - post.length);
+  };
   const re = new RegExp(MATH_SPAN.source, "g");
   let out = "", last = 0, m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    out += fix(text.slice(last, m.index)) + m[0];
+    out += fix(text.slice(last, m.index), last > 0 ? text[last - 1] : "", text[m.index]) + m[0];
     last = m.index + m[0].length;
   }
-  return out + fix(text.slice(last));
+  return out + fix(text.slice(last), last > 0 ? text[last - 1] : "", "");
 }
 
 type InlinePart = { type: "text"; content: string } | { type: "math"; content: string };
