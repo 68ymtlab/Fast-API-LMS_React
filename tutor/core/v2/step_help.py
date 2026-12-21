@@ -193,7 +193,7 @@ def help_response(ctx, i: int, k: int | None = None, buttons=None) -> dict:
     shown, full = view.get("shown") or [], view.get("full") or []
     ctx.debug["route"] = "step_help"
     if not (0 <= i < len(shown)) or i >= len(full):
-        return ctx.short("どの段のことか分かりませんでした。手順の段の横の「この段を教えて」を押してください。")
+        return ctx.short("どの段のことか分かりませんでした。「2 段目を教えて」のように、段の番号を書いて送ってください。")
     ks = [x for x in _tries(full[i]) if k is None or x >= k]
     if not ks:
         return explain_response(ctx, i, buttons=buttons)
@@ -226,7 +226,7 @@ def choice_response(ctx, choice: str, buttons=None) -> dict | None:
         if kind == "next" and k is not None and ctx.state.get("step_offer") == [i, int(k)]:
             return help_response(ctx, i, int(k), buttons=buttons)
     ctx.debug["route"] = "step_help"
-    return ctx.short("どの段のことか分かりませんでした。手順の段の横の「この段を教えて」を押してください。")
+    return ctx.short("どの段のことか分かりませんでした。「2 段目を教えて」のように、段の番号を書いて送ってください。")
 
 
 def grade_response(ctx, text: str, buttons=None) -> dict:
@@ -262,8 +262,14 @@ def grade_response(ctx, text: str, buttons=None) -> dict:
             body += "\n\nこの段の計算は、これで全部です。"
         return ctx.response("answer", body, options=opts)
     # 「惜しい」は符号だけ違うときだけ（9 に 5 と答えても「惜しいです」と出ていた：2026-12-21 の画面の確認）
-    body = ("惜しいです。符号を確かめてみてください（負の数を掛けたり引いたりすると符号が変わります）。" if got == -gold else
-            "違います。式の掛け算を先にして、そのあと足し算・引き算をしてみてください。") + "\nもう一度入れてみてください。"
+    # 掛け算の順序の注意は、式に掛け算と足し算・引き算の両方があるときだけ（「1 - 1」にも「掛け算を先に」と言っていた：
+    # 2026-12-21 の定型文の洗い出し）
+    items = _items(full) if full else []
+    e = str(items[k].get("expr") or "") if k is not None and k < len(items) else ""
+    mixed = re.search(r"\\times|\\cdot", e) and re.search(r"[^\s(\[{^_]\s*[+\-−]", e)
+    body = ("惜しいです。符号を確かめてみてください。" if got == -gold else
+            "違います。式の掛け算を先にして、そのあと足し算・引き算をしてみてください。" if mixed else
+            "違います。式をもう一度計算してみてください。") + "\nもう一度入れてみてください。"
     return ctx.response("answer", body, check_question=box(st, i, k),
                         options=[{"id": f"{EXPLAIN}{i}", "label": explain_label(st)}] + opts)
 
@@ -382,7 +388,7 @@ def explain_response(ctx, i: int, buttons=None) -> dict:
     shown = view.get("shown") or []
     ctx.debug["route"] = "step_explain"
     if not (0 <= i < len(shown)):
-        return ctx.short("どの段のことか分かりませんでした。手順の段の横の「この段を教えて」を押してください。")
+        return ctx.short("どの段のことか分かりませんでした。「2 段目を教えて」のように、段の番号を書いて送ってください。")
     if (st.get("step_q") or {}).get("i") != i:
         st["step_q"] = None  # 別の段の説明に移った：前の段の「一緒に一手」の数は受けない
     mat = _material(view, i)

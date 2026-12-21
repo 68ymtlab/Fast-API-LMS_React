@@ -15,7 +15,7 @@ POLICY: dict[tuple[str, str | None], tuple[str, str, str]] = {
     ("det", "formula"): (
         "2 次の行列式は、公式 $ad - bc$ で計算します。",
         "",
-        "行列式は、この行列で図形を移したときの面積の倍率（負なら向きが裏返る）を表します。",
+        "行列式の絶対値は、この行列で図形を移したときの面積の倍率を表し、行列式が負なら向きが裏返ります。",
     ),
     ("det", "textbook"): (
         "教科書の方法で、1 列目の (1,1) 成分以外を 0 にして次数を下げることを繰り返し、2 次まで下げて計算します。",
@@ -129,13 +129,13 @@ POLICY: dict[tuple[str, str | None], tuple[str, str, str]] = {
 # 特別な場合の「なぜそうなるか」
 SPECIAL: dict[str, str] = {
     "no_inverse": "逆行列があるかどうかは、掃き出しをする前に行列式で確かめられます。"
-                  "行列式が 0 の行列は、図形を線や点につぶしてしまうので、もとに戻す行列（逆行列）がありません。",
+                  "行列式が 0 の行列は、0 でないベクトルを零ベクトルに移すものがあるので、もとに戻す行列（逆行列）がありません。",
     "no_solution": "変形の途中で $0 = c$（$c$ は 0 でない数）の行が出ると、どんな値を入れても成り立たないので、解はありません。",
     "infinite_solutions": "係数行列と拡大係数行列の階数が等しく、未知数の個数より小さいので、自由に選べる未知数が残ります。"
                           "その未知数を $t$ とおくと、解は $t$ を使って無数に表せます。",
     "not_diagonalizable": "ある固有値で、固有空間の次元（1 次独立な固有ベクトルの本数）が重複度より小さいと、"
                           "固有ベクトルが $n$ 本そろわないので対角化できません。",
-    "complex_eigen": "固有方程式が実数の範囲で解けないので、固有値は複素数になります。",
+    "complex_eigen": "固有方程式が実数の範囲ですべては解けないので、実数でない（複素数の）固有値を含みます。",
 }
 
 # 特別な場合に、ふつうの方針の文の代わりに使う方針
@@ -179,6 +179,17 @@ def compose(problem, res, ph: dict) -> str:
     比較 10 回目で「答えのあとに一般論と検算が来て、手順がいちばん最後なので読みにくい」と言われた。
     方針の 1 文のすぐあとに手順を置き、理由と検算は手順を見たあとに読む形にする。"""
     pol = _policy(res)
+    if pol and res.operation == "power":
+        # 「右から A を掛けることを繰り返す」は 2 ≤ n ≤ 5 のときだけ。負の n は A⁻¹ を掛け、0 乗と大きい n は繰り返さない
+        # （2026-12-21 の定型文の洗い出し）
+        try:
+            n = int(str((res.structured or {}).get("n")))
+        except (TypeError, ValueError):
+            n = None
+        if n is not None and n < 0:
+            pol = ("$A^{-1}$ を求めて、前の結果に $A^{-1}$ を掛けることを繰り返します。", "", "") if n <= -2 else None
+        elif n is not None and not 2 <= n <= 5:
+            pol = None
     if pol and (res.operation, res.special_case) in SPECIAL_POLICY:
         pol = (SPECIAL_POLICY[(res.operation, res.special_case)], "", "")
     before = [_answer_block(res)]

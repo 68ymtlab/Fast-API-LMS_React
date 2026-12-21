@@ -1615,8 +1615,12 @@ def _prev_topic(ctx: Ctx) -> str:
     return ""
 
 
-MSG_NEXT_UNREAD = ("どこまで進んだかを、書いてくれた文から読み取れませんでした。いまの行列（拡大係数行列など）を書いて送ってもらえれば、"
+MSG_NEXT_UNREAD = ("どこまで進んだかが分かりませんでした。いまの行列（拡大係数行列など）を書いて送ってもらえれば、"
                    "次の一手を確かめます。")
+# 途中の行列と照らし合わせられるのは、掃き出しの計算（連立方程式・逆行列・階数・簡約化）だけ。ほかの計算で「行列を送れば
+# 確かめます」と約束していた（2026-12-21 の定型文の洗い出し）
+MSG_NEXT_NONE = ("この計算では、途中まで進んだところを照らし合わせることはできません。分からない段があれば、"
+                 "その段の式や言葉を質問してください。")
 # 答えの手順を出すボタン・書き直し・図：預ける関所（_reveal_gate）を通さない。ほかのボタン（読み取りの確認・操作の選択・聞き返しの
 # 選択肢・前後の項目）から出た計算の答えは通す
 NO_GATE_CHOICES = {"reveal_answer", "reveal_hint", "show_answer", "next_hint", "more_detail", "shorter", "figure",
@@ -2551,8 +2555,10 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     if hold_kind == "next_step" and not next_note:
         # どこまで済んだかを手順と照らし合わせられなかった：推しはかって次の一手を書かせない（教科書の答えが無い回でも、
         # 行列を送ってもらう案内を先に出す。astra6.3：空の回答になる順だった）
-        expl, listed = MSG_NEXT_UNREAD, []
-        info["next_unread"] = True
+        rows_ok = any(PG._row_steps(t)[0] for t in tools + support) or (old_prog is not None and PG._row_steps(old_prog)[0])
+        expl = MSG_NEXT_UNREAD if rows_ok else MSG_NEXT_NONE
+        listed = []
+        info["next_unread"] = expl
     elif all(a["silent"] for a in answers) and not facts.strip():
         # 教科書の答えも計算も無い：説明を書かせない（材料の無い説明は「別途ご案内があります」のような中身の無い文になった。
         # LMS の確認の「det(A+B)=det A+det B でいいよね？」）。見つからなかったことと、AI の知識で答えるかの確認だけを出す
@@ -2783,7 +2789,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         blocks.append({"kind": "aux_figure", "md": "", "fig": aux_pub["id"], "verified": False, "source": "pregen"})
     held, hold_note, hold_btns = None, "", []
     if info.get("next_unread"):
-        expl, infer = MSG_NEXT_UNREAD, ""
+        expl, infer = (info["next_unread"] if isinstance(info["next_unread"], str) else MSG_NEXT_UNREAD), ""
     if held_calc and hold_side and hold_kind != "next_step":
         # 前の問題を預けたままの、続けての質問の別の計算：値は出さず、新しく預けもしない（「問題に戻る」は前の問題のまま）
         info["side_hidden"] = True

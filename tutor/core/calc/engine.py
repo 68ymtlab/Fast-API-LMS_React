@@ -443,6 +443,9 @@ def _solve_by_method(A, b, method: str) -> CalcResult | None:
     resid = (M * sp.Matrix(sol) - sp.Matrix(b)).applyfunc(simp)
     ok = all(v == 0 for v in resid)
     sol_txt = ", ".join(f"{v} = {disp(s_)}" for v, s_ in zip(names, sol))
+    if is_symbolic(d):
+        # |A| が文字の式なら、その値が 0 でないときだけの解（条件を書かずに答えていた：2026-12-21 の定型文の洗い出し）
+        sol_txt += f"（|A| = {disp(d)} ≠ 0 のとき）"
     return CalcResult(operation="solve", answer=sol_txt,
                       answer_latex=r",\ ".join(f"{v} = {sp.latex(s_)}" for v, s_ in zip(names, sol)),
                       steps=rec.steps,
@@ -477,7 +480,11 @@ def _op_solve(p: ExtractedProblem) -> CalcResult:
         i = bad[0]
         c = R[i][m]
         lhs = " + ".join(f"0{v}" for v in names)
-        rec.add(f"{i + 1}行目は {lhs} = {disp(c)}、つまり 0 = {disp(c)} となり成り立たない",
+        # 文字を含む右辺は、その値が 0 でないときだけ成り立たない（a = 2 なら 0 = a − 2 は成り立つのに、途中の段で
+        # 「成り立たない」と言い切っていた。答えの文には条件が付いていた：2026-12-21 の定型文の洗い出し）
+        tail = (f"となり、{disp(c)} ≠ 0 なら成り立たない" if getattr(sp.sympify(c), "free_symbols", None)
+                else "となり成り立たない")
+        rec.add(f"{i + 1}行目は {lhs} = {disp(c)}、つまり 0 = {disp(c)} {tail}",
                 before=R, value=f"0 = {fmt(c)}")
         rA = sp.Matrix(A).rank()
         rAb = sp.Matrix([list(A[k]) + [b[k]] for k in range(n)]).rank()
@@ -672,7 +679,7 @@ def _eigen_core(A, rec: Recorder, name: str = "A"):
         factored = sp.factor(pol)
     vals_txt = ", ".join([*(disp(r) for r in roots), *(f"{_approx(r)}（近似）" for r, _, _ in numeric)])
     if special == "not_factorable":
-        lab = "固有方程式 |A − λE| = 0 を解く（有理数の範囲では因数分解できない）"
+        lab = "固有方程式 |A − λE| = 0 を解く（有理数の範囲では 1 次式の積に分解できない）"
         ops = [f"{disp(pol)} = 0", f"λ = {vals_txt}"]
     else:
         lab = "因数分解して固有値を求める"
@@ -713,8 +720,11 @@ def _rref_equations(R, n: int) -> list[str]:
             c = simp(c)
             if is_zero(c):
                 continue
-            mag = "" if c in (1, -1) else paren(abs(c) if c.is_number and c.is_real else c)
-            sign = "−" if (c.is_number and c.is_real and c < 0) else "+"
+            # 符号は could_extract_minus_sign で決める（複素数の係数が「x₁ + (−i)x₂」になっていた：2026-12-21 の洗い出し）
+            neg = c.could_extract_minus_sign()
+            a = -c if neg else c
+            mag = "" if a == 1 else paren(a)
+            sign = "−" if neg else "+"
             terms.append((sign, f"{mag}{names[j]}"))
         if terms:
             first = ("−" if terms[0][0] == "−" else "") + terms[0][1]
@@ -774,9 +784,9 @@ def _op_eigen(p: ExtractedProblem) -> CalcResult:
                      else f"λ = {_value_txt(e)} のとき固有ベクトルは {vs} の1次結合（零ベクトルを除く）")
     head = ""
     if core["special"] == "complex_eigen":
-        head = "固有値は複素数になります（付録C）。"
+        head = "実数でない（複素数の）固有値を含みます（付録C）。"
     if core["special"] == "not_factorable" or core["numeric"]:
-        head += "固有多項式は有理数の範囲で因数分解できません。"
+        head += "固有多項式は有理数の範囲では 1 次式の積に分解できません。"
     if core["numeric"]:
         head += "固有値の一部は数値近似で、固有ベクトルは省略します（教科書の範囲ではこの形は出ません）。"
     vals = ", ".join([*(disp(e["value"]) for e in core["entries"]), *(f"{_approx(r)}（近似）" for r, _, _ in core["numeric"])])
@@ -906,13 +916,17 @@ def _op_power(p: ExtractedProblem) -> CalcResult:
         res = sp.eye(n)
         rec.add(f"{name}⁰ = E", after=res.tolist())
     elif e <= 5:
+        # 負の累乗は A⁻¹ を掛けていく。見出しも (A⁻¹)^j にする（A⁻² の計算に「A^2 = A^1A」と書いていた：
+        # 2026-12-21 の定型文の洗い出し）
+        bn = f"({name}⁻¹)" if k < 0 else name
         cur = base
         for j in range(2, e + 1):
             prev = cur
             cur = prev * base
-            rec.add(f"{name}^{j} = {name}^{j - 1}{name} を計算する", before=prev.tolist(), after=cur.tolist())
+            pn = bn if j == 2 else f"{bn}^{j - 1}"
+            rec.add(f"{bn}^{j} = {pn}{bn} を計算する", before=prev.tolist(), after=cur.tolist())
         res = cur
-        if e == 1:
+        if e == 1 and k > 0:
             rec.add(f"{name}¹ = {name}", after=res.tolist())
     else:
         res = base ** e
@@ -1029,10 +1043,13 @@ def _op_independence(p: ExtractedProblem) -> CalcResult:
     else:
         basis, _ = nullspace_from_rref(R, piv, k)
         c = simplest_vector(basis[0])
+        # 先頭の「+」は、書いた最初の項で決める（a1 の係数が 0 のとき「例えば + 2a2 − a3 = 0」になっていた：
+        # 2026-12-21 の定型文の洗い出し）
+        nz = [(i, ci) for i, ci in enumerate(c) if ci != 0]
         combo = " ".join(
-            (("" if i == 0 else "+ ") if not ci.could_extract_minus_sign() else "− ")
+            (("" if pos == 0 else "+ ") if not ci.could_extract_minus_sign() else "− ")
             + ("" if abs(ci) == 1 else f"{disp(abs(ci))}") + names[i]
-            for i, ci in enumerate(c) if ci != 0
+            for pos, (i, ci) in enumerate(nz)
         ).strip()
         combo_ok = all(simp(sum(c[j] * V[j][i] for j in range(k))) == 0 for i in range(dim))
         rec.add("0でない組合せを1つ求める（自由な係数を文字でおき、簡単な整数の組を1つ選ぶ）", value=f"{combo} = 0",

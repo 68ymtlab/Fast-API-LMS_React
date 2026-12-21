@@ -128,6 +128,40 @@ class Tool:
         return "\n\n".join(p for p in parts if p)
 
 
+def _a_minus_lam(lv, name: str = "A") -> str:
+    """A − λE を、λ の符号に合わせて書く（λ = −1 → A + E、λ = 2 → A − 2E、λ = 0 → A）。"""
+    lv = sp.sympify(lv)
+    if lv == 0:
+        return name
+    neg = lv.could_extract_minus_sign()
+    a = -lv if neg else lv
+    return f"{name} {'+' if neg else '−'} {'' if a == 1 else _p(a)}E"
+
+
+def _nonlinear_example(F, n: int, fname: str, tup) -> list:
+    """線形でない写像の、数の反例の段（スカラー倍 → 和の順に、値が本当に違う組を探す）。無ければ []。"""
+    def differs(a, b):
+        # 定義されない点（0 で割る）は反例にしない（zoo − zoo が nan になり「等しくない」と出した：Opus のレビュー）
+        if any(sp.sympify(x).has(sp.zoo, sp.oo, -sp.oo, sp.nan) for x in list(a) + list(b)):
+            return False
+        return any(sp.simplify(x - y) != 0 for x, y in zip(a, b))
+    basis = [[1 if i == j else 0 for i in range(n)] for j in range(n)]
+    vecs = basis + [[1] * n, [i + 1 for i in range(n)]]
+    for v in vecs:
+        for c in (2, -1, 3):
+            a, b = F([c * x for x in v]), [sp.expand(c * x) for x in F(v)]
+            if differs(a, b):
+                return [_step(f"数で確かめる：v = {tup(v)}、c = {c} のとき、{fname}(cv) と c{fname}(v)",
+                              [f"{fname}(cv) = {tup(a)}", f"c{fname}(v) = {tup(b)}", "等しくない"])]
+    for u in vecs:
+        for v in vecs:
+            a, b = F([x + y for x, y in zip(u, v)]), [sp.expand(x + y) for x, y in zip(F(u), F(v))]
+            if differs(a, b):
+                return [_step(f"数で確かめる：u = {tup(u)}、v = {tup(v)} のとき、{fname}(u + v) と {fname}(u) + {fname}(v)",
+                              [f"{fname}(u + v) = {tup(a)}", f"{fname}(u) + {fname}(v) = {tup(b)}", "等しくない"])]
+    return []
+
+
 def _step(label, ops=(), after=None, detail=None, answer=False, independent=False) -> dict:
     """手順の 1 段。detail は段の中の小さな段 [{text, expr, value}]（成分ごとの式など。画面で「細かく見る」で開く。ヒントでは
     value を伏せて式だけ見せられる）。answer は、この段の結果が答え（の一部）であること（AB と BA を両方聞かれたときの AB の段：
@@ -532,7 +566,7 @@ def vector_expr(vectors: dict, expr: str, norm: bool = False) -> Tool:
         if _VFUNC.search(shown):
             return Tool(answer=f"$${lhs} = {_vl(res)}$$",
                         method="まず大きさを求め、ベクトルを大きさで割って同じ向きで長さ 1 のベクトル（単位ベクトル）にしてから、式を成分で計算します。",
-                        steps=steps, why="長さ 1 のベクトルを k 倍すると、同じ向きで長さ k のベクトルになります。",
+                        steps=steps, why="長さ 1 のベクトルを k 倍すると、長さは |k| になり、k が負なら逆向きになります。",
                         check="式をもう一度計算し直しても同じ", echo=echo)
         return Tool(answer=f"$${lhs} = {_vl(res)}$$", method="ベクトルの和・差・スカラー倍は、成分ごとに計算します。", steps=steps,
                     check="もう一度成分ごとに計算し直しても同じ", echo=echo)
@@ -868,12 +902,14 @@ def _transform_points(sequence, matrix, points) -> Tool:
     pairs = "、".join(f"$({', '.join(_l(c) for c in x)}) \\to ({', '.join(_l(c) for c in y)})$" for x, y in zip(xs, ys))
     head = "" if matrix is not None and not sequence else base.answer
     # 「線分を線分に移す」「頂点の像が移った図形の頂点」は、表現行列が正則のときだけ（|A| = 0 なら図形はつぶれる：hv の i113 の監査）
-    regular = A.rows == A.cols and A.det() != 0
+    # 文字を含む行列式は「≠ 0」と言い切れない（A.det() != 0 は文字の式でも True になり、正則と書いていた：2026-12-21 の洗い出し）
+    d_ = A.det() if A.rows == A.cols else None
+    regular = d_ is not None and d_.is_number and d_ != 0
     method = "1 次変換の像は、表現行列に点の位置ベクトル（列ベクトル）を掛けて求めます。" + (
         "この変換は |A| ≠ 0（正則）なので、図形の頂点を移すと、移った図形の頂点になります。" if regular else "")
     why = ("|A| ≠ 0 の 1 次変換は線分を線分に移すので、多角形は頂点の像を順に結んだ多角形に移ります。" if regular else
-           ("この変換は |A| = 0 なので、図形はつぶれて線分か点に移ります（頂点の像を結んでも、移った図形の形にはなりません）。"
-            if A.rows == A.cols else ""))
+           ("この変換は |A| = 0 なので、図形がつぶれることがあり、頂点の像を結んでも移った図形の形になるとは限りません。"
+            if d_ is not None and d_.is_number and d_ == 0 else ""))  # 文字を含む |A| は言い切らない（astra6.3）
     return Tool(answer=(head + " " if head else "") + f"各点は {pairs} に移ります。",
                 method=method, steps=steps, why=why,
                 check="点ごとにもう一度計算し直しても同じ点になる" if ok else "", ok=ok,
@@ -1924,8 +1960,13 @@ def solve_param(condition: str, vectors, param: str = "k") -> Tool:
         minors = [sp.expand(M.extract(list(rows), list(range(k))).det()) for rows in combinations(range(M.rows), k)]
         eqs = [m for m in minors if m != 0]
         sols = sp.solve(eqs, sym, dict=True) if eqs else []
-        vals = sorted({sp.nsimplify(d[sym]) for d in sols if sym in d}, key=lambda x: float(x))
+        vals = sorted({sp.nsimplify(d[sym]) for d in sols if sym in d and d[sym].is_real is not False}, key=lambda x: float(x))
         steps.append(_step(f"ベクトルを列に並べ、{k} 次の小行列式を全部 0 にする", [f"{_t(m)} = 0" for m in minors], _ml(M)))
+        if not eqs:
+            # 小行列式がどれも恒等的に 0：どんな値でも 1 次従属（「どんな k でも 1 次独立」と逆を答えていた：2026-12-21 の洗い出し）
+            return Tool(answer=f"どんな ${param}$ でも 1 次従属です（小行列式がすべて、${param}$ によらず 0 になります）。",
+                        method="ベクトルを列に並べた行列の小行列式がすべて 0 になるかを、文字の式で調べます。", steps=steps,
+                        why="本数が次元より少ないときは行列式が使えないので、階数が本数より小さくなる条件（小行列式がすべて 0）で判定します。", ok=True)
         if not vals:
             return Tool(answer=f"どんな ${param}$ でも 1 次独立です（小行列式がすべて 0 になる ${param}$ はありません）。",
                         method="ベクトルを列に並べた行列の小行列式がすべて 0 になるかを、文字の式で調べます。", steps=steps,
@@ -1957,7 +1998,15 @@ def solve_param(condition: str, vectors, param: str = "k") -> Tool:
         raise ValueError(condition)
     if len(expr.free_symbols) > 1 and condition in ("dependent", "det_zero"):
         return _det_factor_condition(expr, steps, ask_indep or condition == "dependent", condition)
-    sols = sp.solve(sp.Eq(expr, 0), sym)
+    # 文字は実数として扱う。複素数の解（k = ±i）を「このとき 0 になる」と出していた（2026-12-21 の定型文の洗い出し）
+    raw = sp.solve(sp.Eq(expr, 0), sym)
+    sols = [x for x in raw if x.is_real is not False]
+    if raw and not sols and condition in ("dependent", "parallel", "det_zero"):
+        # 実数の解が無い：どんな実数でも 0 にならない（以前は k = ±i を答え、実数だけにしたあとは答えが出なくなった：Opus のレビュー）
+        steps.append(_step(f"{_t(expr)} = 0 を解く", [f"実数の {param} では解がない"]))
+        ans = (f"どんな実数の ${param}$ でも 1 次独立です（並べた行列の行列式 ${_l(expr)}$ は 0 になりません）。"
+               if condition in ("dependent", "parallel") else f"どんな実数の ${param}$ でも $|A| = {_l(expr)}$ は 0 になりません。")
+        return Tool(answer=ans, method="行列式を文字の式で計算し、0 になる実数の値があるかを調べます。", steps=steps, why=why, ok=True)
     if not sols:
         raise ValueError("no solution")
     steps.append(_step(f"{_t(expr)} = 0 を解く", [f"{param} = " + ", ".join(_t(x) for x in sols)]))
@@ -2229,9 +2278,13 @@ def _kernel_image(A) -> Tool:
                    answer=True),
              _step("Im f の基底：階段形で先頭の 1 がある列を、もとの行列から取る", [", ".join(_vt(list(v)) for v in im)])]
     ok = all((M * v).is_zero_matrix for v in ker) and r + len(ker) == M.cols
-    kb = ",\\ ".join(_vl(list(v)) for v in ker) or "\\boldsymbol{0}"
-    ib = ",\\ ".join(_vl(list(v)) for v in im)
-    return Tool(answer=f"$\\dim \\mathrm{{Ker}}\\, f = {M.cols - r}$、$\\dim \\mathrm{{Im}}\\, f = {r}$ です。基底の 1 つは、Ker f が $${kb}$$ Im f が $${ib}$$ です。",
+    # 部分空間が {0} のときは基底が無い（0 ベクトルは基底にならない）。以前は「Ker f が 0」を基底と書き、階数 0 の
+    # Im f は空の $$$$ になっていた（2026-12-21 の定型文の洗い出し）
+    kb = (f"Ker f の基底の 1 つは $${',\\ '.join(_vl(list(v)) for v in ker)}$$ です。" if ker
+          else "Ker f は零部分空間 $\\{\\boldsymbol{0}\\}$ で、基底に並べるベクトルは 0 本です（次元 0）。")
+    ib = (f"Im f の基底の 1 つは $${',\\ '.join(_vl(list(v)) for v in im)}$$ です。" if im
+          else "Im f は零部分空間 $\\{\\boldsymbol{0}\\}$ で、基底に並べるベクトルは 0 本です（次元 0）。")
+    return Tool(answer=f"$\\dim \\mathrm{{Ker}}\\, f = {M.cols - r}$、$\\dim \\mathrm{{Im}}\\, f = {r}$ です。{kb}{ib}",
                 method="行列を掃き出して階数を求め、核（$A\\boldsymbol{x} = \\boldsymbol{0}$ の解）と像（列ベクトルの 1 次結合）の基底を読み取ります。",
                 steps=steps, why="Im f は A の列ベクトルで張られるので、その次元は階数です。Ker f は Ax = 0 の解の全体で、自由に選べる未知数の数（列の数 − 階数）が次元になります（次元定理）。",
                 check=f"Ker f の基底を A に掛けると 0 になり、{r} + {len(ker)} = {M.cols}（列の数）が成り立つ" if ok else "", ok=ok,
@@ -2577,6 +2630,26 @@ def _system_parts(equations, unknowns=None):
 
 
 def linear_system(equations, operation: str = "solve", method=None, unknowns=None) -> Tool:
+    """連立 1 次方程式（_linear_system）。未知数が x, y, z の順でないとき（y, z など）は、計算の中では x, y, … と書くので、
+    その対応を答えと読む段に書き添える（y + z = 3, y − z = 1 に「x = 2, y = 1」とだけ答え、y の値に見えた：2026-12-21 astra6.3）。"""
+    t = _linear_system(equations, operation, method, unknowns)
+    try:
+        xs = _system_parts(equations, unknowns)[2]
+    except Exception:  # noqa: BLE001 - 読めなければ _linear_system がすでに失敗している
+        return t
+    names = [str(x) for x in xs]
+    calc = (["x", "y", "z"][:len(names)] if len(names) <= 3 else ["x", "y", "z", "w"] if len(names) == 4
+            else [f"x{i + 1}" for i in range(len(names))])  # 計算エンジンの名前（calc._common.var_names と同じ）
+    if names != calc:
+        note = f"（計算では、未知数 {', '.join(names)} を順に {', '.join(calc)} と書いています）"
+        a = t.answer or ""
+        t.answer = a.replace("。", "。" + note, 1) if "。" in a else a + note
+        if t.steps:
+            t.steps[0] = dict(t.steps[0], ops=list(t.steps[0].get("ops") or []) + [note])
+    return t
+
+
+def _linear_system(equations, operation: str = "solve", method=None, unknowns=None) -> Tool:
     """連立 1 次方程式を式の文字列のまま受け取り、係数行列 A・右辺 b・拡大係数行列をコードが作ってから計算する。
     operation：solve（解く。method：cramer / inverse_method / row_reduction）、matrix_form（Ax = b の形）、
     det_zero（|A| = 0 になる文字の値）、rref（拡大係数行列を掃き出す）、rank。
@@ -2614,7 +2687,7 @@ def linear_system(equations, operation: str = "solve", method=None, unknowns=Non
         if len(ds) != 1:
             raise ValueError("determinant with two or more letters")
         dp = ds[0]
-        bad_vals = [sp.nsimplify(v) for v in sp.solve(sp.Eq(detA, 0), dp)]
+        bad_vals = [sp.nsimplify(v) for v in sp.solve(sp.Eq(detA, 0), dp) if v.is_real is not False]  # 実数の値だけ（同上）
     if operation == "det_zero":
         if detA is None or dp is None:
             raise ValueError("det_zero needs a square system whose determinant has a letter")
@@ -2725,10 +2798,9 @@ def linear_map(formula: str, point=None) -> Tool:
                    [f"{fname}(cu) = {tup(f_cu)}", f"c{fname}(u) = {tup(c_fu)}", "どの成分も等しい" if cond2 else "等しくない成分がある"])]
     echo = f"{fname}({', '.join(map(str, xs))}) = ({', '.join(_l(e) for e in comps)})"
     if not (cond1 and cond2 and linear):
-        # 反例を数で示す（e1, e1 と c = 2）
-        e1 = [1] + [0] * (n - 1)
-        ex1 = (F([2 * x for x in e1]), [2 * x for x in F(e1)])
-        steps.append(_step(f"数で確かめる：{fname}(2e₁) と 2{fname}(e₁)", [f"{fname}(2e₁) = {tup(ex1[0])}", f"2{fname}(e₁) = {tup(ex1[1])}"]))
+        # 反例を数で示す。実際に値が違う組を探して出す（いつも e₁ と c = 2 にしていて、f(x, y) = (xy, x) では
+        # 両辺が同じ値になり、反例になっていなかった：2026-12-21 の定型文の洗い出し）。見つからなければ出さない
+        steps += _nonlinear_example(F, n, fname, tup)
         which = "(1)" if not cond1 else "(2)"
         return Tool(answer=f"${fname}$ は線形写像ではありません（条件 {which} が成り立たない）。",
                     method="線形写像の定義の 2 つの条件（和を保つ・スカラー倍を保つ）に、文字のベクトルを代入して確かめます。",
@@ -3047,14 +3119,15 @@ def eigen_param(matrix, param: str = "a", vector=None, value=None) -> Tool:
     lv = parse_math(value) if not isinstance(value, int) else sp.Integer(value)
     expr = sp.factor((M - lv * sp.eye(M.rows)).det())
     sols = sp.solve(sp.Eq(expr, 0), sym)
-    steps = [_step(f"|A − {_t(lv)}E| を文字の式で計算する", [f"= {_t(expr)}"], _ml(M - lv * sp.eye(M.rows))),
+    ame = _a_minus_lam(lv)  # λ が負のとき「|A − −1E|」になっていた（2026-12-21 の洗い出し）
+    steps = [_step(f"|{ame}| を文字の式で計算する", [f"= {_t(expr)}"], _ml(M - lv * sp.eye(M.rows))),
              _step(f"= 0 を {param} について解く", [f"{param} = " + ", ".join(_t(s_) for s_ in sols) if sols else "解なし"])]
     ok = all(sp.simplify(expr.subs(sym, s_)) == 0 for s_ in sols)
     vals = ",\\ ".join(_l(s_) for s_ in sols)
     return Tool(answer=(f"${param} = {vals}$ のとき、$\\lambda = {_l(lv)}$ は A の固有値になります。" if sols
                         else f"どんな ${param}$ でも $\\lambda = {_l(lv)}$ は固有値になりません。"),
                 method="λ が固有値 ⇔ $|A - \\lambda E| = 0$ なので、λ に値を入れて文字の式を解きます。", steps=steps,
-                check=f"{param} = " + ", ".join(_t(s_) for s_ in sols) + f" を代入すると |A − {_t(lv)}E| = 0" if ok and sols else "",
+                check=f"{param} = " + ", ".join(_t(s_) for s_ in sols) + f" を代入すると |{ame}| = 0" if ok and sols else "",
                 ok=ok, echo=echo, extra={"what": f"λ = {_t(lv)} が固有値になる {param} の値"})
 
 
