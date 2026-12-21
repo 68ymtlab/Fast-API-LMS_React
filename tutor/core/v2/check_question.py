@@ -14,7 +14,7 @@ import unicodedata
 
 import sympy as sp
 
-from calc._common import latex_mat, parse_entry
+from calc._common import latex_mat, main_matrix, parse_entry, second_matrix
 from calc.engine import compute, compute_direct  # noqa: F401
 from calc.parse_text import parse_matrices
 from calc.schema import CalcResult, ExtractedProblem
@@ -35,6 +35,21 @@ TIME_BUDGET_S = 1.5
 # ---------------------------------------------------------------------------
 
 def gold_of(res: CalcResult) -> dict | None:
+    """答えの形と正解。数で採点できない正解（文字を含む・値が無い）は None（確認問題を出さない）。
+    文字を含む |A| = 2a を数の欄で 2 と読んで「値が違います」にした・値の無い正解で採点が落ちた（2026-12-21 astra6.3）"""
+    g = _gold_of(res)
+    if g is None or g.get("value") is None:
+        return None
+    def strs(v):
+        if isinstance(v, (list, tuple)):
+            return [x for y in v for x in strs(y)]
+        return [v] if isinstance(v, str) else []
+    if any(re.search(r"[A-Za-zλ]", x.replace("sqrt", "")) for x in strs(g.get("value"))):
+        return None
+    return g
+
+
+def _gold_of(res: CalcResult) -> dict | None:
     op, sc, st = res.operation, res.special_case, res.structured or {}
     if sc in _NO_CHECK:
         return None
@@ -269,7 +284,20 @@ def _obj_latex(p: ExtractedProblem) -> str:
 def _question_text(p: ExtractedProblem, gold: dict, special: str) -> str:
     op = p.operation
     obj = f"$${_obj_latex(p)}$$"
-    name = "B" if "A" in p.matrices and op != "product" else ""
+    # 問いの名前は、上に出した行列・ベクトルの名前と合わせる（行列が B だけのとき「$||$ を求めて」、行列とベクトルの積に
+    # 「$AB$ を求めて」と書いていた：2026-12-21 astra6.3）
+    mkeys = [k for k in p.matrices if k not in ("vectors", "Ab")]
+    shown = ["B" if k == "A" and op != "product" else k for k in mkeys]
+    name = shown[0] if len(shown) == 1 else ("B" if "A" in p.matrices and op != "product" else "")
+    vkeys = list(p.vectors)
+    va, vb = (vkeys + ["a", "b"])[:2] if len(vkeys) < 2 else vkeys[:2]
+    m1, m2 = main_matrix(p), second_matrix(p)  # 積の順は計算エンジンと同じ決め方（A が先・次に B）。表示の順では決めない
+    if len(shown) == 2 and m1 and m2:          # （B, A の順に入った問題で「BA」と聞いて AB で採点した：astra6.3）
+        prod_q = f"${m1[0]}{m2[0]}$ を求めてください（行列で答えてください。例: 1 2 / 3 4）。"
+    elif len(shown) == 1 and vkeys:
+        prod_q = f"${shown[0]}\\boldsymbol{{{vkeys[0]}}}$ を求めてください（縦ベクトルを 1 列の行列で答えてください。例: 1 / 2）。"
+    else:
+        prod_q = "積を求めてください（行列で答えてください。例: 1 2 / 3 4）。"
     if gold["type"] == "yesno":
         q = {
             "inverse": f"行列 {name} は逆行列をもちますか？",
@@ -282,17 +310,19 @@ def _question_text(p: ExtractedProblem, gold: dict, special: str) -> str:
         return f"同じ考え方で確かめてみましょう。\n\n{obj}\n\n{q}「はい」か「いいえ」で答えてください。"
     ask = {
         "det": f"$|{name}|$ を求めてください。",
-        "inverse": f"$B^{{-1}}$ を求めてください（行列で答えてください。例: 1 2 / 3 4）。",
+        "inverse": f"${name or 'B'}^{{-1}}$ を求めてください（行列で答えてください。例: 1 2 / 3 4）。",
         "rank": f"$\\operatorname{{rank}} {name}$ を求めてください。",
-        "eigen": f"行列 {name} の固有値をすべて答えてください（例: 1, 3）。",
-        "diagonalize": f"行列 {name} を対角化したときの $D$ の対角成分（固有値）をすべて答えてください（例: 1, 3）。",
+        # 採点は重複を数えないので、問いも「異なる固有値」にする（「D の対角成分をすべて」と聞いて 2, 4, 2, 4 を正解にしていた：
+        # 2026-12-21 astra6.3）
+        "eigen": f"行列 {name} の異なる固有値をすべて答えてください（重複は 1 回だけ。例: 1, 3）。",
+        "diagonalize": f"行列 {name} を対角化したときの $D$ の対角成分になる、異なる固有値をすべて答えてください（重複は 1 回だけ。例: 1, 3）。",
         "solve": "解を答えてください（例: x = 1, y = 2）。",
-        "product": "$AB$ を求めてください（行列で答えてください。例: 1 2 / 3 4）。",
+        "product": prod_q,
         "power": f"${name}^{{{p.params.get('n', 'n')}}}$ を求めてください（行列で答えてください）。",
         "transpose": f"${{}}^t\\!{name}$ を求めてください（行列で答えてください）。",
-        "inner": "内積 $\\boldsymbol{a}\\cdot\\boldsymbol{b}$ を求めてください。",
-        "norm": "大きさ $|\\boldsymbol{a}|$ を求めてください。",
-        "cross": "外積 $\\boldsymbol{a}\\times\\boldsymbol{b}$ を求めてください（例: (1, 2, 3)）。",
+        "inner": f"内積 $\\boldsymbol{{{va}}}\\cdot\\boldsymbol{{{vb}}}$ を求めてください。",
+        "norm": f"大きさ $|\\boldsymbol{{{va}}}|$ を求めてください。",
+        "cross": f"外積 $\\boldsymbol{{{va}}}\\times\\boldsymbol{{{vb}}}$ を求めてください（例: (1, 2, 3)）。",
     }.get(op, "答えを求めてください。")
     return f"同じ手順で解いてみましょう。\n\n{obj}\n\n{ask}"
 
@@ -383,21 +413,43 @@ _LEAD_YES = re.compile(r"^(?:はい|yes|y\b|うん|ある|あります|もつ|�
 _LEAD_NO = re.compile(r"^(?:いいえ|no\b|n\b|ない|ありません|もたない|もちません|できない|できません|決まらない|1次従属|従属)", re.I)
 
 
-def _yesno_leading(text: str) -> bool | None:
+# 言葉のすぐ後ろの否定だけを見る（「もちます。行列式が0でないから」の理由の「ない」を拾って「いいえ」と読んでいた：Opus のレビュー）
+_NEGATED = re.compile(r"^(?:して(?:い)?|し)?(?:(?:で(?:は)?|じゃ)(?:ない|無い|ありません)|ない|無い|ません|(?:だ)?と(?:は)?思(?:わない|いません))")
+# 迷い・分からないは採点しない（「わかりません」「知らない」が「いいえ」として正解になった：astra6.3）
+_UNSURE = re.compile(r"分から|わから|分かり|わかり|分かん|わかん|知ら|自信|たぶん|多分|かも|どっち|どちら")
+
+
+_AMBIG = "ambiguous"  # 頭の言葉で「どちらとも決めない」と決まったしるし（後ろの検索に回さない）
+
+
+def _yesno_leading(text: str):
     t = _norm(text).strip()
-    if _LEAD_NO.match(t):
-        return False
-    if _LEAD_YES.match(t):
+    mn = _LEAD_NO.match(t)
+    if mn:
+        # 「1次従属ではない」のような否定の否定は、どちらとも決めない（いいえと読んでいた：astra6.3）
+        return _AMBIG if _NEGATED.match(re.sub(r"\s", "", t[mn.end():])) else False
+    m = _LEAD_YES.match(t)
+    if m:
+        # 「1次独立でない」「独立ではない」を「はい」と読んでいた（2026-12-21 astra6.3）。はい・yes 以外の言葉で始まる
+        # ときは、すぐ後ろの否定を見る
+        if not re.match(r"(?:はい|yes|y\b|うん)", t, re.I) and _NEGATED.match(re.sub(r"\s", "", t[m.end():])):
+            return False
         return True
     return None
 
 
 def _yesno(text: str) -> bool | None:
     """文の頭の「はい／いいえ」を先に見る（「はい、det B が 0 でないので」の「ない」を否定と読まない）。"""
+    if _UNSURE.search(_norm(text)) and not re.match(r"\s*(?:はい|いいえ)", _norm(text)):
+        return None
     lead = _yesno_leading(text)
+    if lead == _AMBIG:
+        return None
     if lead is not None:
         return lead
     t = _norm(text).strip()
+    if _UNSURE.search(t):
+        return None  # 「自信がない」を「いいえ」と読んで採点していた（2026-12-21 astra6.3）。はっきり答えてもらう
     if _NO_RE.search(t):
         return False
     if _YES_RE.search(t):
@@ -411,8 +463,25 @@ def parse_answer(cq: dict, text: str):
     if t == "yesno":
         return _yesno(text)
     if t == "number":
-        nums = _numbers(text.split("=")[-1])
-        return nums[-1] if nums else None
+        # 数 1 つだけの答えを読む。「2+5」「99,5」の最後の数だけを読んで、5 と一致すれば正解にしていた（2026-12-21 astra6.3）
+        if re.search(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]", text or ""):
+            return None  # 「1²」を NFKC で 12 と読んでいた（astra6.3）
+        whole = _norm(text)
+        if whole.count("=") > 1 or re.search(r"\d", whole.split("=")[0]) and "=" in whole:
+            return None  # 「1=5」「5=5=5」の最後だけを読んでいた（astra6.3）
+        s = whole.split("=")[-1].strip()
+        s = re.sub(r"^(?:答えは|こたえは|答え\s*[:：]|値は|結果は|行列式は|ランクは|階数は|rankは|detは|\|[A-Za-z]\|は)\s*", "", s, flags=re.I)
+        s = re.sub(r"^\+\s*", "", s)
+        if s.count("(") != s.count(")") or s.count("$") % 2 or re.search(r"\(\s*\)", s):
+            return None
+        s = re.sub(r"\s*(?:です|でした|だと思います|だと思う|と思います|かな|かも|だよ|だ|になります|になりました|になる)?"
+                   r"\s*[。．.,、，!！?？]*$", "", s).strip()
+        s = re.sub(r"√\s+", "√", s)
+        s = re.sub(r"(?<=\d)\s*/\s*(?=\d)", "/", s)
+        if len(list(_NUM_TOKEN.finditer(s))) != 1 or _NUM_TOKEN.sub("", s).strip(" $()"):
+            return None
+        nums = _numbers(s)
+        return nums[0] if len(nums) == 1 else None
     if t == "matrix":
         mats = parse_matrices(_norm(text))
         if not mats:
@@ -438,18 +507,13 @@ def parse_answer(cq: dict, text: str):
     return None
 
 
-_CORRECT_WHY = {
-    "det": "1列目を0にして次数を下げる手順（教科書の行列式の計算法）が、そのまま使えています。",
-    "inverse": "$(B\\,|\\,E)$ を掃き出す手順が、そのまま使えています。",
-    "rank": "掃き出して 0 でない行を数える手順が、そのまま使えています。",
-    "eigen": "固有方程式 $|B-\\lambda E|=0$ を解く手順が、そのまま使えています。",
-    "diagonalize": "固有値を求めて対角に並べる手順が、そのまま使えています。",
-    "solve": "拡大係数行列を掃き出す手順が、そのまま使えています。",
-    "independence": "ベクトルを並べた行列の rank と本数を比べる考え方が、そのまま使えています。",
-}
+# 正解のときに添える一言は付けない。採点は最後の値だけを見ていて、学生がどの手順で解いたかは分からない。以前は
+# 「1列目を0にして次数を下げる手順が、そのまま使えています」などと手順をほめていて、2×2（ad − bc の 1 段）や
+# サラスで解いた問題にも出ていた（2026-12-21 の定型文の洗い出し）
+_CORRECT_WHY: dict[str, str] = {}
 _NO_HINT = {
     "inverse": "行列式 $|B|$ の値を計算して、0 かどうかを確かめてみてください。",
-    "eigen": "固有方程式の判別式の符号を確かめてみてください。",
+    "eigen": "固有方程式 $|B-\\lambda E|=0$ の解が実数になるかを確かめてみてください。",
     "diagonalize": "重複する固有値について、固有空間の次元（1次独立な固有ベクトルの本数）を数えてみてください。",
     "solve": "拡大係数行列を掃き出して、最後の行がどうなるかを確かめてみてください。",
     "independence": "ベクトルを並べた行列の rank と、ベクトルの本数を比べてみてください。",
@@ -466,7 +530,7 @@ def grade(cq: dict, text: str) -> dict:
                "set": "数をカンマで区切って（例: 1, 3）", "tuple": "x = 1, y = 2 のような形"}[g["type"]]
         return {"correct": None, "point": f"答えを読み取れませんでした。{fmt}で送ってください。", "parsed": None}
     t, gv = g["type"], g["value"]
-    why = _CORRECT_WHY.get(op, "同じ手順がそのまま使えています。")
+    why = _CORRECT_WHY.get(op, "")
     if t == "yesno":
         ok = got == gv
         point = "" if ok else "結論（はい／いいえ）が違います。" + _NO_HINT.get(op, "")
@@ -475,14 +539,16 @@ def grade(cq: dict, text: str) -> dict:
         gold = _val(str(gv))
         if _eq(got, gold):
             return {"correct": True, "point": "", "why": why, "parsed": str(got)}
+        # 学生がどこで間違えたかは分からないので、手順の特定の段や操作（行の入れかえ など）を名指ししない。
+        # 以前は 2×2 の行列式にも「① 1列目を0にする段で」、内積にも「行の入れかえ（Ⅲ）」と言っていた（2026-12-21 の洗い出し）
         if _eq(got, -gold):
-            point = "符号が違います。行の入れかえ（Ⅲ）や、引き算の符号を確かめてみてください。"
-        elif op == "det":
-            point = "値が違います。① 1列目を0にする段で、引いた後の行の成分をもう一度確かめてみてください。"
+            point = "符号だけが違います。途中の計算の符号を確かめてみてください。"
+        elif op == "rank" and got > gold:
+            point = "0 でない行の数が多すぎます。最後まで掃き出して、0 になる行がないか確かめてみてください。"
         elif op == "rank":
-            point = "0 でない行の数が違います。掃き出した後の最後の行が本当に 0 になるか確かめてみてください。"
+            point = "0 でない行の数が少なすぎます。0 になったと思った行が、本当にすべて 0 か確かめてみてください。"
         else:
-            point = "値が違います。成分どうしの掛け算と足し算を、1つずつ確かめてみてください。"
+            point = "値が違います。途中の計算を 1 つずつ確かめてみてください。"
         return {"correct": False, "point": point, "parsed": str(got)}
     if t == "matrix":
         gold = [[_val(x) for x in row] for row in gv]
@@ -492,7 +558,7 @@ def grade(cq: dict, text: str) -> dict:
         for i, (ra, rb) in enumerate(zip(got, gold)):
             for j, (a, b) in enumerate(zip(ra, rb)):
                 if not _eq(a, b):
-                    return {"correct": False, "point": f"({i + 1},{j + 1}) 成分が違います。その成分が出てくる段を確かめてみてください。",
+                    return {"correct": False, "point": f"({i + 1},{j + 1}) 成分が違います。その成分の計算を確かめてみてください。",
                             "parsed": [[str(x) for x in r] for r in got]}
         return {"correct": True, "point": "", "why": why, "parsed": [[str(x) for x in r] for r in got]}
     if t == "set":
@@ -508,12 +574,16 @@ def grade(cq: dict, text: str) -> dict:
         return {"correct": False, "point": point, "parsed": [str(x) for x in got]}
     if t == "tuple":
         gold = [_val(str(x)) for x in gv]
+        named = bool(g.get("names"))
         names = g.get("names") or [f"{i + 1}番目の成分" for i in range(len(gold))]
         if len(got) != len(gold):
             return {"correct": False, "point": f"値の個数が違います（{len(gold)} 個です）。", "parsed": [str(x) for x in got]}
         for n, a, b in zip(names, got, gold):
             if not _eq(a, b):
-                return {"correct": False, "point": f"{n} の値が違います。求めた値を元の式に代入して確かめてみてください。",
+                # 名前の無い成分（外積など）は、代入して確かめる「元の式」が無い（2026-12-21 の洗い出し）
+                point = (f"{n} の値が違います。求めた値を元の式に代入して確かめてみてください。" if named
+                         else f"{n}の値が違います。その成分の計算を確かめてみてください。")
+                return {"correct": False, "point": point,
                         "parsed": [str(x) for x in got]}
         return {"correct": True, "point": "", "why": why, "parsed": [str(x) for x in got]}
     return {"correct": None, "point": "判定できませんでした。", "parsed": None}

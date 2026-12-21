@@ -575,4 +575,6 @@ def grade_answer(ctx, answer: str) -> dict:
         body = g["point"] + "\nもう一度解いてみてください。" + ("「次のヒント」で手順をもう 1 段見られます。" if chips else "")
     else:
         body = g["point"] + "\nもう一度解いてみるか、「解き方を見る」で確かめてください。"
-    return ctx.response("check_result", body, chips=chips)
+    # 間違えたときも欄を出し直す（欄が消えて、もう一度答える場所が無かった：2026-12-21 astra6.3）
+    return ctx.response("check_result", body, chips=chips,
+                        check_question=None if g["correct"] else CQ.public_view(cq))

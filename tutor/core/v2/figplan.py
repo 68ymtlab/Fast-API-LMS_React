@@ -135,7 +135,7 @@ def linmap_plan(A: list[list[str]], where: str, rot_deg: int | None = None) -> d
         learn = f"{M}は原点のまわりの {rot_deg}° の回転を表す行列で、回しても形と面積は変わらず、行列式は 1"
     fig = FT.linmap(A, "minimal")
     nums = [x for row in A for x in row] + [str(d), str(abs(d))]
-    cap = f"{_mtext(A)}、det A = {_num(d)}。E から A へ少しずつ変えて、正方形の形と det（面積の倍率）の変化を見る図。"
+    cap = f"{_mtext(A)}、det A = {_num(d)}。E から A へ少しずつ変えて、正方形の形と det（符号付きの面積の倍率）の変化を見る図。"
     if rot_deg is not None:
         cap = f"{_mtext(A)}、det A = 1。回す角度を 0° から {rot_deg}° まで少しずつ増やして、正方形と F の字が回る様子を見る図。"
     data = {"A": A, "det": str(d)} | ({"rot_deg": rot_deg} if rot_deg is not None else {})
