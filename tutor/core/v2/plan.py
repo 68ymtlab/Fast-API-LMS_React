@@ -184,6 +184,7 @@ def execute(plan: dict, text: str, uses_exercise=None) -> dict:
             continue
         c = with_det_bars(CTL.with_names(c, text), text)
         c = point_as_preimage(c, text)
+        c = augmented_as_system(c, text)
         if uses_exercise and uses_exercise(c):
             rejected.append({**c, "why": "exercise"})
             plan["exercise"] = True
@@ -283,6 +284,56 @@ def point_as_preimage(c: dict, text: str) -> dict:
     if total.cols == n or total.rows != n:
         return c
     return {**c, "args": {**a, "point": None, "preimage": a["point"]}, "point_as_preimage": True}
+
+
+def augmented_as_system(c: dict, text: str) -> dict:
+    """連立方程式を解く計算で、右辺 b が無く、行列が n 行 n+1 列なら、最後の列を右辺（拡大係数行列）と読む。
+    2026-12-17 の実験：学生が 3 行 4 列の拡大係数行列を A と名付けて、連立方程式として掃き出し法で解くよう頼み、計算エンジンが
+    「右辺が無い」で断った。説明の回答は手順を繰り返すだけで解を出さず、学生に答えを聞き直させた。質問が「= 0」「同次」を書いているとき（右辺が 0 の連立方程式）は読みかえない。"""
+    a = c.get("args") or {}
+    if c.get("tool") != "matrix_op" or a.get("operation") != "solve" or a.get("b") or a.get("vectors"):
+        return c
+    A = a.get("A")
+    if not (isinstance(A, list) and A and all(isinstance(r, list) for r in A)):
+        return c
+    n = len(A)
+    if n < 2 or any(len(r) != n + 1 for r in A):
+        return c
+    if _HOMOGENEOUS_RE.search(text):
+        return c
+    if _extra_numbers(text, A):
+        # 質問に行列の外の数（別に書いた右辺など）がある：右辺の読み落としかもしれないので読みかえない（3 未知数 2 式の係数行列を
+        # 2 未知数の拡大係数行列と読むと、確かめた答えとして別の問題の解を出す：Codex の指摘）
+        return c
+    return {**c, "args": {**a, "A": [list(r[:-1]) for r in A], "b": [r[-1] for r in A]}, "augmented_as_system": True}
+
+
+_NUM = re.compile(r"[-−]?\d+(?:[./]\d+)?")
+# 数ではない数字（「連立1次方程式」「3行4列」「2元」「1列目」）
+_NOT_DATA = re.compile(r"\d+\s*(?:次|行|列|元|番|つ|個|回|問|×\s*\d+)")
+
+
+def _extra_numbers(text: str, A: list) -> bool:
+    """質問の中の数が、行列 A の成分で数えきれないか（A の外に数がある）。"""
+    from collections import Counter
+
+    norm = lambda x: str(x).replace("−", "-").strip()  # noqa: E731
+    have = Counter(norm(x) for r in A for x in r)
+    rest = _NOT_DATA.sub(" ", text or "")
+    for m in _NUM.finditer(rest):
+        k = norm(m.group())
+        if have[k] > 0:
+            have[k] -= 1
+        else:
+            return True
+    return False
+
+
+# 右辺が 0 の連立方程式（同次）を書いている言い回し。「Ax = 0」「=0」「同次」「斉次」
+# 右辺が 0 の連立方程式（同次）。「Ax=o」「零ベクトル」「自明な解」「解空間」「核」も（Opus のレビュー：「Ax=o を解いて」を
+# 拡大係数行列と読み、別の問題を解いた）
+_HOMOGENEOUS_RE = re.compile(r"[=＝]\s*(?:\\(?:bm|mathbf|boldsymbol)\{?)?\s*[0０oｏ𝟎](?![0-9０-９.,/A-Za-z])|同次|斉次|"
+                             r"零ベクトル|ゼロベクトル|自明|解空間|核|[Kk]er")
 
 
 # 「(2,3,5) に移る点」「移すと Q になる」「像が (4,1)」「元の点」：質問がその座標を移したあとの点として書いている言い回し

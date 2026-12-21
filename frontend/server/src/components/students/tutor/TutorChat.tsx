@@ -723,10 +723,33 @@ export function TutorChat({
 		void openSession();
 	}, [openSession]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: メッセージ追加・送信状態の変化をトリガに末尾へスクロールする
+	// 答えの先頭に合わせたメッセージ（同じ答えには 1 回だけ。「分かった」などで答えが更新されても、読んでいる位置から動かさない）
+	const anchoredRef = useRef<number | null>(null);
 	useEffect(() => {
 		const el = logRef.current;
-		if (el) el.scrollTop = el.scrollHeight;
+		if (!el) return;
+		const last = messages[messages.length - 1];
+		// 答えに合わせたあとでも、新しく送っている間（「振り返る」などメッセージを足さない送信）は、下の「調べています…」を見せる
+		if (
+			last?.role === "tutor" &&
+			!last.restored &&
+			!(sending && anchoredRef.current === last.id)
+		) {
+			// 届いた答え：説明は答えの先頭にあり、下には教科書の該当箇所が続く。画面に収まらない答えは、
+			// 末尾ではなく答えの先頭（説明）を見せる（2026-12-18 利用者の確認：下までスクロールされて説明がわかりにくい）
+			if (anchoredRef.current === last.id) return;
+			anchoredRef.current = last.id;
+			const node = el.querySelector<HTMLElement>(`[data-msg-id="${last.id}"]`);
+			if (node && node.offsetHeight + 24 > el.clientHeight) {
+				el.scrollTop =
+					node.getBoundingClientRect().top -
+					el.getBoundingClientRect().top +
+					el.scrollTop -
+					12;
+				return;
+			}
+		}
+		el.scrollTop = el.scrollHeight;
 	}, [messages, sending]);
 
 	// 入力欄の高さを内容に合わせる（最大 8 行程度）
@@ -1441,58 +1464,60 @@ export function TutorChat({
 		);
 	};
 
-	const messageList = messages.map((m) =>
-		m.role === "system" ? (
-			m.reflection ? (
-				<ReflectionCard
-					key={m.id}
-					r={m.reflection}
-					level={m.reflectionMeta?.level}
-					goal={m.reflectionMeta?.goal}
-					scope={m.reflectionMeta?.scope}
-				/>
-			) : /^##\s/m.test(m.text) ? (
-				// 振り返りなど見出し付きの長文はカードで（幅いっぱい・通常サイズ）
-				<div
-					key={m.id}
-					className="rounded-xl border bg-muted/30 px-4 py-3 text-sm"
-				>
-					<div className="prose prose-sm max-w-none dark:prose-invert">
-						<SafeMathJax text={protectMath(m.text)} />
+	const messageList = messages.map((m) => (
+		<div key={m.id} data-msg-id={m.id}>
+			{m.role === "system" ? (
+				m.reflection ? (
+					<ReflectionCard
+						key={m.id}
+						r={m.reflection}
+						level={m.reflectionMeta?.level}
+						goal={m.reflectionMeta?.goal}
+						scope={m.reflectionMeta?.scope}
+					/>
+				) : /^##\s/m.test(m.text) ? (
+					// 振り返りなど見出し付きの長文はカードで（幅いっぱい・通常サイズ）
+					<div
+						key={m.id}
+						className="rounded-xl border bg-muted/30 px-4 py-3 text-sm"
+					>
+						<div className="prose prose-sm max-w-none dark:prose-invert">
+							<SafeMathJax text={protectMath(m.text)} />
+						</div>
+					</div>
+				) : (
+					<p key={m.id} className="text-center text-xs text-muted-foreground">
+						{m.text}
+					</p>
+				)
+			) : m.role === "student" ? (
+				<div key={m.id} className="flex justify-end">
+					<div
+						className={`max-w-[80%] whitespace-pre-wrap rounded-2xl bg-muted px-4 py-2 ${textSize} leading-7`}
+					>
+						{m.quote ? (
+							<p className="mb-1.5 line-clamp-3 border-l-2 border-muted-foreground/40 pl-2.5 text-[13px] leading-6 text-muted-foreground">
+								{m.quote}
+							</p>
+						) : null}
+						{m.math ? (
+							<SafeMathJax className="tv2-inline" text={protectMath(m.text)} />
+						) : (
+							m.text
+						)}
+						{m.matrixLatex ? (
+							<SafeMathJax
+								className="tv2-math-left whitespace-normal"
+								text={protectMath(`$$${m.matrixLatex}$$`)}
+							/>
+						) : null}
 					</div>
 				</div>
 			) : (
-				<p key={m.id} className="text-center text-xs text-muted-foreground">
-					{m.text}
-				</p>
-			)
-		) : m.role === "student" ? (
-			<div key={m.id} className="flex justify-end">
-				<div
-					className={`max-w-[80%] whitespace-pre-wrap rounded-2xl bg-muted px-4 py-2 ${textSize} leading-7`}
-				>
-					{m.quote ? (
-						<p className="mb-1.5 line-clamp-3 border-l-2 border-muted-foreground/40 pl-2.5 text-[13px] leading-6 text-muted-foreground">
-							{m.quote}
-						</p>
-					) : null}
-					{m.math ? (
-						<SafeMathJax className="tv2-inline" text={protectMath(m.text)} />
-					) : (
-						m.text
-					)}
-					{m.matrixLatex ? (
-						<SafeMathJax
-							className="tv2-math-left whitespace-normal"
-							text={protectMath(`$$${m.matrixLatex}$$`)}
-						/>
-					) : null}
-				</div>
-			</div>
-		) : (
-			renderTutor(m)
-		),
-	);
+				renderTutor(m)
+			)}
+		</div>
+	));
 
 	// サイドパネル：出典はパネルの中身を切り替えて出す（「← 回答に戻る」）
 	if (compact && source && !source.resolving) {

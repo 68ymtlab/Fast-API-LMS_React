@@ -116,6 +116,8 @@ class FlowTests(unittest.TestCase):
         self.assertIn(QA.missing_line(["小問2"]), resp["notice"])
         self.assertNotIn("教科書には書かれていません", t)
         self.assertEqual(st["pending"]["type"], "outside_consent")
+        # 同意を聞いた回も、書き直し（もっとわかりやすく）のもとは残す。材料は教科書から答えた小問だけ
+        self.assertEqual([a["q"] for a in st["qa_base"]["answers"]], ["小問1"])
 
     def test_outside_consent_flow(self):
         with mock.patch("v2.thinkcall.text", return_value="AI の知識による短い答えです。"):

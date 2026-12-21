@@ -7,6 +7,7 @@ state は呼び出し側がセッションごとに持つ JSON の dict（会話
 from __future__ import annotations
 
 import copy
+import json
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
@@ -14,6 +15,7 @@ import threading
 import time
 import traceback
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 from llm_errors import LLMDownAbort, describe, is_llm_unavailable, is_overload_signal, is_timeout
 
@@ -29,6 +31,7 @@ from . import figures as FG
 from . import auxfig as AX
 from . import rules as RL
 from . import worked_example as WE
+from . import book_example as BX
 from . import prompts_v2 as P
 from . import calc_flow as CF
 from . import check_question as CQ
@@ -40,6 +43,7 @@ from . import qa_flow as QA
 from . import verdict as V
 from . import followup as FU
 from . import progress as PG
+from . import step_help as SH
 from . import student_answer as SAN
 from . import verify_claims as VC
 from .llm import LLM
@@ -108,6 +112,9 @@ def new_state() -> dict:
         "turn": 0,
         "pending": None,          # clarify / confirm_matrix / request_input / choose_operation
         "check_q": None,          # 出した確認問題（正解を含む。応答には出さない）
+        "step_view": None,        # 手順を出した回答の段（画面に出した形と、値を伏せる前の形）。「ここが分からない」が指す
+        "step_q": None,           # 「一緒に一手」で出した小さな段（段・番号・値。値は応答に出さない）
+        "step_offer": None,       # 「次の 1 つもやる」で出した [段, 番号]（このボタンだけを受ける）
         "clarify_used": [],       # 聞き返した話題
         "last_kind": None,
         "last_answer": None,      # チップ（もっと詳しく・短く）で作り直す元
@@ -142,6 +149,7 @@ STAGES = {
     "qa_subs": ("質問を小さな問いに分けています", "小さな問いに分けた"),
     "qa_answer": ("小さな問いに教科書だけで答えています", "教科書で答えた"),
     "qa_compose": ("説明を組み立てています", "説明を組み立てた"),
+    "qa_example_walk": ("教科書の例をたどっています", "教科書の例をたどった"),
     "qa_impl": ("説明の「ならば」の向きを確かめています", "向きを確かめた"),
     "cover": ("質問の問いにすべて答えたか確かめています", "問いに答えたか確かめた"),
     "fill": ("答えていない問いを書き足しています", "答えていない問いを書き足した"),
@@ -294,6 +302,11 @@ def handle_turn(state: dict, request: dict, deps: Deps | None = None, on_progres
     ctx.prefs = dict(req.get("prefs") or {})
     try:
         resp = _dispatch(ctx, req)
+        if req.get("choice_id") not in NO_GATE_CHOICES and not (req.get("answer") is not None and str(req.get("answer")).strip()):
+            # ボタン（読み取りの確認・操作の選択・聞き返しの選択肢）から出た計算の答えも通す（astra6.3 の見直し：素通りしていた）
+            resp = _reveal_gate(ctx, resp)
+        ctx.debug.pop("progress_spec", None)  # 預けなかったときの残り（記録に行列を残さない）
+        resp = _with_hold_buttons(ctx, resp)
     except LLMDownAbort as exc:
         resp = _error(ctx, MSG_LLM_DOWN, exc)
         return _finish(ctx, resp, req, keep_state=state)
@@ -349,12 +362,43 @@ def _finish(ctx: Ctx, resp: dict, req: dict, keep_state: dict | None = None) -> 
         st.update(copy.deepcopy(keep_state or {}))
         return resp, st
     st = ctx.state
+    if resp.get("steps"):
+        if not ctx.debug.get("step_view_set"):
+            SH.record(st, resp["steps"], None, resp.get("echo"))  # 手順を出した：次の「ここが分からない」が指す段
+    elif not str(ctx.debug.get("route") or "").startswith("step_") and ctx.debug.get("route") != "check_answer" \
+            and ctx.debug.get("short_reason") not in ("empty", "too_long"):
+        # 新しい質問に答えた：前の手順の段は指さない。確認問題の答え・空の入力では残す（「一緒に一手」の欄に数を入れたあと、
+        # 確認問題の経路に回ったターンで段が消え、「言葉で説明して」が「どの段か分かりません」になった：2026-12-21 の 18 会話）
+        st.pop("step_view", None)
+        st["step_q"] = None
+    if ctx.debug.get("route") == "check_answer":
+        # 確認問題の答えに移った：「やってみよう」の問いは閉じる（確認問題をやり直して打った数が、見えない「やってみよう」の
+        # 問いで「惜しいです」になった：2026-12-21 astra6.3 の再レビュー）。段の指し先（step_view）は残す
+        st["step_q"] = None
+    # 「一緒に一手」のやりとりの中か（次のターンの数をどこに回すかに使う）。外に出たら「次の 1 つもやる」は受けない
+    st["step_mode"] = str(ctx.debug.get("route") or "").startswith("step_")
+    if not st["step_mode"]:
+        st["step_offer"] = None
+    if not ctx.debug.get("qa_base_set"):  # 注文（別の例・やさしく…）が指せるのは、直前の教科書の説明だけ
+        st.pop("qa_base", None)
     st["turn"] = int(st.get("turn", 0)) + 1
     st["last_kind"] = resp["kind"]
+    if (str(ctx.debug.get("route") or "").startswith("step_") and resp.get("kind") == "answer" and not resp.get("check_question")
+            and _check_active(st)):
+        # 「この段を教えて」の応答にも、答えていない確認問題の欄を付け直す（欄は最新の発言にしか出ないので、押すと確認問題に
+        # 答えられなくなった：2026-12-21 の画面の確認）
+        resp["check_question"] = CQ.public_view(st["check_q"])
+    st["last_cq"] = str((resp.get("check_question") or {}).get("id") or "")  # このターンで出した答えの欄（次の答えの行き先）
     user_txt = (getattr(ctx, "chip_text", None) or req.get("text") or req.get("answer") or req.get("choice_id")
                 or (_grid_text(req.get("matrix")) if req.get("matrix") else ""))
     hist = list(st.get("history") or [])
     user_row = {"role": "user", "text": str(user_txt)[:300]}
+    tj = ctx.debug.get("type_json") or {}
+    if resp["kind"] == "answer" and tj.get("is_linear_algebra") and tj.get("search_query"):
+        # 次の続きの発言が話題の語を持たないときに使う（_prev_topic）。前の話題を足した検索語は、足した話題だけを残す（重ねない）
+        user_row["topic"] = str(ctx.debug.get("followup_prev_topic") or tj["search_query"])[:80]
+    if ctx.debug.get("redo"):  # 注文（別の例・やさしく…）の発言は、次の続きのつなぎ先にしない（話題の語が無い：会話 48）
+        user_row["redo"] = True
     if resp.get("followup_question"):  # 書き直した質問も残す（次の書き直しが、前の問題の数をここから拾える）
         user_row["asked"] = str(resp["followup_question"])[:FU.MAX_OUT]
     hist.append(user_row)
@@ -392,6 +436,19 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     if choice:
         return _handle_choice(ctx, str(choice), text)
     if answer is not None and str(answer).strip():
+        # 欄の答えは、その欄を出した問い（answer_to：画面が送る問いの id）に回す。id が無い古い画面は、待っている問いに
+        # 今の画面は id を送らないので、直前のターンで出した欄の id（last_cq）で決める（欄が出るのは最新のターンだけ）
+        to = str(req.get("answer_to") or st.get("last_cq") or "")
+        if to.startswith("step") and to != SH.open_box_id(st):  # 前の欄・終わった欄の答え
+            return SH.stale_response(ctx, buttons=_step_buttons(st))
+        cqs = st.get("check_q") or {}
+        if to and not to.startswith("step") and _check_active(st) and to != cqs.get("id"):
+            # 前の問題の確認問題の欄（画面が id を送るとき）：今の確認問題として採点しない
+            ctx.debug["route"] = "check_stale"
+            return ctx.response("answer", "その欄は前の確認問題のものなので、採点していません。いまの確認問題は下の欄です。",
+                                check_question=CQ.public_view(cqs))
+        if st.get("step_q") and (not to or to.startswith("step")):
+            return SH.grade_response(ctx, str(answer), buttons=_step_buttons(st))
         return CF.grade_answer(ctx, str(answer))
     if matrix:
         merged = CF.grid_into_text(matrix, text, st.get("pending"))
@@ -406,6 +463,8 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
 
     pend = st.get("pending") or {}
     ptype = pend.get("type")
+    if ptype == "reveal_choice" and (_REVEAL_HINT.fullmatch(_choice_text(text)) or _REVEAL_ANSWER.fullmatch(_choice_text(text))):
+        return _reveal_choice(ctx, "reveal_hint" if _REVEAL_HINT.fullmatch(_choice_text(text)) else "reveal_answer")
     if ptype == "outside_consent" and len(text) <= 16 and (_CONSENT_NO.match(normalize(text)) or _CONSENT_YES.match(normalize(text))):
         return _consent_choice(ctx, not _CONSENT_NO.match(normalize(text)))
     if ptype == "confirm_matrix" and YES_RE.match(normalize(text)) and len(text) <= 12:
@@ -424,7 +483,32 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         r = CF.from_pending_text(ctx, text)
         if r is not None:
             return r
+    if SH.parse_number(text) is not None:
+        last = str(st.get("last_cq") or "")
+        if st.get("step_q") and (not last or last.startswith("step")):
+            return SH.grade_response(ctx, text, buttons=_step_buttons(st))  # 「一緒に一手」の数を欄でなく文で送った
+        offer = st.get("step_offer")
+        if st.get("step_mode") and offer:
+            # 「一緒に一手」が済んだ直後に数だけ：次の成分のつもりか、確認問題の答えか分からない（次の成分のつもりの数が、
+            # 別の問いの「値が違います」になった：2026-12-21 astra6.3 のレビュー）。採点せず、出せるものだけを示す。
+            # 確認問題の欄は前のターンの欄が使えなくなるので、ここでもう一度出す（欄の無い案内をしていた：再レビュー）
+            ctx.debug["route"] = "step_help"
+            opts = [{"id": f"{SH.NEXT}{offer[0]}:{offer[1]}", "label": "次の 1 つもやる"}] + _step_buttons(st)
+            if _check_active(st):
+                return ctx.response("answer", "どちらの答えか分からなかったので、採点していません。確認問題の答えなら、下の欄に入れてください。"
+                                    "「やってみよう」の続きなら「次の 1 つもやる」を押してください。", options=opts,
+                                    check_question=CQ.public_view(st["check_q"]))
+            return ctx.response("answer", "いまは「やってみよう」の問いが出ていません。次の 1 つをやるなら「次の 1 つもやる」を押してください。",
+                                options=opts)
+    stuck = SH.stuck_step(st, text)
+    if stuck is not None:
+        return SH.help_response(ctx, stuck, buttons=_step_buttons(st))
     if _check_active(st) and CQ.looks_like_answer(st["check_q"], text):
+        last = str(st.get("last_cq") or "")
+        if st.get("step_q") and (not last or last.startswith("step")):
+            # 前のターンで出したのは「やってみよう」の欄：確認問題の答えか分からないので採点せず、今の問いを出し直す
+            # （「0です」が前の確認問題の「値が違います」になり、やってみようも閉じた：2026-12-21 astra6.3 のレビュー）
+            return SH.which_answer_response(ctx, buttons=_step_buttons(st))
         return CF.grade_answer(ctx, text)
     # 待ちへの返事ではない → 新しい質問（前の聞き返し・確認は捨てる）
     if ptype:
@@ -432,6 +516,9 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
     st["pending"] = None
     asked = _followup_question(ctx, text)
     to_check = bool(asked) and (ctx.debug.get("followup") or {}).get("use") == [0]
+    redo = None if to_check else _redo_request(ctx, text)
+    if redo:
+        return _answer_redo(ctx, redo)
     if to_check:
         # 確かめの問題につないだ：ふつうの答えとして値が出るので、その確かめの問題は「答えを見せた」にする（採点で「正解」に
         # しない：r21）
@@ -447,6 +534,756 @@ def _dispatch(ctx: Ctx, req: dict) -> dict:
         resp["_lead"] = FU.lead_line(asked, check=to_check)
         resp["followup_question"] = asked
     return resp
+
+
+# ---------------------------------------------------------------------------
+# 直前の説明への注文（別の例で・もっとやさしく・もう一回・もっと詳しく）
+# 2026-12-18：「教科書の例以外で説明して」「もっとわかりやすく解説して」を新しい質問として検索し直し、「教科書に無い」と同意を
+# 求めたり、つなぎ先の発言に話題の語が無くて話題が飛んだりした（会話 48）。注文は検索し直さず、前の説明の材料のまま出し方を変える
+# （Codex の意見：注文が指せるのは直前の教科書の説明 1 件だけ。新しい数・式・理由・正誤・別の話題があれば新しい質問）
+# ---------------------------------------------------------------------------
+
+REDO_LEAD = {"example": "教科書にない数で計算した例を出します", "simpler": "やさしく書き直します",
+             "again": "別の言い方で書き直します", "detail": "詳しく書き直します"}
+QA_BASE_SENT_CHARS = 6000  # 前の説明の材料として残す教科書の文の字数の上限（状態は会話ごとに DB に保存される）
+# 注文の言葉（これを除いて残った内容の語が、前の説明・前の質問にすべてあるときだけ注文とみなす。2026-12-18 の確かめ：
+# 「もっと丁寧に、転置との違いも」をモデルが「詳しく」の注文とし、転置との違いを落とした。新しい内容の語があれば新しい質問）
+_REDO_WORDS = re.compile(
+    r"教科書|例題|具体例|具体的|例|別|他|数値|数字|数|本|載|以外|一回|一度|一組|一つ|一段|一歩|段階|順番|言い換|言いかえ|言い方|"
+    r"説明|解説|教|見|出|書|丁寧|詳|簡単|易|優|分|理解|難|噛|砕|少|回|組|度|段|歩|今|前|先|続|残|足|全部|全然|意味不明|"
+    r"ステップ|パターン|サンプル|もう|もっと")
+_CONTENT_RUN = re.compile(r"[一-龥々〆ァ-ヶーA-Za-zＡ-Ｚａ-ｚ0-9０-９]+")
+
+
+def _redo_words_ok(text: str, base: dict) -> bool:
+    """注文の言葉を除いて残る内容の語（漢字・カタカナ・英数字のまとまり）が、前の質問・前の説明にすべて出ているか。"""
+    rest = _CONTENT_RUN.findall(_REDO_WORDS.sub(" ", text or ""))
+    seen = "\n".join([str(base.get("question") or ""), str(base.get("said") or ""), str(base.get("expl") or "")])
+    return all(w in seen for w in rest)
+
+
+_NOT_BOOK = re.compile(r"教科書(?:の例)?(?:以外|じゃな|では?な|に(?:な|載って(?:な|い?な)))|教科書にない数|別の例|他の例|ほかの例")
+
+
+def _redo_request(ctx: Ctx, text: str) -> str | None:
+    """直前の説明への注文なら、その種類。書き直しのモデルが redo と答え、直前のターンが教科書の説明で、
+    発言に新しい数・行列が無いときだけ（迷う発言は新しい質問として今までどおり答える）。"""
+    fu = ctx.debug.get("followup") or {}
+    kind = fu.get("redo_kind")
+    if fu.get("act") != "redo" or kind not in REDO_LEAD:
+        return None
+    base = ctx.state.get("qa_base")
+    if not isinstance(base, dict) or CTL.has_data(text):
+        return None
+    if not _redo_words_ok(text, base):
+        fu["redo_rejected"] = "new_words"
+        return None
+    if base.get("calc") and kind != "example" and not base.get("calc_md"):
+        fu["redo_rejected"] = "has_calc"
+        return None
+    return kind
+
+
+def _example_plan(ctx: Ctx, ex: dict | None) -> dict | None:
+    """この回答で作った（出さなかったものも含む）計算の例の操作と入力。次の「別の例で」に使う。"""
+    if ex is not None:
+        p = ex["problem"]
+        return {"operation": p.operation, "matrices": p.matrices, "vectors": p.vectors}
+    plan = ((ctx.debug.get("worked_example") or {}).get("worked_example") or {}).get("plan") or {}
+    if plan.get("use_example") and plan.get("operation") not in (None, "none"):
+        return {"operation": plan["operation"]}
+    return None
+
+
+def _qa_base(question: str, route: str, answers: list[dict], sents: list, cites: list, ex_plan: dict | None,
+             said: str = "", expl: str = "") -> dict:
+    """注文（別の例・やさしく…）に答えるために残す、教科書の説明の材料。教科書から答えた小問と、その小問が拠った塊の文だけ。"""
+    ans = [{k: a.get(k) for k in ("ask", "q", "answer", "cite", "silent", "calc", "reason_stated", "kind")}
+           for a in answers if not a.get("silent")]
+    units = {c.rsplit("-", 1)[0] for a in ans for c in a.get("cite") or []}
+    kept, n = [], 0
+    for sid, s, _r in sents:
+        if sid.rsplit("-", 1)[0] in units and n + len(s) <= QA_BASE_SENT_CHARS:
+            kept.append([sid, s])
+            n += len(s)
+    return {"question": question[:FU.MAX_OUT], "said": (said or question)[:300], "expl": expl[:2000], "route": route,
+            "answers": ans, "sents": kept, "cites": cites, "ex_plan": ex_plan}
+
+
+def _redo_material(base: dict) -> tuple[list, list[dict]]:
+    """残した材料から、説明を書くときの教科書の文（塊は教科書のデータから引き直す）と小問の答え。"""
+    from . import units as UN
+
+    sents = []
+    for sid, s in base.get("sents") or []:
+        try:
+            r = UN.result(sid.rsplit("-", 1)[0])
+        except Exception:  # noqa: BLE001 - 塊が引けなければ、その文は使わない
+            continue
+        if r:
+            sents.append((sid, s, r))
+    return sents, [dict(a) for a in base.get("answers") or []]
+
+
+_TOOL_OP = {"linear_system": "solve"}
+
+
+def _calc_op(plan: dict | None) -> str:
+    """この回答でした計算の種類（計算の例を作れる種類だけ）。前の回答に例の案が無いときの「別の例で」に使う。"""
+    for d in (plan or {}).get("done") or []:
+        op = (d.get("args") or {}).get("operation") if d.get("tool") == "matrix_op" else _TOOL_OP.get(d.get("tool") or "")
+        if op and op in WE.available_ops():
+            return op
+    return ""
+
+
+_SWEEP = re.compile(r"掃き出し|行基本変形|A\s*&?\s*\|\s*&?\s*E|A\s*\\mid\s*E")
+
+
+def book_method(op: str, size: int, src: str) -> str | None:
+    """説明に使った教科書の例が、どのやり方で解いているか（ヒントの手順をそのやり方にそろえる）。読み取れなければ None
+    （教科書の外の説明や、やり方が混ざった例は、計算の仕組みのいつものやり方のまま：2026-12-18 利用者）。"""
+    if not src:
+        return None
+    if op == "inverse" and size == 2 and re.search(r"ad\s*[-−]\s*bc", src) and not _SWEEP.search(src):
+        return "formula"
+    if op == "inverse" and re.search(r"余因子", src) and not _SWEEP.search(src):
+        return "cofactor"
+    if op == "det" and size == 3 and re.search(r"サラス", src):
+        return "sarrus"
+    return None
+
+
+def _book_method_tool(plan: dict | None, tool, src: str) -> tuple:
+    """預ける計算を、教科書の例のやり方で計算し直したものと、そのやり方。そろえる必要が無い・できなければ (元の計算, None)。"""
+    d = next((d for d in (plan or {}).get("done") or [] if d.get("result") is tool), None)
+    if not d or d.get("tool") != "matrix_op":
+        return tool, None
+    args = dict(d.get("args") or {})
+    A = args.get("A")
+    m = book_method(str(args.get("operation") or ""), len(A) if isinstance(A, list) else 0, src)
+    if not m or args.get("method") == m:
+        return tool, None
+    try:
+        return CTL.matrix_op(**{**args, "method": m}), m
+    except Exception:  # noqa: BLE001 - 計算し直せなければ元のやり方のまま
+        return tool, None
+
+
+def _same_input(p, tools: list) -> bool:
+    """例の入力（行列・ベクトル）が、学生の問題の計算の入力と同じか（式で書いた連立方程式は、文の数の並びでは見分けられない）。"""
+    key = lambda q: (json.dumps(q.matrices or {}, sort_keys=True), json.dumps(q.vectors or {}, sort_keys=True))  # noqa: E731
+    for t in tools:
+        q = (getattr(t, "extra", None) or {}).get("problem")
+        if q is not None and (q.matrices or q.vectors) and key(q) == key(p):
+            return True
+    return False
+
+
+def _hold_example(ctx: Ctx, plan: dict | None, question: str) -> dict | None:
+    """答えを預けたときの、やり方を見せる例：学生の問題と同じ計算を、学生の問題に無い数で（数はすべて計算エンジン）。"""
+    op = _calc_op(plan)
+    if not op:
+        return None
+    mats = next(({k: v for k, v in (d.get("args") or {}).items() if k in ("A", "B") and isinstance(v, list)}
+                 for d in (plan or {}).get("done") or [] if d.get("tool") == "matrix_op"), {})
+    shown = set(ctx.state.get("shown_figs") or [])
+    try:  # first は大きさをそろえるためだけ（学生の行列そのものは not_in で外れる）
+        # 式で書いた連立方程式は、文の数の並びに行列の成分の並びが出ない：学生の行列の成分も not_in に入れて外す
+        own = " ; ".join(" ".join(str(x) for r in M for x in r) for M in mats.values())
+        held = tuple(a for d in (plan or {}).get("done") or []
+                     for a in [getattr((getattr(d.get("result"), "extra", None) or {}).get("result"), "answer", "")] if a)
+        # 式で書いた連立方程式は plan の行列にも出ないので、文から係数行列・拡大係数行列を作って外す（Opus のレビュー：
+        # 見せた例を除いた残りの候補が、学生の連立方程式そのものだった）
+        return WE.variant(ctx, op, avoid=shown, first={"matrices": mats, "vectors": {}} if mats else None,
+                          not_in=question + "\n" + own + _system_numbers(question), avoid_answers=held)
+    except Exception as exc:  # noqa: BLE001 - 例が作れなくても回答は返す
+        ctx.debug.setdefault("warnings", []).append(f"hold example failed: {type(exc).__name__}"[:120])
+        return None
+
+
+def _variant_example(ctx: Ctx, base: dict) -> dict | None:
+    """前の説明に合う計算の例を、この会話でまだ見せていない数で作る（数はすべて計算エンジン）。"""
+    plan = base.get("ex_plan") or ({"operation": base["calc_op"]} if base.get("calc_op") else {})
+    op = plan.get("operation")
+    if not op:  # 前の回答で例を作らず計算もしていなければ、前の質問から操作と例を決める（約 2〜3 秒）
+        side = _ExampleCtx(ctx)
+        try:
+            ex = WE.build(side, base["question"])
+        except LLMDownAbort:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            ctx.debug.setdefault("warnings", []).append(f"redo example plan failed: {type(exc).__name__}"[:120])
+            ex = None
+        ctx.debug["redo_example_plan"] = side.debug
+        if ex is None:
+            return None
+        p = ex["problem"]
+        plan = {"operation": p.operation, "matrices": p.matrices, "vectors": p.vectors}
+        base["ex_plan"] = plan
+        op = p.operation
+    shown = set(ctx.state.get("shown_figs") or [])
+    first = {"matrices": plan.get("matrices") or {}, "vectors": plan.get("vectors") or {}} if plan.get("matrices") else None
+    said = "\n".join([str(base.get("question") or ""), str(base.get("said") or "")])
+    talk = said + "\n" + str(base.get("expl") or "")
+    prefer = ("no_solution" if re.search(r"解(?:なし|が(?:ない|無い|存在しない))|0\s*=\s*1|矛盾", talk)
+              else "infinite_solutions" if re.search(r"無数|任意の(?:定数|数)|自由(?:変数|な未知数)", talk) else "none")
+    # 学生の問題の数（演習の行列）は例に使わない：例で演習の答えが見え、「教科書にない数の例」とも言えない（セット A の会話 a1）
+    # 答えを預けている問題があれば、その答えと同じ答えの例は使わない（「別の例で」から階数の同じ例が出て、例の答えから学生の
+    # 答えが読めた：Opus の再レビュー 2026-12-21、会話 h4 と同じ漏れ）
+    held = tuple(((ctx.state.get("reveal_hold") or {}).get("resp") or {}).get("answers") or ())
+    return WE.variant(ctx, op, avoid=shown, first=first, not_in=said + _system_numbers(said), prefer=prefer,
+                      avoid_answers=held)
+
+
+def _calc_answers(ctx: Ctx) -> list[str]:
+    """この回の計算の答え（計算エンジンの答えの文字列）。読み取った問題と、計算の道具の選択から計算し直す（どちらも速い）。"""
+    from calc.schema import ExtractedProblem
+
+    out: set[str] = set()
+    prob = (ctx.debug.get("extraction") or {}).get("problem")
+    if isinstance(prob, dict):
+        try:
+            out.add(str(ctx.deps.compute(ExtractedProblem(**prob)).answer or ""))
+        except Exception:  # noqa: BLE001
+            pass
+    for c in (ctx.debug.get("calc_tool") or {}).get("choice") or []:
+        try:
+            out.add(str(getattr((CTL.run(c).extra or {}).get("result"), "answer", "") or ""))
+        except Exception:  # noqa: BLE001
+            pass
+    return sorted(out - {""})
+
+
+def _student_matrices(tools: list, text: str) -> list[list]:
+    """学生の問題の行列（計算の入力の行列、行列と右辺のベクトルを並べた拡大係数行列、式で書いた連立方程式の係数行列・
+    拡大係数行列）。"""
+    out = []
+    for t in tools:
+        q = (getattr(t, "extra", None) or {}).get("problem")
+        mm = getattr(q, "matrices", None)
+        mats = [M for M in mm.values() if M] if isinstance(mm, dict) else []
+        vv = getattr(q, "vectors", None)
+        vecs = [v for v in vv.values() if v] if isinstance(vv, dict) else []
+        out += mats + [[list(r) + [v[i]] for i, r in enumerate(M)] for M in mats for v in vecs
+                       if isinstance(v, list) and len(v) == len(M) and all(isinstance(r, list) for r in M)]
+    eqs = CI._question_equations(text or "")
+    if len(eqs) >= 2:
+        try:
+            A, b, _xs, _params = CTL._system_parts(eqs)
+            out += [[[str(x) for x in A.row(i)] for i in range(A.rows)],
+                    [[str(x) for x in A.row_join(b).row(i)] for i in range(A.rows)]]
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def _system_numbers(text: str) -> str:
+    """文の中の連立方程式の係数行列・拡大係数行列を、成分を並べた文にする。式の形の問題は係数 1 が文に書かれないので、
+    文の数の並びだけでは学生の係数行列と見分けられず、「教科書以外の例」に学生の問題の係数行列を使った（2026-12-19 の会話 a3）。"""
+    eqs = CI._question_equations(text)
+    if len(eqs) < 2:
+        return ""
+    try:
+        A, b, _xs, _params = CTL._system_parts(eqs)
+    except Exception:  # noqa: BLE001
+        return ""
+    return "".join("\n" + " ".join(str(x) for x in M) for M in (A, A.row_join(b)))
+
+
+def _answer_redo(ctx: Ctx, kind: str) -> dict:
+    """直前の教科書の説明への注文に答える。検索し直さず、同意も求めない。"""
+    base = ctx.state["qa_base"]
+    ctx.debug["redo"] = {"kind": kind, "base": base["question"][:80]}
+    ctx.debug["route"] = "redo"
+    ctx.debug["qa_base_set"] = True
+    ctx.debug["type_json"] = {"is_linear_algebra": True, "search_query": base.get("topic") or base["question"][:80]}
+    lead = f"（前の「{FU._one(base.get('said') or base['question'])[:60]}」の説明を、{REDO_LEAD[kind]}）"
+    if kind == "example":
+        # 例を作り、前の説明の手順がこの例のどこに当たるかをたどる段を付ける（2026-12-18 利用者：教科書以外の例でも説明してほしい）。
+        # 例が説明に合わなければ（自明・別のことを計算している）、別の候補を 1 つだけ試す。だめなら例を出さずにそう伝える
+        ex, walk, wdrop, tried = None, "", [], []
+        for _ in range(2):
+            cand = _variant_example(ctx, base)
+            if cand is None:
+                break
+            src = WE.calc_text(cand)
+            try:
+                with ctx.timer("qa_example_walk"):
+                    fits, raw = QA.walk_example(ctx.llm, base["question"], base.get("answers") or [], src, kind="calc")
+            except LLMDownAbort:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                ctx.debug.setdefault("warnings", []).append(f"redo example walk failed: {type(exc).__name__}"[:120])
+                fits, raw = False, ""
+            tried.append({"operation": cand["problem"].operation, "matrices": cand["problem"].matrices, "fits": fits})
+            _remember_example(ctx, cand)  # 合わなかった候補も、次に同じものを試さない
+            if fits:
+                ex = cand
+                walk, wdrop = QA.check_walk(_cut_imitation(raw), src, base["question"])
+                break
+        ctx.debug["redo"]["tried"] = tried
+        if ex is None:
+            ctx.debug["redo"]["example"] = "none"
+            lead = f"（前の「{FU._one(base.get('said') or base['question'])[:60]}」の説明への、別の例の注文として答えます）"
+            resp = ctx.short("前の説明に合う計算の例を、ここでは作れませんでした（システムが計算できる例の中に、この説明の手順が"
+                             "そのまま見える例がありませんでした）。見たい計算と、使いたい行列を書いて送ってください。", "redo_no_example")
+            resp["_lead"] = lead
+            return resp
+        ctx.debug["redo"]["example"] = {"operation": ex["problem"].operation, "matrices": ex["problem"].matrices}
+        ctx.debug["redo"]["walk"] = {"chars": len(walk), "dropped": wdrop}
+        steps_md = WE.qa_block(ex, head=WE.HEAD_STEPS if walk else WE.HEAD_EXAMPLE)
+        walk_md = QA.layout(QA.WALK_HEAD_CALC + "\n\n" + walk) if walk else ""
+        md = "\n\n".join(x for x in [walk_md, steps_md] if x)
+        blocks = ([{"kind": "explanation", "md": walk_md, "verified": False, "source": "example_walk"}] if walk_md else [])
+        blocks.append({"kind": "worked_example", "md": steps_md, "verified": True, "source": "code"})
+        resp = ctx.response("answer", md, citations=list(base.get("cites") or []), grounding="textbook")
+        resp.update(tier="computed", flow="qa", blocks=blocks)
+        resp["_lead"] = lead
+        return resp
+    ex = None
+    if kind == "simpler":  # やさしく：言葉だけでなく、手順を数でたどれる例を付ける（まだ見せていない数）
+        ex = _variant_example(ctx, base)
+        if ex is not None:
+            _remember_example(ctx, ex)
+    resp = _answer_qa(ctx, base.get("route") or "procedure", base["question"], None, None, "full", {}, [], [], [],
+                      redo={"kind": kind, "base": base, "ex": ex})
+    resp["_lead"] = lead
+    return resp
+
+
+_WALK_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tutor-walk")
+
+
+def _walk_call(ctx: Ctx, question: str, answers: list[dict], example_src: str,
+               kind: str = "textbook") -> tuple[tuple[bool, str], Exception | None]:
+    try:
+        return QA.walk_example(ctx.llm, question, answers, example_src, kind=kind), None
+    except Exception as exc:  # noqa: BLE001 - たどる段が書けなくても回答は返す
+        return (False, ""), exc
+
+
+def _walk_take(ctx: Ctx, fut) -> tuple[bool, str]:
+    """(例が説明に合うか, たどる段の本文)。書けなかったときは合わない扱い（合うか分からない例は出さない）。"""
+    with ctx.timer("qa_example_walk"):
+        try:
+            res, exc = fut.result(timeout=180)
+        except Exception as e:  # noqa: BLE001 - 待ちきれない（混んで順番待ちが長い）ときも、例をたどる段を付けないだけ
+            res, exc = (False, ""), e
+    if isinstance(exc, LLMDownAbort):
+        raise exc
+    if exc is not None:
+        ctx.debug.setdefault("warnings", []).append(f"example walk failed: {type(exc).__name__}"[:120])
+    return res
+
+
+def _remember_example(ctx: Ctx, ex: dict) -> None:
+    p = ex["problem"]
+    key = WE.example_key(p.operation, p.matrices, p.vectors)
+    ctx.state["shown_figs"] = (list(ctx.state.get("shown_figs") or []) + [key])[-20:]
+
+
+# ---------------------------------------------------------------------------
+# 答えを出す前の確認（2026-12-18 利用者：問題を入力したら答えを出してよいか聞けるか。会話の最初だけ聞き、あとは学生が選んだ
+# 進め方を続けて使う。学生の傾向は一貫しているはず）。登録した演習の問題は今までどおりヒントだけ（exercise_hint）
+# ---------------------------------------------------------------------------
+
+REVEAL_OPTIONS = [{"id": "reveal_answer", "label": "答えと解き方を見る"}, {"id": "reveal_hint", "label": "ヒントから（1 段ずつ）"}]
+# ヒントのあとの「答えを見る」ボタン。前は「答えと解き方を見る」だったが、「どうやって解くの？」に解き方を説明した直後にも
+# 同じ名前で出て、もう説明した解き方をもう一度見せるように読めた（2026-12-18 利用者）。押して出るのは、この問題の答えと計算の手順
+SHOW_ANSWER_LABEL = "この問題の答えを見る"
+MSG_REVEAL_ASK = ("この問題はシステムが解けます。どう進めますか？\n\n"
+                  "ここで選んだ進め方を、このあとの問題でも続けて使います（ヒントのときも、いつでも答えを見られます）。")
+# 文で打った進め方は、ボタンと同じ意味の短い言い方とぴったり同じときだけ選択にする。語が入っているかで読むと、
+# 「答えは-2ですか？」（Opus のレビュー）や「答えは不要」「答えはいらない」（astra6.3）を「答えを見る」と読み、全部の手順を出した
+_REVEAL_HINT = re.compile(r"(?:ヒント|自分で|1段ずつ|一段ずつ|少しずつ)(?:で|から|からで|を|が)?"
+                          r"(?:解く|解きたい|やる|やりたい|進める|見る|見たい|見せて|ほしい|欲しい)?"
+                          r"(?:です|ください|お願いします|おねがいします)?")
+_REVEAL_ANSWER = re.compile(r"(?:答え|こたえ|解き方|答えと解き方|全部)(?:を|が)?(?:見る|見たい|見せて|教えて|ほしい|欲しい)?"
+                            r"(?:です|ください|お願いします|おねがいします)?")
+
+
+def _choice_text(text: str) -> str:
+    """進め方の選択として比べる形（空白・句読点・！を除く）。"""
+    return re.sub(r"[\s、。，．,.!！]+", "", text or "")
+
+
+def reveal_enabled() -> bool:
+    """答えを出す前に進め方を聞くか（TUTOR_ASK_REVEAL、既定は聞く。0 で止める：評価の流し・テストは前と比べるため止める）。"""
+    return os.environ.get("TUTOR_ASK_REVEAL", "1").strip() != "0"
+
+
+def _reveal_gate(ctx: Ctx, resp: dict) -> dict:
+    """学生が入力した問題の計算の答え（手順つき）を、進め方の選択に合わせて出す。まだ選んでいなければ聞く。"""
+    st = ctx.state
+    if ctx.debug.get("reveal"):
+        return resp  # 預けた問題のヒント・答えの表示（_hint_view・_reveal_choice）は、預け直さない
+    # 計算が 2 つ以上の答え（分解の計算を並べた回答）は手順の欄が無いが、答えの値が並ぶので預ける（ヒントの段は無く、
+    # 答えのボタンだけ。astra6.3 の見直し：手順が無い答えが素通りし、ヒント派に AB・BA の値が見えた）
+    multi = len((ctx.debug.get("calc_tool") or {}).get("choice") or []) > 1
+    if not reveal_enabled() or (resp.get("kind") != "answer" or not (resp.get("steps") or multi)
+            or ctx.debug.get("route") != "calc" or ctx.debug.get("exercise_hint")):
+        return resp
+    if st.get("hint"):
+        # 教科書の演習のヒントのあとに、別の問題と分かる計算の答えを出す：演習のヒントは終わり（残すと、このあとの問題が
+        # すべて関所を素通りし、「次のヒント」が前の演習に戻った。astra6.3 の見直し）。別の問題と分からなければ前のまま
+        prob = (ctx.debug.get("extraction") or {}).get("problem")
+        if not (multi or (prob and prob != st["hint"].get("problem"))):
+            return resp
+        st["hint"] = None
+    pref = st.get("reveal_pref")
+    if pref == "answer":
+        st["reveal_hold"] = None  # 新しい問題の答えを出した：前に預けた問題のボタンは出さない
+        return resp
+    if _resp_seen(st, resp):
+        return resp  # 答えを見せた問題をもう一度聞いた：伏せ直さない（説明の流れと同じ。Opus のレビュー）
+    hold = _set_hold(st, resp, ctx.debug.pop("progress_spec", None))
+    if not hold["resp"].get("answers"):
+        # 預けた答えの値（「別の例で」が同じ答えの例を避けるのに使う。画面には送らない）。計算だけの経路の回答には無かった
+        # （Opus の再レビュー 2026-12-21：計算だけで預けた階数の問題に、「別の例で」が同じ階数の例を出した）
+        hold["resp"]["answers"] = _calc_answers(ctx)
+    ctx.debug["reveal"] = {"pref": pref}
+    if pref == "hint":
+        return _hint_view(ctx, max(1, int(hold.get("shown") or 0)))
+    st["pending"] = {"type": "reveal_choice"}
+    return ctx.response("answer", MSG_REVEAL_ASK, echo=resp.get("echo"), options=list(REVEAL_OPTIONS))
+
+
+def _reveal_choice(ctx: Ctx, choice: str) -> dict:
+    st = ctx.state
+    hold = st.get("reveal_hold")
+    if not hold:
+        return ctx.short("いまは答えを待っている問題がありません。問題を送ってください。", "reveal_none")
+    if (st.get("pending") or {}).get("type") == "reveal_choice":
+        st["pending"] = None
+        st["reveal_pref"] = "hint" if choice == "reveal_hint" else "answer"  # 最初の選択を、このあとの問題でも使う
+    else:
+        if st.get("reveal_pref") is None and choice == "show_answer" and hold.get("ask_pref"):
+            st["reveal_pref"] = "answer"  # 進め方を選ぶ前の「どうやって？」に出した 2 択：押したほうを進め方にする
+        st["pending"] = None  # 問題に戻った：別の質問の待ち（AI の知識で答えるかの確認など）は捨てる
+    ctx.debug["route"] = "calc"
+    ctx.debug["reveal"] = {"choice": choice, "pref": st.get("reveal_pref")}
+    if choice == "reveal_hint":
+        return _hint_view(ctx, 1)
+    st["reveal_hold"] = None
+    # 答えを見せた問題を覚えておく。このあと同じ問題の答え合わせを聞かれても、値を伏せず「答えはまだ出していません」とも
+    # 書かない（答えを見たあとの P⁻¹Q の確かめで、見せた答えを伏せ直した：2026-12-19 の会話 a7）
+    st["answer_seen"] = {"parts": hold["resp"].get("parts")
+                         or [{"steps": hold["resp"].get("steps") or [], "echo": hold["resp"].get("echo")}]}
+    resp = dict(hold["resp"])
+    resp.pop("answers", None)  # 預けた答えの値（例を選ぶときに使う）は画面には送らない
+    if resp.get("check_question"):
+        st["check_q"] = hold.get("check_q")  # 確認問題を見せたので、答えを受ける
+    resp["debug"] = ctx.debug
+    return resp
+
+
+def _hold_key(resp: dict) -> str:
+    """預けた問題の見分け（答えの段。手順が無ければ本文）。同じ問題を預け直したかを見る。"""
+    steps = resp.get("steps") or []
+    last = (steps[-1].get("after_latex") or "") if steps else ""
+    return "s:" + last if last else "t:" + re.sub(r"\s+", "", resp.get("text_md") or "")[:400]
+
+
+def _tool_part(t) -> dict:
+    """説明の流れの計算 1 つを、預けた問題の見分けに使う形（手順と読み取った問題）にする。"""
+    return {"steps": list(t.steps or []), "echo": {"latex": t.echo} if getattr(t, "echo", "") else None}
+
+
+def _progress_spec(tools: list) -> dict | None:
+    """掃き出しの計算の段（前後の行列つき）を、あとで学生の途中の行と照らし合わせられる形で残す（JSON にできる形）。"""
+    for t in tools:
+        res = (getattr(t, "extra", None) or {}).get("result")
+        if getattr(res, "operation", None) in PG._OPS_OK and getattr(res, "steps", None):
+            return {"operation": res.operation,
+                    "steps": [{"label": s.label, "ops": list(s.ops or []), "before": s.before, "after": s.after} for s in res.steps]}
+    return None
+
+
+def _progress_tool(spec: dict | None):
+    """_progress_spec で残した段を、progress.next_step_note が読める形に戻す。"""
+    if not spec or not spec.get("steps"):
+        return None
+    steps = [SimpleNamespace(**s) for s in spec["steps"]]
+    return SimpleNamespace(extra={"result": SimpleNamespace(operation=spec.get("operation"), steps=steps)})
+
+
+def _echo_key(r: dict) -> str:
+    e = r.get("echo")
+    e = e.get("latex") if isinstance(e, dict) else e
+    return re.sub(r"\\[,;!: ]|\s+", "", str(e or ""))
+
+
+def _same_one(a: dict, b: dict) -> bool:
+    ea, eb = _echo_key(a), _echo_key(b)
+    sa, sb = a.get("steps") or [], b.get("steps") or []
+    if not (ea and eb and ea == eb and sa and sb):
+        return False  # 読み取った問題が分からない・違う：同じとは言わない
+    if _hold_key(a) == _hold_key(b):
+        return True
+    aa, ab = _answer_of(sa)[0], _answer_of(sb)[0]
+    return _ends_with(_latex_rows(sb[-1].get("after_latex")), aa) or _ends_with(_latex_rows(sa[-1].get("after_latex")), ab)
+
+
+def _same_problem(a: dict, b: dict) -> bool:
+    """2 つの預けた計算が同じ問題か。読み取った問題（echo）が同じで、答えも合う（答えの段が同じか、片方の答え（解の組・行列）が
+    もう片方の最後の段の行の終わりに出る）ときだけ同じ。答えだけで比べると、答えがたまたま同じ別の問題を同じと見なした
+    （astra6.3 の見直し、2026-12-18）。連立方程式は、計算だけの流れでは解の組で終わり、説明の流れでは簡約化した行列で終わる。"""
+    return any(_same_one(x, y) for x in (a.get("parts") or [a]) for y in (b.get("parts") or [b]))
+
+
+def _seen_answer(seen: dict, part: dict) -> bool:
+    """この計算の答えを、学生はもう見たか：見せた問題と同じ問題（読み取った問題が同じで、答えも合う）のときだけ。
+    答えの値・数の組・つないだ前の発言では見分けない：簡約化はどの正則行列も単位行列、転置も数の組は同じ、続けての質問で
+    名前を変えた別の行列もつながる（Opus・astra6.3 のレビュー 2026-12-19〜21：別の行列の手順が全部見えた）。同じ問題を別の
+    書き方で聞き直したとき（2026-12-19 の会話 a7）は伏せ直すが、ボタンでもう一度見られる（見えてはいけないものは見せない側に倒す）。"""
+    return _same_problem(seen, part)
+
+
+def _resp_seen(st: dict, resp: dict) -> bool:
+    """この答え（計算の部分すべて）を、学生はもう見たか。"""
+    seen = st.get("answer_seen")
+    parts = resp.get("parts") or [{"steps": resp.get("steps") or [], "echo": resp.get("echo")}]
+    return bool(seen and parts and all(_seen_answer(seen, p) for p in parts))
+
+
+def _kept_shown(old: dict, new: dict) -> int:
+    """同じ問題を預け直したときに引き継ぐヒントの段数：見せた段のうち、新しい手順と同じ段が続くところまで（やり方が変わった
+    （掃き出し → 2 次の公式）なら引き継がない）。"""
+    k = int(old.get("shown") or 0)
+    so, sn = (old.get("resp") or {}).get("steps") or [], new.get("steps") or []
+    n = 0
+    while n < min(k, len(so), len(sn)) and so[n].get("label") == sn[n].get("label"):
+        n += 1
+    return n
+
+
+def _set_hold(st: dict, resp: dict, progress: dict | None = None) -> dict:
+    """解き途中の問題を預ける。同じ問題を預け直すときは、もう見せたヒントの段数を引き継ぐ（途中の質問・書き直しのあとに
+    ヒントが 1 段目に戻った：2026-12-18 の会話 h1・h2）。確認問題も一緒に預ける（答えを見せるまで、学生が打った答えを、
+    見えていない確認問題の答えとして採点しない：astra6.3 の見直し）。掃き出しの段（progress）も預け、あとの「次は？」で
+    学生の途中の行と照らし合わせる（その回の計算が粗い段しか無く照らし合わせられなかった：2026-12-18 の会話 h2）。"""
+    old = st.get("reveal_hold") or {}
+    new = {k: v for k, v in resp.items() if k != "debug"}
+    same = bool(old) and _same_problem(old.get("resp") or {}, new)
+    if same and not new.get("check_question") and (old.get("resp") or {}).get("check_question"):
+        # 説明の流れで同じ問題を預け直した（その回答には確認問題が無い）：前の確認問題を答えと一緒に出せるように残す（astra6.3）
+        new["check_question"] = old["resp"]["check_question"]
+    cq = st.get("check_q") or (old.get("check_q") if same else None)
+    st["check_q"] = None
+    st["reveal_hold"] = {"resp": new, "shown": _kept_shown(old, new) if same else 0, "check_q": cq,
+                         "progress": progress or (old.get("progress") if same else None)}
+    return st["reveal_hold"]
+
+
+def _hold_buttons(st: dict, back: bool = False) -> list[dict]:
+    """預けた問題のボタン（ヒントの続き・答え）。back：別の質問に答えたあとに出す「問題に戻る」の形。"""
+    hold = st.get("reveal_hold")
+    if not hold:
+        return []
+    steps = hold["resp"].get("steps") or []
+    shown = int(hold.get("shown") or 0)
+    pre = "問題に戻る：" if back else ""
+    out = []
+    if steps and shown < hint_count(steps):
+        out.append({"id": "next_hint", "label": pre + ("次のヒント" if shown else ("ヒント" if back else "この問題のヒント"))})
+    out.append({"id": "show_answer", "label": pre + ("答えを見る" if back else SHOW_ANSWER_LABEL)})
+    return out
+
+
+def _step_buttons(st: dict) -> list[dict]:
+    """「ここが分からない」の応答に付けるボタン：預けた問題のボタン、または教科書の演習のヒントの続き（演習のヒントの途中で
+    「ここが分からない」を押すと「次のヒント」が消えていた：2026-12-21 astra6.3 のレビュー）。"""
+    if st.get("reveal_hold"):
+        return _hold_buttons(st, back=True)
+    h = st.get("hint") or {}
+    if h.get("result"):
+        from calc.schema import CalcResult
+
+        if int(h.get("shown") or 0) < hint_count(CF._steps_view(CalcResult.model_validate(h["result"]))):
+            return [{"id": "next_hint", "label": "次のヒント"}]
+    return []
+
+
+def _with_hold_buttons(ctx: Ctx, resp: dict) -> dict:
+    """解き途中の問題があるあいだは、別の質問への回答にも「問題に戻る」のボタンを付ける（前の回答のボタンは押せなくなるので、
+    付けないと問題に戻れなかった：2026-12-18 の会話 a3・a5・h2・h7）。"""
+    st = ctx.state
+    if not reveal_enabled() or not isinstance(resp, dict) or not st.get("reveal_hold") or st.get("hint"):
+        return resp
+    ids = {o.get("id") for o in (resp.get("options") or []) + (resp.get("chips") or [])}
+    if ids & {"next_hint", "show_answer", "reveal_answer", "reveal_hint"}:
+        return resp
+    st["reveal_hold"]["ask_pref"] = False  # 「問題に戻る」は進め方の 2 択ではない（押しても進め方を決めない）
+    resp["options"] = list(resp.get("options") or []) + _hold_buttons(st, back=True)
+    return resp
+
+
+_MATRIX_ENV = re.compile(r"\\(?:begin|end)\{[pbvBV]?matrix\}|\\left\(|\\right\)|\\begin\{array\}\{[^}]*\}|\\end\{array\}")
+
+
+def _latex_rows(latex: str | None) -> list[list[str]]:
+    """手順の行列（LaTeX）を行と成分に分ける。行列でなければ 1 行 1 成分（行列式・階数の値など）。"""
+    body = _MATRIX_ENV.sub("", latex or "").strip()
+    if not body:
+        return []
+    return [[_cell(c) for c in row.split("&")] for row in re.split(r"\\\\", body) if row.strip()]
+
+
+def _cell(c: str) -> str:
+    """成分の書き方をそろえる（\\frac{4}{5} と 4/5、空白・マイナスの字）。"""
+    def frac(m):  # 分子・分母が式なら括弧で囲む（\\frac{a - 2}{a^{2} - 1} と答えの文の (a − 2)/(a² − 1) をそろえる）
+        x, y = (f"({t})" if re.search(r"[+\-−]", t.strip()[1:]) else t for t in (m.group(1), m.group(2)))
+        return f"{x}/{y}"
+
+    c = re.sub(r"\\frac\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", frac, c)
+    c = re.sub(r"\^\{?(\d)\}?", lambda m: "⁰¹²³⁴⁵⁶⁷⁸⁹"[int(m.group(1))], c)
+    return re.sub(r"\s+", "", c).replace("−", "-").replace("{", "").replace("}", "")
+
+
+def _answer_of(steps: list[dict]) -> tuple[list[list[str]], list[tuple[str, str]]]:
+    """答えの段の行列の行と、連立方程式の解の組（x, 1）。解は 1 列の行に直す（簡約化した拡大係数行列の最後の列と比べる）。
+    答えが 1 つの数（行列式・階数）なら、どちらも空（途中の段の数・本文の数とたまたま同じになる：サラスの右下がりの和 4 と答え 4）。"""
+    if not steps:
+        return [], []
+    raw = steps[-1].get("after_latex") or ""
+    ans = _latex_rows(raw)
+    if not (len(ans) == 1 and len(ans[0]) == 1):
+        return ans, []
+    pairs = [(v, _cell(x)) for v, x in re.findall(r"([a-zA-Z]\w*)\s*=\s*([^,，=]+?)\s*(?=,|，|$)",
+                                                   re.sub(r"\\text\{([^}]*)\}", r"\1", raw))]
+    return ([[x] for _v, x in pairs], pairs) if len(pairs) >= 2 else ([], [])
+
+
+def _ends_with(rows: list[list[str]], ans: list[list[str]]) -> bool:
+    return bool(ans) and len(rows) == len(ans) and all(len(r) >= len(a) and r[len(r) - len(a):] == a for r, a in zip(rows, ans))
+
+
+def hint_limit(steps: list[dict]) -> int:
+    """ヒントで見せてよい段の数。最後の段（答えの出る段）を除き、さらに、答えがもう見えている段の手前で止める。
+    2 次の逆行列は手順の最後に「公式でも求める」段があり、最後の段だけを隠すと、その前の「右半分が逆行列」の段で答えが
+    見えた。掃き出しの最後の行列（右半分が逆行列・最後の列が解）も、各行の終わりが答えの行と同じなので答えが見える（2026-12-18）。"""
+    from . import exercise_hint as EH
+
+    limit = EH.max_steps(len(steps))
+    # 答えの段：印の付いた最初の段（無ければ最後の段）。その答えが前の段の行列に出ていれば、そこで止める（文字を含む連立方程式は
+    # 解の段のあとに「|A| = 0 になる値」の段が続き、最後の段と照らし合わせると、解の列が見える掃き出しの段まで出した）
+    at = next((i for i, st in enumerate(steps) if st.get("answer")), len(steps) - 1)
+    ans, _pairs = _answer_of(steps[:at + 1])
+    # 最後の段と、印の付いたどの段の答え（連立方程式の x = …, y = …）とも照らす。掃き出しの簡約な形の段に印を付けると、
+    # 最初の印の段の答えは行列になり、その手前の 0 1 | y の段を見逃した（2026-12-21 の再レビューの直しで、自分の確認で見つけた）
+    cands = [ans, _answer_of(steps)[0]] + [_answer_of(steps[:j + 1])[0] for j, st in enumerate(steps) if st.get("answer")]
+    for i, st in enumerate(steps[:limit]):
+        # 計算の道具が「答えの段」と印を付けた段（AB と BA を両方聞かれたときの AB の段：最後の段と照らし合わせるだけでは、
+        # ヒントの 1 段目で AB が見えた。2026-12-21 の手元の確認、astra6.3 の指摘）
+        rows = _latex_rows(st.get("after_latex"))
+        if st.get("answer") or any(_ends_with(rows, a) or _solves_part(rows, a) for a in cands):
+            return i
+    return limit
+
+
+def _solves_part(rows: list[list[str]], ans: list[list[str]]) -> bool:
+    """掃き出しの途中の行列に、解けた行（係数が単位ベクトルで、右端がその未知数の答え）があるか。最後の変数の値が先に
+    出る段（(2,2) 成分を 1 にした段の 0 1 | y）を、ヒントで見せていた（2026-12-21 の手順の直しのテスト）。"""
+    if not ans or any(len(a) != 1 for a in ans):
+        return False
+    for r in rows:
+        if len(r) != len(ans) + 1:
+            continue
+        coef = r[:-1]
+        if coef.count("1") == 1 and all(c in ("0", "1") for c in coef) and r[-1] == ans[coef.index("1")][0]:
+            return True
+    return False
+
+
+def _formula_only(st: dict) -> dict:
+    """答えの段を、値を伏せて式だけにする（ヒントの最後の 1 段）。画面に送るのは見出しと小さな段の text・expr だけ
+    （結果の行列・ops・値・成分ごとの cells は送らない。cells に値が残っていた：2026-12-21 astra6.3 のレビュー）。
+    result の付いた小段は、式そのものが前の小段の値から作られる（逆行列の公式の 1/|A| と、入れかえた行列）ので式も伏せ、
+    hint_text があれば値を含まない見出しにする（行列式が ±1 なら入れかえた行列がそのまま答え）。"""
+    return {"id": st.get("id", ""), "label": st.get("label", ""), "ops": [], "after_latex": None, "hidden": True,
+            "detail": [{"text": d.get("hint_text", d.get("text", "")), "expr": "" if d.get("result") else d.get("expr", ""), "value": ""}
+                       for d in st.get("detail") or []]}
+
+
+def _formula_steps(steps: list[dict]) -> list[int]:
+    """式だけを見せてよい、答えの段（hint_limit から先）の番号。見せた段のすぐ次の段（式は見せた段の結果から作る）と、
+    与えられた行列だけから作る段（independent：AB と BA の BA）。それより後の段の式は、伏せた段の値を使う
+    （掃き出しの次の段の式に解が入り、|AB| の式に AB の成分が入った：2026-12-21 の 18 会話・astra6.3 のレビュー）。"""
+    limit = hint_limit(steps)
+    return [i for i in range(limit, len(steps)) if steps[i].get("detail") and (i == limit or steps[i].get("independent"))]
+
+
+def hint_view_pair(steps: list[dict], shown: int) -> tuple[list[dict], list[dict]]:
+    """ヒントで shown 段目まで見せるときの手順（画面に出す形と、値を伏せる前の形。並びは同じ）。hint_limit までは
+    段をそのまま、その次は答えの段の式だけ（値は伏せる）。積だけの問題は答えの段しか無く、ヒントが 1 つも出なかった
+    （2026-12-21 の手元の確認、問 1）。"""
+    limit = hint_limit(steps)
+    full = steps[:min(shown, limit)]
+    view = list(full)
+    if shown > limit:
+        idx = _formula_steps(steps)
+        full = full + [steps[i] for i in idx]
+        view = view + [_formula_only(steps[i]) for i in idx]
+    return view, full
+
+
+def hint_view_steps(steps: list[dict], shown: int) -> list[dict]:
+    return hint_view_pair(steps, shown)[0]
+
+
+def hint_count(steps: list[dict]) -> int:
+    """ヒントの段の数：そのまま見せる段と、答えの段の式だけを見せる 1 段（式を見せられる段があるとき）。"""
+    return hint_limit(steps) + (1 if _formula_steps(steps) else 0)
+
+
+_PMAT = re.compile(r"\\begin\{([pbvBV]?matrix)\}.*?\\end\{\1\}", re.S)
+
+
+def drop_answer_sentences(text: str, steps: list[dict]) -> tuple[str, list[str]]:
+    """預けた答え（行列・連立方程式の解）を書いた文を消す。説明の LLM に計算の値を渡さなくても、学生の数を公式に代入して
+    答えまで書いた（2026-12-18 の会話で、2 次の行列の逆行列の求め方を聞かれ、本文に逆行列が出た）。"""
+    # 最後の段と、答えの印の付いたどの段の答えも照らす（|AB|, A*B では最後の段が行列式で、AB を書いた文が残った：再レビュー）
+    cands = [a for a in [_answer_of(steps)] + [_answer_of(steps[:j + 1]) for j, s in enumerate(steps) if s.get("answer")] if a[0]]
+    if not cands:
+        return text, []
+    drop = []
+    for _ln, sents in QA._sentence_split(text):
+        for sent in sents:
+            hit = any(_ends_with(_latex_rows(m.group(0)), ans) for m in _PMAT.finditer(sent) for ans, _p in cands)
+            flat = _cell(re.sub(r"\\[,;!]|\\text|\$", "", sent)).replace("，", ",").replace("、", ",")
+            hit = hit or any(pairs and all(f"{v}={x}" in flat for v, x in pairs) for _a, pairs in cands)
+            if hit:
+                drop.append(sent)
+    return QA.drop_sentences(text, drop), drop
+
+
+def _hint_view(ctx: Ctx, shown: int) -> dict:
+    """預けた計算の答えの手順を、答えが見える段の手前まで 1 段ずつ出す（hint_limit）。答えの文・図・確認問題は出さない。"""
+    hold = ctx.state["reveal_hold"]
+    full = hold["resp"]
+    steps = full.get("steps") or []
+    limit = hint_count(steps)
+    shown = max(0, min(shown, limit))
+    hold["shown"] = shown
+    ctx.debug["route"] = "calc"
+    ctx.debug["reveal"] = {**(ctx.debug.get("reveal") or {}), "hint_shown": shown, "limit": limit}
+    view, view_full = hint_view_pair(steps, shown)
+    if shown == 0:
+        msg = "ヒントから進めます。この問題は手順が短いので、まず自分で解いてみてください。"
+    elif any(st.get("hidden") for st in view):
+        msg = "答えの段の式までを示します。値は伏せてあるので、式を計算して自分で仕上げてみてください。"
+    elif shown < limit:
+        msg = f"ヒントから進めます。下に {shown} 段目までの手順を示します。続きは自分で解いてみてください。"
+    else:
+        msg = f"下に {shown} 段目までの手順を示します。ここから先は答えが出る段なので、自分で仕上げてみてください。"
+    # 「次のヒント」「この問題の答えを見る」は、回答の下の小さなリンク（chips）ではなく枠のあるボタン（options）で出す
+    # （2026-12-18 利用者：次のヒントのボタンが欲しい。リンクは目立たなかった）
+    buttons = ([{"id": "next_hint", "label": "次のヒント"}] if shown < limit else []) + [{"id": "show_answer", "label": SHOW_ANSWER_LABEL}]
+    SH.record(ctx.state, view, view_full, full.get("echo"))
+    ctx.debug["step_view_set"] = True
+    return ctx.response("answer", msg, echo=full.get("echo"), steps=view, options=buttons,
+                        citations=full.get("citations") or [])
 
 
 _ASK_TAIL = re.compile(r"(?:(?:で|って)?(?:合って|あって)(?:る|ます|います)(?:か)?|ですか|でしょうか|かな|でいい|でOK)?\s*[?？]+\s*$")
@@ -513,6 +1350,10 @@ def _handle_choice(ctx: Ctx, choice: str, text: str) -> dict:
     st = ctx.state
     pend = st.get("pending") or {}
     ptype = pend.get("type")
+    # 手順の段ごとの「ここが分からない」（一緒に一手・言葉で説明）。問題を預けていればそのボタンも付ける
+    r = SH.choice_response(ctx, choice, buttons=_step_buttons(st))
+    if r is not None:
+        return r
     if ptype == "clarify":
         opt = CL.pick(pend, choice)
         if opt is not None:
@@ -542,6 +1383,14 @@ def _handle_choice(ctx: Ctx, choice: str, text: str) -> dict:
         return _regenerate(ctx, "detail" if choice == "more_detail" else "shorter")
     if choice == "figure":
         return _show_figures(ctx)
+    if choice in ("reveal_answer", "reveal_hint", "show_answer"):
+        return _reveal_choice(ctx, choice)
+    if choice == "next_hint" and st.get("reveal_hold") and not st.get("hint"):
+        if st.get("reveal_pref") is None and st["reveal_hold"].get("ask_pref"):
+            st["reveal_pref"] = "hint"  # 進め方を選ぶ前の「どうやって？」に出した 2 択：押したほうを進め方にする
+        if (st.get("pending") or {}).get("type") != "reveal_choice":
+            st["pending"] = None  # 問題に戻った：別の質問の待ちは捨てる
+        return _hint_view(ctx, int(st["reveal_hold"].get("shown", 0)) + 1)
     if choice == "show_solution":
         return CF.show_solution(ctx)
     if choice == "next_problem":
@@ -575,9 +1424,16 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         ctx.debug["plan"] = PL.public(plan)
         if exc is not None:
             ctx.debug.setdefault("warnings", []).append(f"plan failed: {type(exc).__name__}: {exc}"[:200])
-        resp = _from_plan(ctx, text, plan)
+        # 途中まで解いて「次は？」と聞く発言は、分解が計算の問いだけと読んでも、計算の答えにしない（次の一手の説明へ。
+        # 2026-12-18 の会話 a3：同じ発言が回によって計算の流れに入り、ヒントの 1 段目を出し直して「次は？」に答えなかった）
+        next_ask = bool(_NEXT_STEP_ASK.search(ctx.said or text))
+        if next_ask:
+            ctx.debug["next_ask"] = True  # 説明の流れで、計算を預ける（照らし合わせられなくても答えを出さない）
+        resp = None if next_ask else _from_plan(ctx, text, plan)
         if resp is not None:
             return resp
+        if next_ask:
+            rr = None
         if PL.talk_asks(plan) and not (plan or {}).get("exercise"):
             rr = None  # 説明の回答へ（下の分類から）。計算の結果は回答の最後に付ける
         if PL.strict() and PL.uncovered(plan):
@@ -635,10 +1491,33 @@ def _route_text(ctx: Ctx, text: str) -> dict:
         # そのため 2 塊まで取る（組でなければ 2 番目は先頭より低いので、先頭だけ見るのと変わらない）
         top = ctx.retrieve(tj.get("search_query") or text, top_k=2)["results"]
         best = max((float(r.get("rerank_score") or 0) for r in top), default=0.0)
+        prev = _prev_topic(ctx) if best < OFFTOPIC_RESCUE_SCORE else ""
+        if prev:
+            # 前の質問の続きとしてつないだ発言（計算の途中を見せてほしい、など）は、つないだ前の発言も話題の語を持たない
+            # ことがある（具体的な例を求める発言）。2026-12-17 の実験で、掃き出し法の会話の途中のこの発言を「線形代数の
+            # 質問に答えています」と断った。前の回答の話題（検索語）を足して探し直す。足すのは検索語だけ（数は足さない）
+            q2 = f"{prev} {tj.get('search_query') or text}"
+            top = ctx.retrieve(q2, top_k=2)["results"]
+            best2 = max((float(r.get("rerank_score") or 0) for r in top), default=0.0)
+            ctx.debug["offtopic_prev_topic"] = {"topic": prev, "score": round(best2, 3)}
+            if best2 >= OFFTOPIC_RESCUE_SCORE:
+                best = best2
+                tj["search_query"] = q2
+                ctx.debug["followup_prev_topic"] = prev  # 話題の記録は足した話題だけにする（_finish。重ねない）
         if best < OFFTOPIC_RESCUE_SCORE:
             return ctx.short(MSG_OFFTOPIC, "off_topic")
         ctx.debug["offtopic_rescued"] = round(best, 3)
         tj["is_linear_algebra"] = True
+    elif not str(tj.get("topic") or "").strip():
+        # 線形代数の質問と判定されても、話題の語が無い続きの発言（計算の途中を求める発言を、具体的な例を求める前の発言に
+        # つないだもの）は、検索語が「線形代数 解答 書き方 過程」になり教科書に無いと答えた（2026-12-17 の再現）。
+        # 前の回答の話題を検索語に足す
+        prev = _prev_topic(ctx)
+        if prev:
+            tj["search_query"] = f"{prev} {tj.get('search_query') or text}"
+            ctx.debug["followup_prev_topic"] = prev
+    if tj.get("goal") == "check_work":
+        ctx.debug["check_like"] = True  # 学生が自分の考え・結果を確かめる発言（説明のあとに例・図を付けない：_no_example_reason）
     if tj.get("goal") == "check_work" and not tj.get("has_concrete_object"):
         if re.search(r"答え|途中|解いた|計算した|やってみた|出た|になった|合ってる|あってる", text) and not (
                 (SA.on() or QA.enabled()) and re.search(r"なぜ|なんで|どうして|どこ|見落と|理由|違い", text)):
@@ -673,6 +1552,78 @@ def _route_text(ctx: Ctx, text: str) -> dict:
     return _answer(ctx, route, text, tj.get("search_query") or text, plan_job=plan_job)
 
 
+AUGMENTED_NOTE = "書いてくれた行列の最後の列を右辺とみて（拡大係数行列として）解きます。"
+
+
+_EXAMPLE_ASK = re.compile(r"例|具体|過程|書き方|やり方|手順|求め方|解き方|計算のしかた|どうやって|どうやれば")
+# 解が 1 つではない・自由変数の話。計算の例（解が 1 つの例しか作らない：worked_example.build）は、回答と食い違う
+_EXAMPLE_NO = re.compile(r"自由変数|任意|パラメータ|一般解|無数|無限|解(なし|が?ない|が無い)|不定|不能|とお(く|いて)|と置|"
+                         r"に(して|おいて|置いて)(も)?(いい|よい|良い|大丈夫)")
+
+
+# 学生が自分の式を書いて確かめる発言（「x=B^{-1}c で合ってる?」のような）。例は付けない（2026-12-17 の再現：自分の式の確認に、関係の薄い
+# 行列の積の例・2 元の連立方程式の例が付いた）。「Ax=b の解き方」のように例・やり方を求めていれば付ける
+_OWN_FORMULA = re.compile(r"[A-Za-z0-9)）^]\s*[=＝]\s*[^\s=＝]")  # 右辺は文字でもよい（「Ax=答え」）
+
+
+# 式について意味・理由を聞く問い（「Ax=b ってどういう意味？」「det(AB)=det(A)det(B) はなぜ？」）は、自分の式の確かめではない
+_ASK_ABOUT = re.compile(r"意味|なぜ|なんで|どうして|とは|って(?:何|なに|なん)|理由|証明")
+
+
+def _own_formula_check(said: str) -> bool:
+    s = said or ""
+    return bool(_OWN_FORMULA.search(s)) and not _EXAMPLE_ASK.search(s) and not _ASK_ABOUT.search(s)
+
+
+def _no_example_reason(ctx: Ctx, question: str, plan: dict | None) -> str:
+    """説明のあとに例（教科書の例・計算の例）と既定の行列の図を付けない理由。付けてよければ空。
+    学生が自分の考え・式を確かめる発言（分類が check_work、問いの分解に「はい・いいえ」の問いがある、自分の式を書いている）には
+    付けない。例は確かめの答えにならず、別の行列の例・図が学生の式と並ぶと混ざる（2026-12-17 の再現と Codex の意見）。"""
+    if ctx.debug.get("check_like"):
+        return "check_work"
+    if any(a.get("kind") == "yesno" for a in (plan or {}).get("asks") or []):
+        return "yesno"
+    if _own_formula_check(ctx.said or question):
+        return "own_formula"
+    return ""
+
+
+def _wants_example(route: str, question: str) -> bool:
+    """説明のあとに計算の例を付けるか：やり方を聞く質問か、例・具体・過程を求める質問だけ（Codex の意見：既定でどの説明にも
+    付けると長くなり、合わない例も付く。まず手順・例を求める質問から）。解が 1 つではない話には付けない。"""
+    if route not in ("concept", "procedure", "reason") or _EXAMPLE_NO.search(question or ""):
+        return False
+    return route == "procedure" or bool(_EXAMPLE_ASK.search(question or ""))
+
+
+def _wants_book_example(route: str, question: str) -> bool:
+    """説明のあとに教科書の例を付けるか：定義・やり方の質問（理由の質問は例・具体を求めたときだけ）。学生の数がある質問、
+    解が 1 つではない・自由変数の話には付けない（教科書の例は解が 1 つのことが多く、回答と食い違う）。"""
+    q = question or ""
+    if _EXAMPLE_NO.search(q) or CTL.has_data(q):
+        return False
+    return route in ("concept", "procedure") or (route == "reason" and bool(_EXAMPLE_ASK.search(q)))
+
+
+def _prev_topic(ctx: Ctx) -> str:
+    """前の質問の続きとしてつないだ発言のとき、直前に答えた線形代数の質問の検索語（話題）。つないでいなければ空。"""
+    if not (ctx.debug.get("followup") or {}).get("to"):
+        return ""
+    for h in reversed(ctx.state.get("history") or []):
+        if h.get("role") == "user" and h.get("topic"):
+            return str(h["topic"])
+    return ""
+
+
+MSG_NEXT_UNREAD = ("どこまで進んだかを、書いてくれた文から読み取れませんでした。いまの行列（拡大係数行列など）を書いて送ってもらえれば、"
+                   "次の一手を確かめます。")
+# 答えの手順を出すボタン・書き直し・図：預ける関所（_reveal_gate）を通さない。ほかのボタン（読み取りの確認・操作の選択・聞き返しの
+# 選択肢・前後の項目）から出た計算の答えは通す
+NO_GATE_CHOICES = {"reveal_answer", "reveal_hint", "show_answer", "next_hint", "more_detail", "shorter", "figure",
+                   "show_solution", "next_problem"}
+_NEXT_STEP_ASK = re.compile(r"次は\s*(?:[？?]|何|どう|$)|次に(?:何|どう)|(?:この|その)(?:あと|後)(?:は|どう)|次の(?:一手|手順|ステップ)")
+
+
 def _from_plan(ctx: Ctx, text: str, plan: dict | None) -> dict | None:
     """計算だけの質問で、分解の計算がすべて答えていれば、その計算の回答。そうでなければ None。"""
     if not plan or plan.get("exercise") or PL.talk_asks(plan):
@@ -692,7 +1643,12 @@ def _from_plan(ctx: Ctx, text: str, plan: dict | None) -> dict | None:
         ctx.debug["extraction"] = {"source": "plan", "problem": p.model_dump(), "check": chk.model_dump()}
         if chk.needs_confirmation:
             return None
-        return CF.from_problem(ctx, p, text, res=res)
+        resp = CF.from_problem(ctx, p, text, res=res)
+        ctx.debug["progress_spec"] = _progress_spec([tool])  # 預けるとき、掃き出しの段も一緒に預ける（_reveal_gate）
+        if done[0].get("augmented_as_system") and resp.get("text_md"):
+            # 学生が拡大係数行列を A と書いた：画面の A（係数の部分）と学生の A が違って見えるので、読み方を先に書く
+            resp["text_md"] = AUGMENTED_NOTE + "\n\n" + resp["text_md"]
+        return resp
     ctx.debug["route"] = "calc"
     ctx.debug["calc_tool"] = {"choice": [{"tool": d["tool"], "args": d["args"]} for d in done], "source": "plan"}
     ctx.state["last_problem"] = None
@@ -700,6 +1656,7 @@ def _from_plan(ctx: Ctx, text: str, plan: dict | None) -> dict | None:
     if len(done) == 1:
         tool = done[0]["result"]
         echo = {"latex": tool.echo, "operation_ja": ""} if tool.echo else None
+        ctx.debug["progress_spec"] = _progress_spec([tool])
         return ctx.response("answer", tool.text(), echo=echo, steps=tool.steps)
     return ctx.response("answer", PL.blocks(plan).replace("（数はシステムが計算）", ""))
 
@@ -908,6 +1865,12 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str, plan_job=Non
     # 説明用の計算の例は、strict では例を求められたときだけ作る（PoC g1c の h062：ブロック行列の「なぜ」に、関係の無い
     # 3 次の行列の転置の「計算の例」が付いた）。従来どおりなら判定を待たずに始める（教科書に答えがあれば捨てる）
     want_example = not qa and not ("asks" in sparts and not SA.asks_example(question))
+    if (qa and QA.example_enabled() and _wants_example(route, question) and not CTL.has_data(question)
+            and not _own_formula_check(ctx.said or question)):
+        # qa の説明にも、計算エンジンで作った小さな数の例を付ける（2026-12-17 の実験：やり方を聞く質問に、手順を言葉で
+        # 繰り返すだけで数の例が無く、具体的な例や計算の途中を見せてほしいと聞き直させた）。
+        # 例の数はすべてコードが作る。モデルが本文で例の数を書くことはさせない（qa の説明は小問の答えだけが材料）
+        want_example = True
     example_job = _start_example(ctx, question) if want_example else None
     # 答えに使う概念の名前（余因子展開 など）を、検索と同時に挙げさせる（strict の search）
     terms_job = _EXAMPLE_POOL.submit(SA.concept_terms, ctx.llm, question) if "search" in sparts else None
@@ -1015,7 +1978,7 @@ def _answer(ctx: Ctx, route: str, question: str, search_query: str, plan_job=Non
     ptool = ptools[0] if ptools else None
     vrows = _take_verdict(ctx, verdict_job, question, plan, context)
     if qa:
-        return _answer_qa(ctx, route, question, plan, plan_job, mode, aj, results, ptools, vrows)
+        return _answer_qa(ctx, route, question, plan, plan_job, mode, aj, results, ptools, vrows, example_job)
     # 対比の例・この問題の計算があれば、説明用の例は付けない。質問に具体的な数があるのに、その問題の計算が無いときも付けない
     # （質問の数を借りて別の問題を作り、その答えが質問の答えに見えた：4 つ目の 60 問の垂線の足）
     show_ex = ex if (ex and not ctr and not ptool and not CTL.has_data(question)) else None
@@ -1337,8 +2300,10 @@ def _qa_calcs(plan: dict | None, plan_job, ptools: list) -> list:
 
 
 def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job, mode: str, aj: dict,
-               results: list[dict], ptools: list, vrows: list[dict]) -> dict:
-    """小問に分けて教科書の文と計算だけで答え、その答えから説明を組み立てる（qa_flow.py）。"""
+               results: list[dict], ptools: list, vrows: list[dict], example_job=None, redo: dict | None = None) -> dict:
+    """小問に分けて教科書の文と計算だけで答え、その答えから説明を組み立てる（qa_flow.py）。
+    redo を渡すと（直前の説明への注文：_answer_redo）、検索・小問の答えはせず、前の回答の小問の答えと教科書の文で
+    説明だけを書き直す（書いたあとの確かめは同じものを通す）。"""
     wq = CI.normalize_transpose(question)
     asks = (plan or {}).get("asks") or [{"text": question, "kind": "explain"}]
     tools = _qa_calcs(plan, plan_job, ptools)
@@ -1362,6 +2327,22 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     except Exception as exc:  # noqa: BLE001 - 照らし合わせられなくても答えは続ける
         next_note = ""
         ctx.debug.setdefault("warnings", []).append(f"next_step failed: {type(exc).__name__}"[:200])
+    old_prog = _progress_tool((ctx.state.get("reveal_hold") or {}).get("progress"))
+    next_from_hold = False
+    if not next_note and old_prog is not None:
+        # この回の計算と照らし合わせられなかった（分解が粗い段の計算を選んだ・別の形で解いた）：前に預けた問題の掃き出しの段と
+        # 照らし合わせる（2026-12-18 の会話 h2。同じ問いで、回によって「読み取れませんでした」になった）。学生が行を書いて
+        # いれば行で確かめられる。操作だけのときは、この回に照らし合わせられる計算が無い続きの発言のときだけ使う
+        # （別の問題の操作を、前の問題の段に当てない）
+        # この回に、預けた問題と違う問題の掃き出しがあれば使わない（学生の行が 1 行だけ、別の問題の段に偶然合うことがある：astra6.3）
+        hold_resp = ctx.state["reveal_hold"]["resp"]
+        other = any(PG._row_steps(t)[0] and not _same_problem(hold_resp, _tool_part(t)) for t in tools + support)
+        if not other and (PG.student_rows(said) or ctx.said):
+            try:
+                next_note = PG.next_step_note(said, [old_prog])
+            except Exception as exc:  # noqa: BLE001
+                ctx.debug.setdefault("warnings", []).append(f"next_step(hold) failed: {type(exc).__name__}"[:200])
+            next_from_hold = bool(next_note)
     if next_note:
         facts = next_note + "\n" + facts
     # 解が無数にある連立方程式に、学生が解の 1 つだけを答えとして見せたときは、そう書いて材料の先頭に置く（student_answer.py。
@@ -1376,62 +2357,119 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     calc_md = "\n\n".join([CTL.block(t, title="この問題の計算" if len(tools) == 1 else f"この問題の計算（{i + 1}）")
                             for i, t in enumerate(tools)]
                            + [CTL.block(t, title="計算（説明の根拠）") for t in support])
+    if calc_md and any(d.get("augmented_as_system") and any(d["result"] is t for t in tools)
+                       for d in (plan or {}).get("done") or []):
+        # 最後の列を右辺とみて解いたことは、説明つきの回答でも計算の欄の先頭に書く（Opus のレビュー：注記は計算だけの回答に
+        # しか付かず、読み方が学生の意図と違っても気づけなかった）
+        calc_md = AUGMENTED_NOTE + "\n\n" + calc_md
     claim_md = "\n\n".join(CTL.block(t, title=CLAIM_TITLE) for t in claims)
+    if redo is not None and redo["base"].get("calc"):
+        # 計算の付いた答えへの書き直しの注文：前の答えの計算をそのまま材料と画面に使う（検索・計算はし直さない）
+        facts, calc_md = redo["base"].get("facts") or "", redo["base"].get("calc_md") or ""
+    # 進め方がヒントか未選択の学生の、自分の数の問題の計算（答えまである）は、回答には出さずに預けてボタンで出す。
+    #  next_step：途中まで解いて次の一手を聞いた（材料は次の一手だけ。どこまで済んだか読めなければ説明を書かず、行列を送ってもらう）
+    #  method：やり方を聞いた（材料から計算の値を外す）
+    #  check：自分の答え・式・はい／いいえを確かめた（正誤を決めるのに値は材料に残し、正しい答えは書かせない）
+    # 2026-12-18 開発者の方針：答え合わせは正誤・違う所・次の一手だけ、正しい答えはボタンで。前の問題を預けたまま続けての質問で
+    # 別の計算をした（AB を預けたまま「BA も同じやり方？」）ときは、その値も出さず、前の預けをそのまま残す（hold_side）
+    held_calc, hold_kind, hold_side = "", "", False
+    pref = ctx.state.get("reveal_pref")
+    seen = ctx.state.get("answer_seen")
+    # 答えを見せた問題の続き。根拠の計算（support）も、すべて見せた問題の計算に限る（新しい数の計算が伏せずに出た：Opus の
+    # レビュー。見せた問題の数の寄せ集めも通った：astra6.3）
+    seen_all = bool(seen and tools and all(_seen_answer(seen, _tool_part(t)) for t in tools + support))
+    gate_on = bool(redo is None and calc_md and reveal_enabled() and pref in ("hint", None) and not seen_all)
+    if not calc_md and next_from_hold and redo is None and reveal_enabled() and pref in ("hint", None):
+        # この回に計算は無いが、預けた問題の段と照らし合わせた次の一手：次の一手だけを書かせる（astra6.3：書き方の制限が外れていた）
+        hold_kind, facts = "next_step", next_note
+    elif gate_on and (next_note or ctx.debug.get("next_ask")):
+        hold_kind = "next_step"
+        held_calc, calc_md, facts = calc_md, "", next_note
+    elif gate_on and (tools or support):
+        yesno = any(a.get("kind") == "yesno" for a in asks)
+        hold_kind = "check" if (claims or partial_note or yesno) else "method"
+        held_calc, calc_md = calc_md, ""
+        if hold_kind == "method":
+            facts = ""
+        else:
+            # 答え合わせ：計算の全文は渡さず、確かめた正誤・違う箇所・やり方の段の名前だけ（_check_facts）。学生の式を計算し直した
+            # 欄（claim_md）も、正しい式なら答えそのものなので出さない
+            safe = SAN.partial_solution_note(said, tools + support, general=False) if partial_note else ""
+            facts, claim_md = _check_facts(said, tools + support, vrows, safe), ""
+    if held_calc:
+        old = ctx.state.get("reveal_hold")
+        if old and ctx.said and not any(_same_problem(old["resp"], _tool_part(t)) for t in tools + support):
+            # 前の問題を預けたままの続けての質問で、同じ問題と確かめられない計算：前の預けを上書きしない（次の一手の質問で、
+            # 分解が別の粗い解き方（2 段）を選び、1 段ずつの手順の預けを置きかえた：2026-12-18 の会話 h2）
+            hold_side = True
+    method_hold = hold_kind in ("method", "check")
     code_md = SA.verdict_md(vrows)
     # 最初の検索の上位 8 塊を、判定・探し直しが集めた塊のあとに必ず足す（bench_v2 dev 576 問：判定の根拠を先頭に並べ替えると、
     # 最初の並びにあった答えの塊が材料から外れた。集めた塊だけ 0.951 → 最初の上位 8 を足すと 0.977。bench_agentic_dev.md）
-    if QA.first_top_enabled():
-        results = QA.with_first_top(results, ctx.first_ranking)
-        sents_all = QA.sentences(results, max_units=QA.MAX_EVIDENCE_UNITS)
+    if redo is not None:
+        sents, answers = _redo_material(redo["base"])
+        premise_md = ""
+        info = {"redo": redo["kind"]}
+        ctx.debug["qa"] = info
     else:
-        sents_all = QA.sentences(results)
-    bad = QA.unit_premise_failures(sents_all, question)  # 前提が成り立たない定理の文は答えに使わない
-    sents = [x for x in sents_all if x[0].rsplit("-", 1)[0] not in bad]
-    premise_md = "\n\n".join(dict.fromkeys(bad.values()))
-    info: dict = {"premise_excluded": sorted(bad)}
-    if next_note:
-        info["next_step"] = next_note
-    if partial_note:
-        info["partial_solution"] = partial_note
-    ctx.debug["qa"] = info
-    with ctx.timer("qa_subs"):
-        subs = QA.sub_questions(ctx.llm, wq, asks, uncovered=PL.uncovered(plan) if plan_job is not None else None)
-    with ctx.timer("qa_answer"):
-        answers = QA.answer_subs(ctx.llm, wq, subs, sents, facts)
-    # 「教科書には書かれていない」の小問は、その小問の文で検索し直し（例題・注・付録も対象）、その小問だけもう一度答える（1 回まで）。
-    # hv の 60 問の不足：検索が質問全体で 1 回だけで、教科書にある内容を「書かれていない」とした（i037・i050・i084・i172 …）
-    silent_idx = [i for i, a in enumerate(answers) if a["silent"]]
-    if silent_idx:
-        t0 = time.monotonic()
-        have = {r.get("uid") or r.get("entity_id") for r in results}
-        extra: list[dict] = []
-        for hit in ctx.retrieve_many([answers[i]["q"] for i in silent_idx], top_k=4, decompose=False):
-            if isinstance(hit, Exception):  # 探し直せなくても、前の答えで続ける
-                ctx.debug.setdefault("warnings", []).append(f"qa research failed: {type(hit).__name__}")
-                continue
-            for r in SA.prepare(SA.with_proofs(hit["results"])):
-                k = r.get("uid") or r.get("entity_id")
-                if k and k not in have:
-                    have.add(k)
-                    extra.append(r)
-        new_sents = [x for x in QA.sentences(extra, max_units=len(extra)) if x[0].rsplit("-", 1)[0] not in bad]
-        retry_info = {"silent": len(silent_idx), "added_units": [r.get("uid") for r in extra]}
-        if new_sents:
-            sents = sents + new_sents
-            with ctx.timer("qa_answer"):
-                again = QA.answer_subs(ctx.llm, wq, [answers[i] for i in silent_idx], sents, facts)
-            for i, a in zip(silent_idx, again):
-                answers[i] = {**answers[i], **{k: a[k] for k in ("answer", "silent", "cite", "calc")}}
-            retry_info["resolved"] = sum(1 for i in silent_idx if not answers[i]["silent"])
-        retry_info["ms"] = int((time.monotonic() - t0) * 1000)
-        info["retry"] = retry_info
-    info["answers"] = [{k: a.get(k) for k in ("ask", "q", "answer", "cite", "silent")} for a in answers]
-    if all(a["silent"] for a in answers) and not facts.strip() and not calc_md and not premise_md:
-        # 探し直しても小問がすべて教科書に無く、計算も無い：教科書外の質問と同じに出す（「一部は教科書にない」の表示、関係の無い出典、
-        # 材料の無い説明を出さない。LMS の確認の「ジョルダン標準形を教えて」「det(A+B)=det A+det B でいいよね？」）
-        resp = _qa_outside(ctx, route, question, results, plan, plan_job, None, None, code_md=code_md)
-        ctx.debug["qa"] = {**info, **ctx.debug.get("qa", {}), "all_silent": True}
-        return resp
+        if QA.first_top_enabled():
+            results = QA.with_first_top(results, ctx.first_ranking)
+            sents_all = QA.sentences(results, max_units=QA.MAX_EVIDENCE_UNITS)
+        else:
+            sents_all = QA.sentences(results)
+        bad = QA.unit_premise_failures(sents_all, question)  # 前提が成り立たない定理の文は答えに使わない
+        sents = [x for x in sents_all if x[0].rsplit("-", 1)[0] not in bad]
+        premise_md = "\n\n".join(dict.fromkeys(bad.values()))
+        info: dict = {"premise_excluded": sorted(bad)}
+        if next_note:
+            info["next_step"] = next_note
+        if next_from_hold:
+            info["next_from_hold"] = True
+        if partial_note:
+            info["partial_solution"] = partial_note
+        if hold_kind == "check":
+            info["check_facts"] = facts[:1500]
+        if seen_all:
+            info["answer_seen"] = True
+        ctx.debug["qa"] = info
+        with ctx.timer("qa_subs"):
+            subs = QA.sub_questions(ctx.llm, wq, asks, uncovered=PL.uncovered(plan) if plan_job is not None else None)
+        with ctx.timer("qa_answer"):
+            answers = QA.answer_subs(ctx.llm, wq, subs, sents, facts)
+        # 「教科書には書かれていない」の小問は、その小問の文で検索し直し（例題・注・付録も対象）、その小問だけもう一度答える（1 回まで）。
+        # hv の 60 問の不足：検索が質問全体で 1 回だけで、教科書にある内容を「書かれていない」とした（i037・i050・i084・i172 …）
+        silent_idx = [i for i, a in enumerate(answers) if a["silent"]]
+        if silent_idx:
+            t0 = time.monotonic()
+            have = {r.get("uid") or r.get("entity_id") for r in results}
+            extra: list[dict] = []
+            for hit in ctx.retrieve_many([answers[i]["q"] for i in silent_idx], top_k=4, decompose=False):
+                if isinstance(hit, Exception):  # 探し直せなくても、前の答えで続ける
+                    ctx.debug.setdefault("warnings", []).append(f"qa research failed: {type(hit).__name__}")
+                    continue
+                for r in SA.prepare(SA.with_proofs(hit["results"])):
+                    k = r.get("uid") or r.get("entity_id")
+                    if k and k not in have:
+                        have.add(k)
+                        extra.append(r)
+            new_sents = [x for x in QA.sentences(extra, max_units=len(extra)) if x[0].rsplit("-", 1)[0] not in bad]
+            retry_info = {"silent": len(silent_idx), "added_units": [r.get("uid") for r in extra]}
+            if new_sents:
+                sents = sents + new_sents
+                with ctx.timer("qa_answer"):
+                    again = QA.answer_subs(ctx.llm, wq, [answers[i] for i in silent_idx], sents, facts)
+                for i, a in zip(silent_idx, again):
+                    answers[i] = {**answers[i], **{k: a[k] for k in ("answer", "silent", "cite", "calc")}}
+                retry_info["resolved"] = sum(1 for i in silent_idx if not answers[i]["silent"])
+            retry_info["ms"] = int((time.monotonic() - t0) * 1000)
+            info["retry"] = retry_info
+        info["answers"] = [{k: a.get(k) for k in ("ask", "q", "answer", "cite", "silent")} for a in answers]
+        if all(a["silent"] for a in answers) and not facts.strip() and not calc_md and not premise_md and not held_calc:
+            # 探し直しても小問がすべて教科書に無く、計算も無い：教科書外の質問と同じに出す（「一部は教科書にない」の表示、関係の無い出典、
+            # 材料の無い説明を出さない。LMS の確認の「ジョルダン標準形を教えて」「det(A+B)=det A+det B でいいよね？」）
+            resp = _qa_outside(ctx, route, question, results, plan, plan_job, None, None, code_md=code_md)
+            ctx.debug["qa"] = {**info, **ctx.debug.get("qa", {}), "all_silent": True}
+            return resp
     # 教科書の図：使った文（と前後 1 文）が参照している図を、その引用の直後に添える（コードが選ぶ。学生の「図を入れない」設定に従う）
     book_figs: list[dict] = []
     ref_md, ref_blocks = QA.reference_md(answers, sents, figures=ctx.inline_figures(), hidden=ctx.hidden_figures(),
@@ -1439,7 +2477,7 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     # 補足の図（事前に作って点検した図。TUTOR_AUX_FIGS=1）：答えに使った塊から対応表でコードが 1 枚選び、モデルの判定
     # （質問の中心と合うか）を、説明の組み立てと並行に走らせる。両方が通ったときだけ、回答の下の閉じた 1 行として出す
     aux_fig, aux_future = None, None
-    if AX.enabled() and ctx.inline_figures():
+    if AX.enabled() and ctx.inline_figures() and redo is None:
         aux_fig = AX.pick([b["uid"] for b in ref_blocks], hidden=ctx.hidden_figures(),
                           shown=[k[4:] for k in ctx.state.get("shown_figs") or [] if k.startswith("aux|")])
         if aux_fig:
@@ -1452,14 +2490,83 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
                              "elapsed_ms": int((time.monotonic() - ctx.t0) * 1000)})
         except Exception:  # noqa: BLE001
             pass
-    if all(a["silent"] for a in answers) and not facts.strip():
+    # 教科書の例（例・例題と解答）：答えに使った塊のすぐあとに例があれば、説明を書く前に選んで説明の材料にする
+    # （2026-12-17 の実験：言葉だけの説明で、具体的な例を聞き直させた。2026-12-18 利用者：例が説明の下に別に出て説明と
+    # つながっていない。例を説明に盛り込んでほしい）
+    no_ex = _no_example_reason(ctx, question, plan)
+    book_grp = None
+    # 答えを預けたときは、学生の問題の代わりに例でやり方を見せる（学生の数がある質問でも、教科書の例・別の数の計算の例を付ける）
+    book_ok = (_wants_book_example(route, question) and not (tools or support or claims)) or (
+        method_hold and route in ("concept", "procedure") and not _EXAMPLE_NO.search(question))
+    if (QA.example_enabled() and book_ok
+            and not no_ex and redo is None and not _NOT_BOOK.search(ctx.said or question)):
+        shown_book = [k[5:] for k in ctx.state.get("shown_figs") or [] if k.startswith("book|")]
+        main = {c.rsplit("-", 1)[0] for c in (answers[0].get("cite") or [])} if answers else set()
+        book_grp = BX.pick([b["uid"] for b in ref_blocks], shown_book, ranking=ctx.first_ranking, main=main,
+                           figures=ctx.inline_figures(), hidden=ctx.hidden_figures(), fig_out=book_figs)
+    book_src = BX.source(book_grp) if book_grp else ""
+    if book_src and method_hold and any(WE._in_text(M, book_src) for M in _student_matrices(tools + support, question)
+                                        + _student_matrices([], ctx.said or "")):
+        # 答えを預けたのに、教科書の例が学生の問題そのもの（例題の行列を写した問題）：例の解答が学生の答えになる（Opus の再レビュー
+        # 2026-12-21）。教科書の例は出さず、別の数の計算の例にする
+        info["book_example_skipped"] = "student_numbers"
+        book_grp, book_src = None, ""
+    # システムが計算した例（教科書の例が無いときだけ）。例をたどる段の材料にするので、説明を書く前に受け取る
+    ex = _take_example(ctx, example_job) if example_job is not None else None
+    ex_plan = _example_plan(ctx, ex)  # 次の「別の例で」に使う操作（出さなかった例でも）
+    if redo is not None:
+        ex = redo.get("ex")  # 注文のときは _answer_redo が前と違う数で作った例（無ければ付けない）
+    if ex is not None and (tools or support or claims) and not method_hold:
+        info["example_skipped"] = "has_calc"
+        ex = None
+    held_answers = {getattr((getattr(t, "extra", None) or {}).get("result"), "answer", "") for t in tools + support} - {""}
+    if ex is not None and held_calc and (_same_input(ex["problem"], tools + support) or any(
+            WE._in_text(M, "\n".join([question, ctx.said or ""])) for M in (ex["problem"].matrices or {}).values())
+            or WE.answer_key(getattr(ex.get("result"), "answer", "")) in {WE.answer_key(x) for x in held_answers}):
+        # 答えを預けたのに、例を作る呼び出しが学生の行列そのものを例に選んだ：例の答えが学生の問題の答えになる
+        # （2026-12-18 の会話 h4：ランクの求め方の例に学生の行列が出て「答え rank A = 2」）。学生の数を使わない例に替える
+        info["example_skipped"] = "student_numbers"
+        ex = None
+        ex_plan = {"operation": ex_plan["operation"]} if ex_plan and ex_plan.get("operation") else None  # 学生の数は「別の例で」にも使わない
+    if method_hold and ex is None and QA.example_enabled():
+        ex = _hold_example(ctx, plan, question)  # 学生の問題と同じ計算を、学生の数と違う数で（呼び出しなし、計算エンジンだけ）
+        info["hold_example"] = bool(ex)
+        if ex is not None:
+            ex_plan = _example_plan(ctx, ex)
+    if no_ex:
+        info["example_off"] = no_ex
+        ex = None
+    ex_alt = ex  # 教科書の例が説明に合わなかったときに試す計算の例
+    if ex is not None and book_grp:
+        info["example_skipped"] = "book"
+        ex = None
+    ex_key = WE.example_key(ex["problem"].operation, ex["problem"].matrices, ex["problem"].vectors) if ex else ""
+    if ex is not None and redo is None and ex_key in (ctx.state.get("shown_figs") or []):
+        info["example_skipped"] = "repeat"  # 同じ会話でもう出した例は出さない（続きの質問で同じ例が並ぶ）
+        ex = None
+    # 例をたどる段（教科書の例か、システムが計算した例）は、説明を書く呼び出しと同時に書かせる（待ちを増やさない）
+    walk_src, walk_kind = (book_src, "textbook") if book_src else ((WE.calc_text(ex), "calc") if ex is not None else ("", ""))
+    walk_future = (_WALK_POOL.submit(_walk_call, ctx, wq, answers, walk_src, walk_kind)
+                   if walk_src and not all(a["silent"] for a in answers) else None)
+    if hold_kind == "next_step" and not next_note:
+        # どこまで済んだかを手順と照らし合わせられなかった：推しはかって次の一手を書かせない（教科書の答えが無い回でも、
+        # 行列を送ってもらう案内を先に出す。astra6.3：空の回答になる順だった）
+        expl, listed = MSG_NEXT_UNREAD, []
+        info["next_unread"] = True
+    elif all(a["silent"] for a in answers) and not facts.strip():
         # 教科書の答えも計算も無い：説明を書かせない（材料の無い説明は「別途ご案内があります」のような中身の無い文になった。
         # LMS の確認の「det(A+B)=det A+det B でいいよね？」）。見つからなかったことと、AI の知識で答えるかの確認だけを出す
         expl, listed = "", []
         info["compose_skipped"] = True
     else:
+        style = (redo or {}).get("kind") or {"method": "hint", "check": "check", "next_step": "next"}.get(hold_kind)
         with ctx.timer("qa_compose"):
-            expl, listed = QA.split_impl(QA.compose(ctx.llm, wq, answers, facts, sents=sents))
+            expl, listed = QA.split_impl(QA.compose(ctx.llm, wq, answers, facts, sents=sents, style=style))
+        if not QA.strip_sentence_ids(expl).strip() and hold_kind:
+            # 答えを預けた回で説明が空だった：預けた知らせと教科書の引用だけの回答になる（2026-12-18 の会話 h2 の「次は？」）。1 度だけ書き直す
+            info["compose_retry"] = True
+            with ctx.timer("qa_compose_retry"):
+                expl, listed = QA.split_impl(QA.compose(ctx.llm, wq, answers, facts, sents=sents, style=style))
     expl = QA.strip_sentence_ids(expl)
     impls = [x for x in listed if not x.get("attrib") and not x.get("causal")]
     attribs = [x for x in listed if x.get("attrib")]
@@ -1533,7 +2640,16 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     else:
         expl, infer, ask_data = _checks(QA.drop_sentences(expl, _impl_drop()), infer)
     # 聞かれた値が本文にも計算の欄にも無ければ、コードの計算の答えを 1 行足す
-    req = QA.requested_lines(asks, tools, kept, "\n".join([expl, calc_md]))
+    if held_calc:  # 預けた答えを本文が書いていれば、その文を消す（説明の LLM が学生の数を公式に代入して答えまで書いた）
+        hold_steps = [st for t in tools + support for st in [t.steps] if st]
+        adrop: list[str] = []
+        for st in hold_steps:
+            expl, d1 = drop_answer_sentences(expl, st)
+            infer, d2 = drop_answer_sentences(infer, st) if infer else (infer, [])
+            adrop += d1 + d2
+        info["answer_dropped"] = adrop
+    # 計算を預けたときは足さない（足すと預けた答えが本文の下に出た）
+    req = [] if held_calc else QA.requested_lines(asks, tools, kept, "\n".join([expl, calc_md]))
     if req:
         info["requested_added"] = len(req)
         calc_md = "\n\n".join(x for x in [calc_md, "\n\n".join(req)] if x)
@@ -1544,12 +2660,61 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
     if ask_data:
         expl = (expl.rstrip() + "\n\n" + QA.MSG_ASK_DATA).strip()
         info["asked_for_data"] = True
+    walk = ""
+    if walk_future is not None:
+        fits, raw = _walk_take(ctx, walk_future)
+        if not fits and walk_kind == "textbook" and ex_alt is not None and expl.strip():
+            # 教科書の例が説明に合わない（2026-12-18 セット A：2 点から表現行列の質問に「1 点の像」の例）：出さずに計算の例を試す
+            info["book_example_unfit"] = book_grp
+            book_grp, book_src = None, ""
+            walk_src, walk_kind, ex = WE.calc_text(ex_alt), "calc", ex_alt
+            ex_key = WE.example_key(ex.get("problem").operation, ex["problem"].matrices, ex["problem"].vectors)
+            fits, raw = _walk_take(ctx, _WALK_POOL.submit(_walk_call, ctx, wq, answers, walk_src, walk_kind))
+        if not fits:
+            info["example_unfit"] = walk_kind
+            if walk_kind == "textbook":
+                book_grp, book_src = None, ""
+            else:
+                ex = None
+        walk, wdrop = QA.check_walk(_cut_imitation(raw), walk_src, question) if fits else ("", [])
+        if held_calc and walk:  # 例をたどる段にも、預けた答えを書かせない
+            for st in [t.steps for t in tools + support if t.steps]:
+                walk, d = drop_answer_sentences(walk, st)
+                wdrop = wdrop + d
+        info["example_walk"] = {"kind": walk_kind, "fits": fits, "chars": len(walk), "dropped": wdrop}
+        if walk and expl.strip():
+            if walk_kind == "textbook":
+                where = BX.place(book_grp)
+                head = QA.WALK_HEAD + (f"（{where}）" if where else "")
+            else:
+                head = QA.WALK_HEAD_CALC
+            expl = expl.rstrip() + "\n\n" + head + "\n\n" + walk
+        else:
+            walk = ""
+    expl = QA.layout(expl)  # 改行だけ整える（長い数式は行を分け、手順は手順ごとに段落を分ける。確かめのあと）
     # システムが描く図（固有ベクトル・1次変換・連立方程式）：使うかどうか、行列、前後の文はすべてコードが決める（モデルの文は使わない）。
     # 学生の問題の計算を付けるときは出さない（前の流れと同じ：別の例の図と計算が並ぶと混ざる）
     fplan = None
-    if ctx.inline_figures() and route in ("concept", "procedure", "reason") and not (tools or support or claims):
+    # 計算の例（説明の材料ではなく、説明のあとにコードが付ける）。学生の問題の計算を付けるときは付けない（別の数の例と並ぶと混ざる）
+    # 教科書の例の原文：説明が例を使っていれば（「教科書の例」と書いたか、例の行列を書いた）、確かめ用に閉じた欄で出す。
+    # 使っていなければ、前と同じく説明の下に開いて出す。システムの計算の例より先に使う
+    book_md = ""
+    if book_grp:
+        used = bool(walk)  # 例をたどる段を説明に入れたら、原文は確かめ用に閉じて出す
+        book_md = BX.render(book_grp, figures=ctx.inline_figures(), hidden=ctx.hidden_figures(), fig_out=book_figs,
+                            head=BX.HEAD_SRC if used else BX.HEAD)
+        ctx.state["shown_figs"] = (list(ctx.state.get("shown_figs") or []) + [f"book|{book_grp[0]}"])[-20:]
+        info["book_example"] = book_grp
+        info["book_example_woven"] = used
+    if ex is not None and redo is None:
+        ctx.state["shown_figs"] = (list(ctx.state.get("shown_figs") or []) + [ex_key])[-20:]
+    if (ctx.inline_figures() and route in ("concept", "procedure", "reason") and not (tools or support or claims)
+            and not book_md and not no_ex and redo is None):
+        # 教科書の例を出すとき・確かめの発言には、既定の行列で描く図を出さない（教科書の例と別の行列の図が並ぶと混ざる。
+        # 2026-12-17 の再現：1 次変換の合成の教科書の例の横に、別の行列の図が出た。Codex の意見）
         try:
-            fplan = FP.select(question, results, None, ctx.hidden_figures())
+            # 計算の例があれば、図もその例の行列で描く（別の例の図と計算が並ぶと混ざる）
+            fplan = FP.select(question, results, ex, ctx.hidden_figures())
         except Exception as exc:  # noqa: BLE001 - 図が作れなくても回答は返す
             ctx.debug.setdefault("warnings", []).append(f"figure plan failed: {type(exc).__name__}: {exc}"[:200])
     if fplan:
@@ -1573,9 +2738,18 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         if shown_aux:
             aux_pub = AX.public(aux_fig)
             ctx.state["shown_figs"] = (list(ctx.state.get("shown_figs") or []) + [f"aux|{aux_fig['id']}"])[-20:]
+    # 計算の例の手順：例をたどる段を説明に入れたら、確かめ用に閉じた欄（「計算の例の手順」）で出す
+    ex_md = (WE.qa_block(ex, head=WE.HEAD_STEPS if walk else WE.HEAD_EXAMPLE) if ex is not None else "")
+    if ex is not None:
+        info["example"] = {"operation": ex["problem"].operation}
     blocks = [{"kind": "explanation", "md": expl, "verified": False, "source": "textbook_subanswers"}]
     if fig_md:
         blocks.append({"kind": "figure", "md": fig_md, "verified": True, "source": "code"})
+    if ex_md:
+        blocks.append({"kind": "worked_example", "md": ex_md, "verified": True, "source": "code"})
+    if book_md:
+        blocks.append({"kind": "book_example", "md": book_md, "uid": info["book_example"][0], "verified": True,
+                       "source": "textbook"})
     if infer:
         blocks.append({"kind": "inferred", "md": infer, "verified": False})
         info["inferred"] = True
@@ -1595,21 +2769,92 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
         notice = QA.missing_line([a["q"] for a in silent])  # 見つからなかったことは、コードが定型の文で知らせる
         if consent == "yes":
             outside_md, _m = QA.drop_meta(_qa_outside_answer(ctx, route, wq, [a["q"] for a in silent]))
+            outside_md = QA.layout(_cut_imitation(outside_md))
             if outside_md:
                 blocks.append({"kind": "outside_ai", "md": outside_md, "verified": False})
-        elif consent != "no":
+        elif consent != "no" and not method_hold:
+            # 答えを預けたときは聞かない（聞くとヒントのボタンが下のリンクに押し出された：2026-12-18 の連立方程式の「どうやって解くの？」。
+            # 見つからなかった小問は、分けるときに足された学生の聞いていない問いだった）。見つからなかったことは知らせる
             options = list(QA.CONSENT_OPTIONS)
             notice = notice + " " + QA.MSG_CONSENT_PART
             ctx.state["pending"] = {"type": "outside_consent", "question": question, "said": ctx.said}
     blocks += ref_blocks
     if aux_pub:  # 本文（text）には入れない。画面は figures の kind="aux" を、回答の下の閉じた 1 行として出す
         blocks.append({"kind": "aux_figure", "md": "", "fig": aux_pub["id"], "verified": False, "source": "pregen"})
+    held, hold_note, hold_btns = None, "", []
+    if info.get("next_unread"):
+        expl, infer = MSG_NEXT_UNREAD, ""
+    if held_calc and hold_side and hold_kind != "next_step":
+        # 前の問題を預けたままの、続けての質問の別の計算：値は出さず、新しく預けもしない（「問題に戻る」は前の問題のまま）
+        info["side_hidden"] = True
+        hold_note = "（この計算の値は、自分で計算して確かめられるように、ここでは出していません）"
+    elif held_calc and hold_side:
+        # 途中の一手の質問：前に預けた問題（1 段ずつの手順）のまま、そのボタンを出す
+        info["hold_kept"] = True
+        held = ctx.state["reveal_hold"]["resp"]
+        hold_btns = _hold_buttons(ctx.state)
+        hint_label = next((b["label"] for b in hold_btns if b["id"] == "next_hint"), "")
+        how = (f"手順を 1 段ずつ見るには「{hint_label}」、" if hint_label else "") + f"答えまで見るには「{SHOW_ANSWER_LABEL}」を押してください"
+        # 預けた知らせは「まだ」と書かない：同じ問題を別の書き方で聞き直すと、答えを見せたあとでも伏せることがある（同じ問題と
+        # 見分けられないとき。見せてはいけない別の問題を見せないほうを選んだ：2026-12-21）
+        hold_note = "（この問題の答えまでの計算は、ここでは出していません。" + how + "）"
+    elif held_calc:
+        held = {"kind": "answer", "text_md": held_calc, "steps": [], "options": [], "chips": [], "citations": [], "figures": [],
+                "parts": [_tool_part(t) for t in tools + support], "answers": sorted(held_answers)}
+        if len(tools + support) == 1 and (tools + support)[0].steps:
+            # 計算が 1 つなら、計算だけの問題と同じ形で預ける（ヒントで手順を 1 段ずつ出せる。手順が 1 段でも、同じ問題かを
+            # 見分けられるように手順を付ける：2026-12-18 の会話 h6、行列の積）
+            t = (tools + support)[0]
+            # ヒントの手順は、説明に使った教科書の例と同じやり方にする（例が 2 次の公式なら、掃き出しではなく公式の段）
+            if method_hold and book_grp:
+                t, info["hold_method"] = _book_method_tool(plan, t, book_src)
+            body = t.text()
+            if held_calc.startswith(AUGMENTED_NOTE):
+                body = AUGMENTED_NOTE + "\n\n" + body  # 最後の列を右辺とみた断りは、答えを見せるときにも残す
+            held.update(text_md=body, steps=t.steps, echo={"latex": t.echo, "operation_ja": ""} if t.echo else None,
+                        parts=[_tool_part(t)])
+        _set_hold(ctx.state, held, _progress_spec(tools + support))  # 同じ問題なら、もう見せたヒントの段数を引き継ぐ
+        hold_btns = _hold_buttons(ctx.state)
+        hint_label = next((b["label"] for b in hold_btns if b["id"] == "next_hint"), "")
+        how = (f"手順を 1 段ずつ見るには「{hint_label}」、" if hint_label else "") + f"答えまで見るには「{SHOW_ANSWER_LABEL}」を押してください"
+        if pref is None and hint_label:
+            hold_note = ("（この問題の答えをすぐ見るか、ヒントから進めるかを選んでください。" + how
+                         + "。選んだ進め方を、このあとの問題でも使います）")
+            ctx.state["reveal_hold"]["ask_pref"] = True  # この 2 つのボタンを押したときだけ、押したほうを進め方にする
+        elif pref is None:
+            # 手順が短くヒントを出せない：進め方は聞かず、答えのボタンだけを案内する（押しても進め方は決めない）
+            hold_note = f"（この問題の答えは、自分で計算してから「{SHOW_ANSWER_LABEL}」で確かめられます）"
+        elif hold_kind == "next_step":
+            hold_note = "（ヒントの進め方なので、この問題の答えまでの計算は出していません。" + how + "）"
+        else:
+            hold_note = "（ヒントから進める設定なので、この問題の答えはここでは出していません。" + how + "）"
+    if held_calc and not expl.strip():
+        info["expl_empty"] = True  # 説明が消えた回の記録（どの段で消えたかは answer_dropped・calc_ref_dropped などで見る）
+    # 預けた知らせは説明のすぐあと（閉じた欄の見出しのあとに置くと、その欄の中に入って見えなかった）
     text = "\n\n".join(x for x in [expl, (QA.INFER_HEAD + "\n\n" + infer) if infer else "",
-                                   (QA.LABEL_OUTSIDE + "\n\n" + outside_md) if outside_md else "", fig_md, claim_md, tail] if x)
+                                   (QA.LABEL_OUTSIDE + "\n\n" + outside_md) if outside_md else "", hold_note,
+                                   book_md, ex_md, fig_md, claim_md, tail] if x)
     tier = "textbook" if any(a.get("cite") for a in answers) else ("computed" if calc_md or code_md else "unverified")
     used_uids = list(dict.fromkeys(b["uid"] for b in ref_blocks))
     used_refs = [i + 1 for i, r in enumerate(results) if (r.get("uid") or r.get("entity_id")) in used_uids]
     cites = citations(results, text, used=used_refs or [1], max_items=2) if results else []
+    if redo is not None:
+        cites = list(redo["base"].get("cites") or [])
+        ctx.debug["qa_base_set"] = True  # 注文が続いても、元の説明の根拠のまま
+    elif not (premise_md or outside_md) and mode in ("full", "partial") and expl.strip():
+        # 一部の小問が教科書に無く同意を聞いた回も残す（材料は教科書から答えた小問だけ：_qa_base が silent を外す）。
+        # 残さないと「もっとわかりやすく」が新しい質問になり、教科書の例の解を学生の問題の解のように書いた（2026-12-18 h5）。
+        # AI の知識の答え（outside_md）を足した回は残さない（書き直しでその部分が黙って消える）
+        # 計算の付いた答えにも「別の例で」は受ける（2026-12-18 セット A：行列の積の反例が付いた答えに「教科書の例以外で」と言うと、
+        # 新しい質問として答え直し「数値例は用意できない」と書いた）。書き直し（やさしく・詳しく）は計算の扱いが要るので受けない
+        ctx.state["qa_base"] = {**_qa_base(question, route, answers, sents, cites, ex_plan, said=ctx.said or question,
+                                           expl=expl), "calc": bool(tools or support or claims),
+                                "calc_op": _calc_op(plan),
+                                "facts": facts[:4000] if (tools or support or claims) else "",
+                                "calc_md": calc_md[:6000] if (tools or support or claims) else "",
+                                "topic": str(ctx.debug.get("followup_prev_topic")
+                                             or (ctx.debug.get("type_json") or {}).get("search_query") or "")[:80]}
+        ctx.debug["qa_base_set"] = True
     ctx.debug["route"] = route
     ctx.debug["char_count"] = char_count(expl)
     if mode == "partial" and not notice:
@@ -1623,6 +2868,18 @@ def _answer_qa(ctx: Ctx, route: str, question: str, plan: dict | None, plan_job,
                         chips=[{"id": c["id"], "label": c["label"]} for c in steps], figures=figs,
                         grounding={"full": "textbook", "partial": "partial", "none": "none"}[mode])
     resp.update(tier=tier, blocks=blocks, flow="qa")
+    old_hold = ctx.state.get("reveal_hold")
+    if held is None and calc_md and not redo and old_hold and any(
+            _same_problem(old_hold["resp"], _tool_part(t)) for t in tools + support):
+        # 預けた問題の答えを計算で見せた：その問題のボタンは出さない。同じ問題か分からなければ預けたまま（「問題に戻る」が残る）
+        ctx.state["reveal_hold"] = None
+    if held is not None:
+        buttons = hold_btns
+        if not resp.get("options"):
+            resp["options"] = buttons
+        else:
+            resp["chips"] = (buttons + list(resp.get("chips") or []))[:3]
+        info["calc_held"] = hold_kind
     return resp
 
 
@@ -1635,7 +2892,9 @@ def _qa_tail(calc_md: str, code_md: str, premise_md: str, ref_md: str) -> str:
 
 
 OUTSIDE_SYSTEM = ("あなたは線形代数のチューターです。次の問いは教科書の範囲外です。学生が了承したので、一般的な知識で短く答えます。"
-                  "確かでないことは断定しない。問いごとに 1〜3 文。見出しは使わない。です・ます調。")
+                  "確かでないことは断定しない。問いごとに 1〜3 文。見出しは使わない。です・ます調。"
+                  "線形代数の授業での質問として読む。問いの言葉が線形代数の用語の打ち間違い・聞き間違いに見えるとき（「階層」→「階数」など）は、"
+                  "その用語として答え、最初に「〇〇（△△のことだと思います）」のように読み方を書く。")
 
 
 def _qa_outside_answer(ctx: Ctx, route: str, question: str, qs: list[str]) -> str:
@@ -1674,6 +2933,7 @@ def _qa_outside(ctx: Ctx, route: str, question: str, results0: list[dict], plan:
     options, blocks = [], []
     if consent == "yes":
         body, _m = QA.drop_meta(_qa_outside_answer(ctx, route, question, [question]))
+        body = QA.layout(_cut_imitation(body))
         text = "\n\n".join(x for x in [head, QA.LABEL_OUTSIDE, body, verified, near_md] if x)
         blocks.append({"kind": "outside_ai", "md": body, "verified": False})
         tier = "outside_ai"
@@ -1930,6 +3190,90 @@ def _tool_facts(tools: list) -> str:
     return "\n".join(x for x in out if x)
 
 
+# 答えを預けた学生の答え合わせ（hold_kind "check"）でモデルに渡す材料。計算の全文（正しい答え・途中の値）は渡さない。
+# 2026-12-18：全文を渡して「書かないで」と指示するだけでは、2 回に 1 回「|A| = −1 です」と書いた（符号を変えるだけで答えになる）。
+# 小問に分ける呼び出しも「行列式の値は何か」の小問を作り、全文から値を答えた。astra6.3 の案：確かめた正誤・違う箇所・やり方だけを渡す
+CHECK_HEAD = ("（答え合わせの材料。この学生にはまだ正しい答えを見せていない。正しい答え・途中の値（行列式・途中の行・答えの成分）は"
+              "システムが預けている。学生の問題の数を代入した値は、小問の答えにも説明にも書かない。値を聞く小問には、値を書かずに"
+              "求め方だけを答える）")
+CHECK_UNKNOWN = "システムは学生の答えと照らし合わせられなかった。正誤は断定せず、確かめ方を書く。"
+
+
+def _verdict_lines(vrows: list[dict]) -> list[str]:
+    """コードで確かめた学生の主張の「成り立たない」だけ（画面の ✓ 欄と同じ）。「成り立つ」は使わない：確かめの式はモデルが
+    書くので、主張と別のことを確かめることがある（セット A の a7：「P⁻¹Q が表現行列」に、P⁻¹Q の値だけを確かめて「成り立つ」）。
+    合っていることは、コードが学生の行列と答えを比べたとき（_matrix_diff_note）だけ言う"""
+    out = []
+    for r in vrows or []:
+        res = (r.get("code") or {}).get("result")
+        if res is False or (r.get("by") == "code_table" and r.get("verdict") == "false"):
+            out.append(f"学生の主張「{r['claim']}」は成り立たない（システムが計算して確かめた）。")
+    return out
+
+
+def _matrix_diff_note(said: str, tools: list) -> str:
+    """学生が書いた行列と、計算の答えの行列の違う成分の位置（値は書かない）。学生の行列が 1 つに決まらなければ ""。"""
+    try:
+        mats, _v = CI.literals(said)
+    except Exception:  # noqa: BLE001 - 読めなければ比べない
+        return ""
+    for t in tools:
+        res, prob = (t.extra or {}).get("result"), (t.extra or {}).get("problem")
+        M = (t.extra or {}).get("answer_matrix") or (
+            (getattr(res, "structured", None) or {}).get(getattr(res, "operation", "")) if res is not None else None)
+        if not (isinstance(M, list) and M and isinstance(M[0], list)):
+            continue
+        R = CI._mat(M)
+        inputs = [CI._mat(v) for v in (getattr(prob, "matrices", None) or {}).values()]
+        cands = [(n, S) for n, S in mats if R is not None and S.shape == R.shape
+                 and not any(I is not None and CI._same_matrix(S, I) for I in inputs)]
+        # 名前を付けて書いた行列（P = …、Q = …）は問題の入力。学生の答えは名前の無い行列（「[[…]] になった」）を先に見る
+        if len([1 for n, _S in cands if not n]) == 1:
+            cands = [(n, S) for n, S in cands if not n]
+        if len(cands) != 1:
+            continue
+        S = cands[0][1]
+        diff = [(i, j) for i in range(R.rows) for j in range(R.cols) if not CI._eq(S[i, j], R[i, j])]
+        if not diff:
+            return "学生が書いた行列は、システムが計算した答えと一致する。"
+        if len(diff) < R.rows * R.cols:
+            pos = "、".join(f"({i + 1},{j + 1})" for i, j in diff)
+            return f"学生が書いた行列は、システムが計算した答えと {pos} 成分が違う（ほかの成分は合っている）。"
+        note = "学生が書いた行列は、システムが計算した答えとすべての成分が違う。"
+        nz = [(i, j) for i in range(R.rows) for j in range(R.cols) if not CI._eq(R[i, j], 0)]
+        if nz:
+            k = S[nz[0]] / R[nz[0]]
+            if all(CI._eq(S[i, j], k * R[i, j]) for i in range(R.rows) for j in range(R.cols)):
+                note += "ただし、正しい答えのすべての成分を同じ数倍したものになっている（何倍かは書かない）。"
+        return note
+    return ""
+
+
+def _check_facts(said: str, tools: list, vrows: list[dict], partial_safe: str) -> str:
+    """答え合わせの材料：コードで確かめた正誤・違う箇所と、システムのやり方の段の名前（学生の質問に無い数を含む段は外す）。"""
+    lines = _verdict_lines(vrows)
+    diff = _matrix_diff_note(said, tools)
+    if diff:
+        lines.append(diff)
+    if partial_safe:
+        lines.append(partial_safe)
+    if not lines:
+        lines.append(CHECK_UNKNOWN)
+    # 段の名前の位置の番号（(2,1) 成分）は、行列の大きさまでの数として許す。それ以外の新しい数（1/2 を掛ける など）を含む段は渡さない
+    size = max([max(len(v), len(v[0]) if v and isinstance(v[0], list) else 0)
+                for t in tools for v in (getattr((t.extra or {}).get("problem"), "matrices", None) or {}).values()
+                if isinstance(v, list)] or [0])
+    ok_nums = QA.numbers(said) | {str(k) for k in range(size + 1)} | {"1"}
+    how = []
+    for t in tools:
+        names = [x for x in [t.method] + [s.get("label") or "" for s in t.steps] if x and QA.numbers(x) <= ok_nums]
+        if names:
+            how.append("・" + " → ".join(names))
+    if how:
+        lines.append("システムのやり方の段の名前（値は伏せてある）：\n" + "\n".join(how))
+    return CHECK_HEAD + "\n" + "\n".join(lines)
+
+
 def _firewall(ctx: Ctx, question: str, text: str, tools: list, cjob, allowed: set | None) -> str:
     claims = None
     if cjob is not None:
@@ -1949,9 +3293,11 @@ def _firewall(ctx: Ctx, question: str, text: str, tools: list, cjob, allowed: se
     return text
 
 
+# 画面はこれらの見出しの行で段を分け、「教科書の文のまま」「システムが計算して確かめた」の札を付ける。モデルが書いた見出しは
+# 札が付かないよう、そこから後ろを切る（Codex の意見：説明の中の「**教科書の例**」の行から下が教科書の例に見える）。
 # モデルが「この問題の計算」「計算の例」の見出しを自分で書き、自分で計算した数（誤り）を続けた（4 つ目の 60 問：k = −1/4）。
 # 見出しだけの行から後ろは、モデルの書いた計算なので捨てる。考えた過程への言及（「先ほどの思考で」）も消す
-_IMITATION = re.compile(r"^[ \t]*\**[ \t]*(?:この問題の計算|計算の例)[ \t]*\**[ \t]*(?:[（(][^）)\n]*[）)])?[ \t]*\**[ \t]*$", re.M)
+_IMITATION = re.compile(r"^[ \t]*\**[ \t]*(?:この問題の計算|計算の例の手順|計算の例|教科書の例の原文|教科書の例|教科書の該当箇所|システムが描いた図|✓ システムが計算して確かめた結果)[ \t]*\**[ \t]*(?:[（(][^）)\n]*[）)])?[ \t]*\**[ \t]*$", re.M)
 _THINK_LEAK = re.compile(r"[^\n。]*(?:先ほどの思考|思考過程|思考の中で|考えていた途中)[^\n。]*。?")
 
 

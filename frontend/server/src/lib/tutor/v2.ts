@@ -14,11 +14,17 @@ export type V2Kind =
 
 export type V2Option = { id: string; label: string };
 
+// 段の中の小さな段（成分ごとの式など）。value が空なら式だけ（ヒントで値を伏せたとき）
+export type V2StepDetail = { text?: string; expr?: string; value?: string };
+
 export type V2Step = {
 	id?: string;
 	label?: string;
 	ops?: string[];
-	after_latex?: string;
+	after_latex?: string | null;
+	detail?: V2StepDetail[];
+	answer?: boolean;
+	hidden?: boolean;
 };
 
 export type V2Echo = { latex?: string; operation_ja?: string };
@@ -34,6 +40,7 @@ export type V2CheckQuestion = {
 	id?: string;
 	text_md?: string;
 	answer_format?: V2AnswerFormat;
+	title?: string; // 欄の見出し（無ければ「確認問題」。手順の「一緒に一手」は「やってみよう」）
 };
 
 export type V2Ref = { label: string; uid: string };
@@ -259,17 +266,33 @@ export function stripFigTokens(md: string | null | undefined): string {
 const STEPS_MARK_RE = /<!--\s*steps\s*-->|\{\{steps\}\}/;
 // 回答の本文を出どころごとに分ける（チューターが付ける見出しで切る）。見出しの行そのものは画面が付ける札に置き換える。
 //   text：AI の説明 / figure：システムが描いた図 / calc：システムの計算 / book：教科書の原文
+//   bookExample：教科書の例（原文のまま） / calcExample：システムが計算した例
+//   bookExampleSource：説明の中で使った教科書の例の原文（確かめ用。教科書の原文と同じく閉じて出す。2026-12-18）
+//   calcExampleSteps：説明の中でたどったシステムの計算の例の手順（確かめ用に閉じて出す。2026-12-18）
 // 全部が同じ見た目でつながり、どこからが教科書か分からなかった（2026-12-13 の LMS の画面の確認）
+// 例は説明のすぐ後に開いたまま出す（2026-12-17 の実験：定義・やり方に言葉だけで答え、具体的な例を聞き直させた）
 export type AnswerSection = {
-	kind: "text" | "figure" | "calc" | "book";
+	kind:
+		| "text"
+		| "figure"
+		| "calc"
+		| "book"
+		| "bookExample"
+		| "bookExampleSource"
+		| "calcExample"
+		| "calcExampleSteps";
 	md: string;
 };
 const SECTION_HEAD_RE =
-	/^\*\*(✓ システムが計算して確かめた結果|システムが描いた図|教科書の該当箇所)\*\*[ \t]*$/gm;
+	/^\*\*(✓ システムが計算して確かめた結果|システムが描いた図|教科書の該当箇所|教科書の例の原文|教科書の例|計算の例の手順|計算の例)\*\*[ \t]*$/gm;
 const SECTION_KIND: Record<string, AnswerSection["kind"]> = {
 	"✓ システムが計算して確かめた結果": "calc",
 	システムが描いた図: "figure",
 	教科書の該当箇所: "book",
+	教科書の例: "bookExample",
+	教科書の例の原文: "bookExampleSource",
+	計算の例: "calcExample",
+	計算の例の手順: "calcExampleSteps",
 };
 export function splitAnswerSections(
 	md: string | null | undefined,
@@ -295,6 +318,12 @@ export function bookSummary(md: string): { first: string; more: number } {
 		(m) => m[1],
 	);
 	return { first: places[0] ?? "", more: Math.max(0, places.length - 1) };
+}
+
+// 教科書の例の原文の段を閉じているときの見出し：例の場所（先頭の太字「2.2「…」 例題2.2」）
+export function bookExamplePlace(md: string): string {
+	const m = /^>?\s*\*\*([^*\n]+)\*\*/m.exec(md);
+	return m ? m[1].trim() : "";
 }
 
 export function splitAtStepsMark(md: string | null | undefined): {

@@ -24,8 +24,11 @@ from . import strict_answer as SA
 from . import thinkcall as TC
 
 CONSENT_OPTIONS = [{"id": "outside_yes", "label": "答えてほしい"}, {"id": "outside_no", "label": "答えなくていい"}]
-MSG_CONSENT = "教科書を探しましたが、この質問の答えは見つかりませんでした。教科書の範囲外の内容を、AI の知識で答えてもよいですか？"
-MSG_CONSENT_PART = "その部分を AI の知識で答えてもよいですか？"
+# 教科書の範囲外は AI（モデル）の知識で答える。教科書で確かめていないので、間違えることがあると最初に言う（2026-12-18 開発者の方針：
+# 誤りの文を 1 つずつ見つけて直す対策は終わりがない。範囲外の答えの正しさはモデルしだいで、モデルを変えれば変わる）
+MSG_CONSENT = ("教科書を探しましたが、この質問の答えは見つかりませんでした。AI の知識で答えることはできますが、"
+               "教科書で確かめていないので、間違っていることがあります。それでも答えてよいですか？")
+MSG_CONSENT_PART = "その部分は AI の知識で答えられますが、教科書で確かめていないので、間違っていることがあります。答えてよいですか？"
 MSG_MISSING = "この質問の一部（{qs}）は、教科書の該当箇所が見つかりませんでした。"
 MSG_NO = "教科書に無い内容なので、ここでは答えません。近い教科書の箇所を見るか、先生に質問してください。"
 LABEL_OUTSIDE = "**教科書の範囲外・AIの知識による回答**"
@@ -43,6 +46,11 @@ def why_enabled() -> bool:
     hv_qa3・g1qa_known_v4 の残りの重大は、正しい箇所を引用しながら、教科書が書いていない理由をモデルが作ったもの
     （i172_r1：証明の手順はあるが「なぜ直接入れ替えないか」は書かれていない。i275_r2：最後のまとめの文に新しい原因を足した）。"""
     return os.environ.get("TUTOR_QA_WHY", "").strip() == "1"
+
+
+def example_enabled() -> bool:
+    """説明のあとに、計算エンジンで作った小さな数の例（手順つき）を付けるか（TUTOR_QA_EXAMPLE、既定は付ける。0 で止める）。"""
+    return os.environ.get("TUTOR_QA_EXAMPLE", "1").strip() != "0"
 
 
 def effort() -> str:
@@ -191,13 +199,22 @@ COMPOSE_SYSTEM = """あなたは、工学系 1 年生に線形代数を教える
   拠った文の番号を挙げられるときだけ書く。教科書の内容を述べる文（「教科書の定義では〜」「教科書では〜と述べられています」）は、
   拠った文の番号を attrib に挙げる。定理の番号を挙げて「定理3.8 より〜」と書くのはよい。
 - 計算結果は「下の計算」と触れ、数を書き写さない。
+- 小問の答えにある具体的な数・式・解が、教科書の例や例題のもの（学生の問題とは別の数）なら、学生の問題の答えや解のように書かない。
+  学生の問題の具体的な数・解と、学生が出した数・解の正誤は、計算結果にあるものだけで言う。計算結果が無いときは、それらは書かず、やり方を説明する
+  （考え方・用語の正誤は、これまでどおり小問の答えから言ってよい）。
 - 最初の文で学生の問いに答える。学生の考えの正誤は、小問の答えか、計算結果の「学生の答えの確かめ」に書かれているときだけ言う。
 - 計算結果に「学生の答えの確かめ」で「不完全」とあれば、「はい」「正しい」「合っています」で始めず、最初の文で
   「解の 1 つではありますが、それだけでは答えになっていません（答えは一般解です）」のように言う。一般解を書くかどうかを、問題しだい・任意のようには書かない。
 - 計算結果に「学生の今の位置」があれば、学生の次の一手として、そこに書かれた操作を、どの行に何をするかまで書く
   （「3 行目から 1 行目を引く」）。「まだしていなければ」と条件があれば、条件をつけて書き、学生がもうしたと書いている操作は次の一手にしない。
   同じ段の操作が残っているのに、それより先の段（次の列・対角成分を 1 にするなど）を次の一手として案内しない。
-- です・ます調。見出し・箇条書きの記号は使わない（段落だけ）。数式は $…$。300〜600 字。教科書の文の番号（V0001-2 など）は書かない。"""
+- 書き方：最初の段落は 1〜2 文で、問いへの答えだけを書く。そのあとは、話の区切りごとに段落を分け（空行を入れる）、1 段落は 2〜3 文まで。
+  1 文に条件や言い換えを詰め込まず、1 文で 1 つのことを言う。教科書の言い回しを並べ直すのではなく、1 年生に話すやさしい言葉にする
+  （用語は教科書のまま）。手順は「まず〜。次に〜。」のように順に書く。
+  短くするときも、条件（〜のとき・〜ならば）・否定・「すべて」「ある」のような量の言葉は削らず、結論と同じ文に残す。字数は目安。
+  式をことばに言い換えるときも、どの成分・項がどの位置に来るか、符号、順番、向き（何と何を入れ替えるか）は、小問の答えと計算結果の式のとおりに書く。
+  式と合っているか確かめられない言い換えは書かない。
+- です・ます調。見出し・箇条書きの記号は使わない（段落だけ）。数式は $…$。200〜450 字。教科書の文の番号（V0001-2 など）は書かない。"""
 
 
 def neighbours(cites: list[str], sents: list[tuple[str, str, dict]], k: int = 2) -> list[tuple[str, str]]:
@@ -217,8 +234,31 @@ def neighbours(cites: list[str], sents: list[tuple[str, str, dict]], k: int = 2)
     return sorted(out.items(), key=lambda x: pos[x[0]])
 
 
+# 直前の説明への注文（turn._answer_redo）で書き直すときの指示。材料（小問の答え・教科書の文）は前の説明と同じで、出し方だけを変える
+COMPOSE_STYLE = {
+    "simpler": ("\n- これは書き直しです。学生は前の説明が分かりにくかった。同じ小問の答えだけを使い、もっとやさしく書き直す。"
+                "1 文を短くし、手順は「まず〜。次に〜。」と 1 段ずつ書く。用語は教科書のまま使い、初めて使うところで一言で言い換える。"
+                "新しい内容（理由・条件・方法・数値の例）は足さない。最初の段落は前の説明の要点を 1 文で。150〜400 字。"),
+    "again": ("\n- これは書き直しです。同じ小問の答えだけを使い、前とは別の言い方・別の順番で説明し直す。"
+              "新しい内容（理由・条件・方法・数値の例）は足さない。200〜450 字。"),
+    # ヒントの進め方の学生が、自分の問題で「どうやって解くの？」と聞いた（turn の method_hold）：答えは預けてボタンで出す
+    "hint": ("\n- この学生には、自分で解けるように、この問題の答えをまだ見せていない。学生の問題の数を式や公式に代入した結果・途中の値・"
+             "答え（行列・解・値）は書かない。やり方と、学生が最初に何を計算すればよいかだけを書く"
+             "（「a = 2、b = 1、c = 5、d = 3 を公式に当てはめて計算してみてください」はよい）。"),
+    # 自分の答え・式・はい／いいえを確かめた（turn の hold_kind "check"）：正誤と違う所と次の一手だけ。正しい答えはボタンで出す
+    "check": ("\n- この学生には、自分で解けるように、この問題の答えをまだ見せていない。学生が確かめたいことに、合っているか・違うかを"
+              "はっきり書く。違うなら、どこが違うか（何行何列の成分・どの段・どの条件）と、次に見直す一手だけを書く。"
+              "正しい答え（行列・解・値）や、学生の数を代入した途中の値は書かない。"),
+    # 途中まで解いて次の一手を聞いた（turn の hold_kind "next_step"）
+    "next": ("\n- この学生は途中まで解いて、次の一手を聞いている。材料にある次の操作だけを書く。その操作をした結果の行・途中の値・"
+             "答えは書かない。"),
+    "detail": ("\n- これは書き直しです。同じ小問の答えだけを使い、前より詳しく書く。小問の答えにある条件・手順のつながりを省かずに書く。"
+               "小問の答えに無い内容（理由・条件・方法・数値の例）は足さない。300〜600 字。"),
+}
+
+
 def compose(llm, question: str, answers: list[dict], facts: str, eff: str | None = None,
-            sents: list[tuple[str, str, dict]] | None = None) -> str:
+            sents: list[tuple[str, str, dict]] | None = None, style: str | None = None) -> str:
     """説明（と、含意・教科書の帰属の文の一覧：IMPL_MARK のあと。split_impl で分ける）。小問の答えには拠った教科書の文の番号を添え、
     拠った文の前後の文も渡す（但し書きに反することを書かないように）。"""
     why = why_enabled()
@@ -230,7 +270,8 @@ def compose(llm, question: str, answers: list[dict], facts: str, eff: str | None
     near_md = ("\n\n拠った教科書の文と、その前後の文（但し書き・条件に反することを書かない。ここから新しい内容は足さない）:\n"
                + "\n".join(f"[{sid}] {s}" for sid, s in near)) if near else ""
     user = f"学生の質問: {question}\n\n小問の答え:\n{lst}{near_md}\n\nシステムの計算結果:\n{facts.strip() or '（なし）'}"
-    system = COMPOSE_SYSTEM + (COMPOSE_WHY_NOTE if why else "") + COMPOSE_IMPL_NOTE + (COMPOSE_CAUSAL_NOTE if why else "")
+    system = (COMPOSE_SYSTEM + COMPOSE_STYLE.get(style or "", "") + (COMPOSE_WHY_NOTE if why else "") + COMPOSE_IMPL_NOTE
+              + (COMPOSE_CAUSAL_NOTE if why else ""))
     return (TC.text(llm, "qa_compose", system, user, effort=eff or effort(), max_tokens=12000, temperature=0.2) or "").strip()
 
 
@@ -680,6 +721,97 @@ _HEDGE_STUDENT = re.compile(r"かどうか|確かめ|送って|ならば|なら[
 MSG_ASK_DATA = "あなたの問題の式（または行列）と、出した値を送ってもらえれば、その数で確かめます。"
 
 
+def check_example_values(text: str, allowed_src: str) -> tuple[str, list[str]]:
+    """出どころ（allowed_src）に無い数・数の行列を書いた文と別行の数式を消す。例の数の写し間違い・自分で計算した途中の数
+    （計算を誤れば、その数は原文に無い）を残さない。0 と 1 は数えない。"""
+    from . import worked_example as WE
+
+    keys = WE.matrix_keys(allowed_src)
+    nums = numbers(allowed_src) | {"0", "1"}
+
+    def bad(seg: str) -> bool:
+        return bool(WE.numeric_structures(seg, keys) or (numbers(seg) - nums))
+
+    removed: list[str] = []
+    paras = []
+    for para in (text or "").split("\n\n"):
+        lines = []
+        for ln in para.split("\n"):
+            st = ln.strip()
+            if st.startswith("$$"):
+                if bad(st):
+                    removed.append(st[:80])
+                    continue
+                lines.append(ln)
+                continue
+            kept = [p for p in re.split(r"(?<=[。！？])", ln) if p]
+            ok = [p for p in kept if not (p.strip() and bad(p))]
+            removed += [p.strip()[:80] for p in kept if p not in ok]
+            if "".join(ok).strip() or not st:
+                lines.append("".join(ok))
+        if "\n".join(lines).strip():
+            paras.append("\n".join(lines))
+    if not removed:
+        return text, []
+    return re.sub(r"\n{3,}", "\n\n", "\n\n".join(paras)).strip(), removed
+
+
+# ---------------------------------------------------------------------------
+# 教科書の例をたどる段（2026-12-18 利用者：例が説明の下に別に出て、説明とつながっていない。説明だけ読めば分かるようにしてほしい）。
+# 説明に織り込ませる指示は、モデルが「教科書の例では」と示さずに例の途中を一般の手順のように書いた（4 問中 3 問）。そこで別の呼び出しで
+# 「説明の手順が例のどこに当たるか」だけを書かせ、見出しはコードが付ける。数・行列は例の原文と質問にあるものだけを残す
+# ---------------------------------------------------------------------------
+
+WALK_HEAD = "**教科書の例で見ると**"
+WALK_HEAD_CALC = "**システムが計算した例で見ると**（教科書にない数の例。数はシステムが計算して確かめた）"
+WALK_KIND = {"textbook": ("教科書の例", "教科書の例で見ると"), "calc": ("例（システムが計算した、教科書にない数の例）", "システムが計算した例で見ると")}
+WALK_SYSTEM = """あなたは、工学系 1 年生に線形代数を教えるチューターです。学生への説明（下の「小問の答え」）で述べた定義・手順が、
+下の「{kind}」のどこに当たるかを、例をたどって説明します。この文は説明のすぐあとに「{head}」という見出しの下に置かれます。
+- 1 行目には「判定：合う」か「判定：合わない」だけを書く。この例が、説明の定義・手順を実際に示す例になっていれば「合う」。
+  説明の手順が例に出てこない、例が別のことを求めている、例が自明（単位行列・対角行列などで手順が見えない）、例の結果が説明と逆
+  （説明は BA なのに例は AB を計算しているなど）なら「合わない」。「合わない」ならそこで終える。
+- 「合う」なら、2 行目から本文を書く。
+- 最初の文で、例が何をする問題か（例の行列・連立方程式・求めるもの）を書く。
+- 次に、小問の答えの手順に沿って、例の操作・途中の行列・結果を「まず〜。次に〜。」と 2〜4 段たどり、最後に例の答え（結果）を書く。
+  どの段が、説明のどの手順に当たるかが分かるように書く。
+- 数・行列・式・操作の書き方（「2行+1行×(-3)」など）は、例の原文にあるものを書き写す。自分で計算した数、原文に無い行列・式は書かない。
+- 小問の答えにも例にも無い主張（定理・条件・理由）を足さない。教科書の文の番号は書かない。
+- 例を学生の問題のように書かない（「この例では」と書く）。「小問」という言葉は使わず、説明のことは「上の説明」と書く。
+  行列に名前（A・B など）を使うなら、最初の文で例の行列に名前を付ける（例の原文の名前のまま）。
+- です・ます調。見出し・箇条書きの記号は使わない。数式は $…$。150〜400 字。"""
+WALK_MIN_SENTENCES = 2
+
+
+_FITS = re.compile(r"^\s*\**\s*判定\s*[:：]\s*(合う|合わない)\s*\**\s*$", re.M)
+
+
+def walk_example(llm, question: str, answers: list[dict], example_src: str, eff: str | None = None,
+                 kind: str = "textbook") -> tuple[bool, str]:
+    """例をたどる段。(例が説明に合うか, 本文（見出しなし）)。kind は textbook（教科書の例の原文）か calc（システムが計算した例の手順）。
+    判定の行が無い・読めないときは合わないとする（合わない例を説明に入れない側に倒す）。"""
+    name, head = WALK_KIND.get(kind, WALK_KIND["textbook"])
+    lst = "\n".join(f"- 小問：{a['q']}\n  答え：{a['answer']}" for a in answers if not a.get("silent")) or "（なし）"
+    user = f"学生の質問: {question}\n\n小問の答え:\n{lst}\n\n{name}:\n{example_src.strip()}"
+    raw = (TC.text(llm, "qa_example_walk", WALK_SYSTEM.format(kind=name, head=head), user, effort=eff or effort(), max_tokens=6000,
+                   temperature=0.2) or "").strip()
+    m = _FITS.search(raw)
+    if not m or m.group(1) != "合う":
+        return False, ""
+    return True, raw[m.end():].strip()
+
+
+def check_walk(text: str, example_src: str, question: str) -> tuple[str, list[str]]:
+    """例をたどる段の確かめ：数・行列は例の原文と質問にあるものだけ。半分以上消えたり 2 文に満たなければ、段ごと使わない。"""
+    text = strip_sentence_ids(text or "")
+    if not text.strip():
+        return "", []
+    kept_text, removed = check_example_values(text, example_src + "\n" + question)
+    n_kept = len([p for p in re.split(r"(?<=[。！？])", kept_text) if p.strip()])
+    if n_kept < WALK_MIN_SENTENCES or len(removed) * 2 > n_kept + len(removed):
+        return "", removed + ["（段ごと使わない）"]
+    return kept_text, removed
+
+
 def check_values(text: str, allowed_src: str, question: str = "") -> tuple[str, list[str]]:
     """学生の問題を指す文が、質問・会話・計算結果のどこにも無い値を使っていれば消す（教科書は値の出どころにしない：
     教科書の例の値を学生の問題の値として書いた誤り。i285 は、説明の塊に埋め込まれた例の値を「この問題の答えは楕円」と書いた）。
@@ -761,6 +893,73 @@ _NEG_ATTRIB = re.compile(r"書かれていな|書かれていませ|述べてい
 def _sentence_split(text: str):
     for ln in (text or "").split("\n"):
         yield ln, [p for p in re.split(r"(?<=[。！？])", ln) if p.strip()]
+
+
+# ---------------------------------------------------------------------------
+# 説明の改行（見やすさ）。文は変えず、改行の位置だけを変える
+# ---------------------------------------------------------------------------
+
+_INLINE_MATH = re.compile(r"(?<![\\$])\$(?!\$)([^$\n]+?)(?<!\\)\$(?!\$)")
+_DISPLAY_OR_INLINE = re.compile(r"\$\$[^$]+?\$\$|(?<![\\$])\$(?!\$)[^$\n]+?(?<!\\)\$(?!\$)")
+LONG_INLINE = 45  # これより長い文中の数式は、行を分けて出す
+_STEP_HEAD = re.compile(r"^(?:まず|次に|続いて|その後|最後に|[①-⑩]|[(（][1-9１-９][)）])")
+_SENT_END = re.compile(r"(?<=[。！？])")
+
+
+def _display_long(para: str) -> str:
+    """文中の長い数式（行列・分数を含むもの、LONG_INLINE 字より長いもの）を、行を分けた表示の数式にする。
+    同じ段落のまま（空行は入れない）なので、前後の文はつながったまま読める。"""
+    def repl(m: re.Match) -> str:
+        x = m.group(1).strip()
+        if "\\begin{" in x or len(x) > LONG_INLINE:
+            return f"\n$${x}$$\n"
+        return m.group(0)
+    out = _INLINE_MATH.sub(repl, para)
+    return re.sub(r"[ \t]*\n[ \t]*", "\n", out).strip("\n")
+
+
+def _sentences(para: str) -> list[str]:
+    """段落を文に分ける（数式の中の「。」では切らない）。"""
+    keep: list[str] = []
+
+    def hide(m: re.Match) -> str:
+        keep.append(m.group(0))
+        return f"\x00{len(keep) - 1}\x00"
+
+    hidden = _DISPLAY_OR_INLINE.sub(hide, para)
+    parts = [x for x in _SENT_END.split(hidden) if x.strip()]
+    return [re.sub(r"\x00(\d+)\x00", lambda m: keep[int(m.group(1))], x) for x in parts]
+
+
+def _split_steps(para: str) -> list[str]:
+    """「まず〜。次に〜。最後に〜。」のように手順を 1 段落に続けて書いたものは、手順ごとに段落を分ける（手順の文が 2 つ以上のときだけ）。"""
+    sents = _sentences(para)
+    if sum(1 for x in sents if _STEP_HEAD.match(x.strip())) < 2:
+        return [para]
+    out: list[str] = []
+    for x in sents:
+        if out and _STEP_HEAD.match(x.strip()):
+            out.append(x.strip())
+        elif out:
+            out[-1] += x
+        else:
+            out.append(x.strip())
+    return [x.strip() for x in out if x.strip()]
+
+
+def layout(md: str) -> str:
+    """モデルが書いた説明の改行を整える：長い数式は行を分け、手順は手順ごとに段落を分ける。見出し・引用・表示の数式の段落、
+    コードが付けた段は触らない。文の中身は変えない。"""
+    if not md or not md.strip():
+        return md
+    out: list[str] = []
+    for para in re.split(r"\n[ \t]*\n", md.strip()):
+        p = para.strip()
+        if not p or p.startswith(("**", ">", "$$", "|", "[[fig:", "<!--", "- ", "* ")) or re.match(r"^\d+[.)] ", p):
+            out.append(p)
+            continue
+        out += [_display_long(x) for x in _split_steps(p)]
+    return "\n\n".join(x for x in out if x)
 
 
 def drop_calc_refs(text: str) -> tuple[str, list[str]]:

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+	bookExamplePlace,
 	bookMd,
 	bookSummary,
 	choiceLabel,
@@ -18,8 +19,8 @@ import {
 	nextMatrixName,
 	normalizeCell,
 	parseMatrixPaste,
-	pickMatrixName,
 	pickAuxFig,
+	pickMatrixName,
 	protectMath,
 	refAsCitation,
 	refsNotCited,
@@ -386,4 +387,40 @@ test("pickMatrixName: 新しく打った大文字 1 文字を名前にする", (
 	assert.equal(pickMatrixName("AA", "A"), "A");
 	assert.equal(pickMatrixName("1", "A"), "");
 	assert.equal(pickMatrixName("", "A"), "");
+});
+
+test("splitAnswerSections: 教科書の例・計算の例は別の段（見出しだけの行のとき）", () => {
+	const md =
+		"説明の文。\n\n**教科書の例**\n\n> **2.1 例1**\n>\n> 例の文。\n\n**計算の例**\n\n$$A$$\n\n**教科書の該当箇所**\n\n> 原文";
+	assert.deepEqual(
+		splitAnswerSections(md).map((s) => s.kind),
+		["text", "bookExample", "calcExample", "book"],
+	);
+	// 前の流れの見出し（後ろに注記が付く）は説明の続きのまま
+	assert.deepEqual(
+		splitAnswerSections(
+			"説明。\n\n**計算の例**（数はシステムが計算）\n\n$$A$$",
+		).map((s) => s.kind),
+		["text"],
+	);
+});
+
+test("splitAnswerSections: 説明で使った教科書の例の原文は別の種類（閉じて出す）", () => {
+	const md =
+		"説明の文。教科書の例では…。\n\n**教科書の例の原文**\n\n> **2.2「節」 例題2.2**\n>\n> 例の文。\n\n**教科書の該当箇所**\n\n> 原文";
+	const secs = splitAnswerSections(md);
+	assert.deepEqual(
+		secs.map((s) => s.kind),
+		["text", "bookExampleSource", "book"],
+	);
+	assert.equal(bookExamplePlace(secs[1].md), "2.2「節」 例題2.2");
+});
+
+test("splitAnswerSections: 計算の例の手順は別の種類（閉じて出す）", () => {
+	const md =
+		"説明。\n\n**システムが計算した例で見ると**（教科書にない数の例）\n\nこの例では…\n\n**計算の例の手順**\n\n$$A$$";
+	assert.deepEqual(
+		splitAnswerSections(md).map((s) => s.kind),
+		["text", "calcExampleSteps"],
+	);
 });

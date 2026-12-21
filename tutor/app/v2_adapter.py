@@ -63,7 +63,7 @@ def restore(state_json: Any, *, continue_conversation: bool) -> dict:
     st = dict(state_json.get("v2") or {})
     if continue_conversation:
         return st
-    keep = {k: st[k] for k in ("gaps", "level_signal") if k in st}
+    keep = {k: st[k] for k in ("gaps", "level_signal", "reveal_pref") if k in st}  # reveal_pref：答えの前の確認で選んだ進め方
     return keep
 
 

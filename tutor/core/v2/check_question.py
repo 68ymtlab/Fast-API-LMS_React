@@ -526,12 +526,21 @@ def looks_like_answer(cq: dict, text: str) -> bool:
         return False
     if re.search(r"[?？]|何|なに|どう|なぜ|教えて|とは|求め方|やり方|方法|意味|わから|分から|知りたい", t):
         return False
+    # 「A = …, B = … のとき AB を求めて」：頼む言い方・条件の「のとき」は新しい問題（行列の = を答えの = と読み、確認問題の
+    # 答えとして「値が違います」と採点した：2026-12-21 の画面の確認）
+    if re.search(r"求めて|求めよ|求めなさい|計算して|計算せよ|計算しなさい|出して|のとき|ときの", t):
+        return False
     from calc.parse_text import detect_operations
 
     if cq["gold"]["type"] == "yesno" and _yesno_leading(t) is not None:
         return True  # 「はい、det B が 0 でないので」：文の頭で答えている
     has_answer = re.search(r"[=＝]\s*[-−]?\s*[\d√(（\[]", t)  # 「det B = -1」は答え
     if detect_operations(t) and not has_answer:  # 「4x4の行列式」のように操作の名前がある文は新しい質問
+        return False
+    if (detect_operations(t) and re.search(r"(?<![A-Za-z])[A-Z]\s*[=＝]\s*\[\s*\[", t)
+            and re.search(r"(?:は|を|って|の)\s*[、。…!！]*\s*$", t) and not re.search(r"になり|になっ|でした|です|出た|求まっ|答え", t)):
+        # 「A = [[…]]、の逆行列は」の形：名前を付けた行列と操作の名前は、新しい問題（2026-12-17 の実験の流し直しで、
+        # 確かめの問題の答えとして採点し「値の個数が違います」と返した）
         return False
     if cq["gold"]["type"] == "yesno":
         # はい／いいえは、文の頭で答えているか、ごく短いときだけ答えとみなす

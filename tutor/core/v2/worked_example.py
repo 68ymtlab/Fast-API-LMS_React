@@ -55,6 +55,7 @@ PLAN_SYSTEM = """あなたは、線形代数の質問への説明に「数値の
   定義だけで足りる質問、一覧に無い計算が要る質問は false。
 - 例は、その考え方の要点が見える小さな例にする。成分は -9〜9 の整数、行列は 2×2 か 3×3（ベクトルは3次元まで）。
   例：ランクの例なら、ランクが行数より小さくなる行列。
+  やり方・手順を説明する例は、手順が何段か見える大きさにする（余因子展開・掃き出し法・逆行列の行基本変形は 3×3 か、手順が 2 段以上ある 2×2）。
 - すでに答えの形になっている行列（対角行列、三角行列、ジョルダン標準形そのもの、単位行列）は例に選ばない。
 - 入力は一覧の「入力」の決まりどおりに書く。成分は文字列で書く（例 "2"）。"""
 
@@ -117,17 +118,142 @@ DEFAULT_EXAMPLES = {
     "diagonalize": [["1", "1"], ["4", "1"]],      # 教科書の例題4.1・4.3 と同じ行列
     "eigen": [["1", "1"], ["4", "1"]],
     "lu": [["2", "1", "1"], ["4", "3", "3"], ["8", "7", "9"]],
+    "rref": [["1", "2", "1"], ["2", "5", "3"], ["1", "3", "4"]],  # RANGE_DEFAULTS と同じ（列を飛ばさない）
 }
 # 行列式の例は、符号ごとに形の見やすい行列（列の向きが十分ちがう）
 DEFAULT_DET = {1: [["2", "1"], ["1", "2"]], -1: [["1", "2"], ["2", "1"]]}
+# 選んだ操作は使えるが、数が大きすぎる（MAX_ENTRY を超える）・ベクトルの形が悪いときに使う、操作ごとの定番の入力。
+# 2026-12-17 の再現：掃き出し法の続きの質問で、選んだ 3 次の行列に 10 が入っていて例が出なかった。上限を広げても同じことが
+# 起き、選び直させると数秒遅くなる（Codex の意見）。数はすべて手で作った小さな整数（解が 1 つ・逆行列がある）
+RANGE_DEFAULTS = {
+    "rref": {"A": DEFAULT_EXAMPLES["rref"]},
+    "solve": {"Ab": [["2", "1", "5"], ["1", "3", "5"]]},
+    "inverse": {"A": [["2", "1"], ["1", "1"]]},
+    "det": {"A": DEFAULT_DET[1]},
+}
+
+
+# 「別の例で」「教科書以外の例で」と頼まれたときに使う、操作ごとの例の候補（まだ見せていないものを前から使う）。
+# 数はすべて手で作った小さな整数（教科書の例の数ではない）。どれも計算エンジンで解き、特別な場合・手順の無いものは使わない
+ALT_EXAMPLES = {
+    "inverse": [{"A": [["2", "1"], ["1", "1"]]}, {"A": [["3", "1"], ["5", "2"]]}, {"A": [["3", "2"], ["1", "1"]]},
+                {"A": [["2", "3"], ["1", "2"]]}],
+    "det": [{"A": [["3", "1"], ["2", "4"]]}, {"A": [["1", "2", "0"], ["0", "1", "3"], ["2", "0", "1"]]}],
+    "solve": [{"Ab": [["2", "1", "5"], ["1", "3", "5"]]}, {"Ab": [["1", "1", "3"], ["2", "-1", "0"]]},
+              {"Ab": [["1", "2", "5"], ["3", "1", "5"]]},
+              {"Ab": [["1", "1", "1", "2"], ["2", "1", "3", "5"], ["3", "2", "4", "8"]]},    # 解なし（3 行目 = 1 行目 + 2 行目、右辺だけ違う）
+              {"Ab": [["1", "1", "1", "2"], ["2", "1", "3", "5"], ["3", "2", "4", "7"]]}],   # 解が無数
+    "rref": [{"A": DEFAULT_EXAMPLES["rref"]}, {"A": [["1", "1", "2"], ["2", "3", "5"], ["1", "2", "4"]]}],
+    # 階数：0 になる行が出る例（行の数と階数が違う）。学生の行列を例に使えないときの代わり（2026-12-18 の会話 h4：候補が無く例が出なかった）
+    "rank": [{"A": [["1", "1", "2", "1"], ["2", "3", "5", "4"], ["1", "2", "3", "3"]]},    # 階数 2
+             {"A": [["1", "2", "0", "1"], ["2", "5", "1", "3"], ["1", "3", "2", "2"]]},    # 階数 3
+             {"A": [["1", "2", "3"], ["2", "5", "7"], ["1", "3", "4"]]}],                  # 階数 2
+    # 固有値・対角化・積：前は教科書の例の行列（例題の [[1,1],[4,1]]、積の例の [[1,2],[3,4]] など）が入っていて、「教科書にない数の例」
+    # と書いて教科書の行列を出した（2026-12-19 Opus のレビュー）。教科書の行列に無いことを確かめた数に替えた
+    "eigen": [{"A": [["5", "-2"], ["1", "2"]]}, {"A": [["4", "1"], ["2", "3"]]}, {"A": [["6", "-1"], ["2", "3"]]}],
+    "diagonalize": [{"A": [["5", "-2"], ["1", "2"]]}, {"A": [["4", "1"], ["2", "3"]]}, {"A": [["6", "-1"], ["2", "3"]]}],
+    "product": [{"A": [["2", "-1"], ["1", "3"]], "B": [["4", "1"], ["-2", "1"]]},
+                {"A": [["2", "0"], ["1", "3"]], "B": [["3", "1"], ["0", "2"]]}],
+}
+
+
+def _shape(matrices: dict) -> tuple | None:
+    M = next(iter((matrices or {}).values()), None)
+    return (len(M), len(M[0])) if M and isinstance(M, list) and isinstance(M[0], list) else None
+
+
+def example_key(op: str, matrices: dict, vectors: dict | None = None) -> str:
+    """同じ会話で見せた例を覚えておく鍵（shown_figs に入れる）。"""
+    return f"ex|{op}|{sorted((matrices or {}).items())}|{sorted((vectors or {}).items())}"
+
+
+def _in_text(M: list, text: str) -> bool:
+    """行列の成分の並び（行ごとに続けて読んだ数の列）が、文の中の数の並びにそのまま出てくるか（書き方 [[..]]・(a b / c d) によらない）。"""
+    # 成分も文と同じく数ごとに区切る（分数の成分 1/2 は文の中では 1 と 2 に分かれる）
+    seq = [n for r in M for x in (r if isinstance(r, list) else [r]) for n in re.findall(r"-?\d+", str(x).replace("−", "-"))]
+    nums = re.findall(r"-?\d+", (text or "").replace("−", "-"))
+    return len(seq) >= 2 and any(nums[i:i + len(seq)] == seq for i in range(len(nums) - len(seq) + 1))
+
+
+def variant(ctx, op: str, avoid: set | frozenset = frozenset(), first: dict | None = None, not_in: str = "",
+            prefer: str = "none", avoid_answers: tuple = ()) -> dict | None:
+    """この会話でまだ見せていない入力で、op の計算の例を作る（数はすべて計算エンジン）。first（前に決めた入力）を先に試す。
+    not_in（学生の問題の文）に出てくる行列は使わない。連立方程式は prefer（no_solution・infinite_solutions）の例を先に使う。
+    答えが avoid_answers（伏せている学生の問題の答え）と同じ例は使わない。使える候補が無ければ None。"""
+    from . import exercise_hint as EH
+
+    if op not in available_ops():
+        return None
+    alts = [{"matrices": m, "vectors": {}} for m in ALT_EXAMPLES.get(op, [])]
+    if op in DEFAULT_EXAMPLES and op not in ("eigen", "diagonalize"):  # この 2 つの定番は教科書の例題の行列
+        alts.append({"matrices": {"A": DEFAULT_EXAMPLES[op]}, "vectors": {}})
+    if first:  # 前の例と同じ大きさの行列を先に（3 次の余因子展開の話に 2 次の例を出すと、展開の手順が出ない）
+        size = _shape((first.get("matrices") or {}))
+        alts.sort(key=lambda c: _shape(c["matrices"]) != size)
+    cands = ([first] if first else []) + alts
+    seen: set = set()
+    ok: list[dict] = []
+    for c in cands:
+        mats, vecs = c.get("matrices") or {}, c.get("vectors") or {}
+        key = example_key(op, mats, vecs)
+        if key in avoid or key in seen or any(_in_text(M, not_in) for M in mats.values()):
+            continue
+        seen.add(key)
+        try:
+            p = ExtractedProblem(operation=op, matrices=mats, vectors=vecs, source_text_span="worked_example_variant")
+        except Exception:  # noqa: BLE001
+            continue
+        try:  # 文字・分数の成分は trivial_reason が読めない：その候補を飛ばす（Opus のレビュー：例が 1 つも出なかった）
+            if trivial_reason(p) or EH.match(p):
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        try:
+            res = ctx.deps.compute(p)
+        except Exception:  # noqa: BLE001 - 解けない候補は飛ばす
+            continue
+        special_ok = op == "solve" and res.special_case in ("no_solution", "infinite_solutions")
+        if (res.special_case != "none" and not special_ok) or not res.steps:
+            continue
+        if avoid_answers and answer_key(res.answer) in {answer_key(a) for a in avoid_answers}:
+            # 伏せている答えと同じ答えの例は使わない（前は後に回すだけで、残りの候補がそれだけだと、例の答えから学生の
+            # 答えが読めた：会話 h4、2026-12-19 Opus のレビュー：解 x=1, y=2 の例）
+            continue
+        ok.append({"problem": p, "result": res})
+    if not ok:
+        return None
+    # 連立方程式の解なし・無数の例は、説明がその場合のときだけ先に使う（ふつうは解が 1 つの例を先に）
+    ok.sort(key=lambda e: e["result"].special_case != prefer)
+    return ok[0]
+
+
+def answer_key(answer: str) -> str:
+    """答えの文字列を、行列の名前によらず比べられる形にする（「rank B = 2」と例の「rank A = 2」を同じにする：Opus の再レビュー
+    2026-12-21。例の行列はいつも A だが、学生の行列の名前はいろいろ）。大文字はすべて（添え字・ダッシュも）A にする：積の PQ と
+    例の AB も同じにする。違う答えを同じとみなしても、例を 1 つ飛ばすだけ（見せてはいけない答えは見せない）。"""
+    return re.sub(r"\s+", "", re.sub(r"[A-Z](?:_?\{?\d+\}?|[ʹ′'])?", "A", str(answer or "")))
 
 
 def trivial_reason(p: ExtractedProblem) -> str | None:
     """すでに答えの形になっている行列（例として意味が薄い）なら、その理由。"""
     A = p.matrices.get("A")
+    if p.operation == "rref" and A:
+        # 掃き出しの例で、途中で列を飛ばす（階数が行・列の少ないほうより小さい）行列は、説明の「(k, k) 成分を 1 にして
+        # その列の他を 0 にする」と形が合わない（2026-12-17 の再現：(2,2) 成分が 0 になり 3 列目へ飛ぶ例が付いた）
+        import sympy as sp
+
+        M = sp.Matrix([[sp.Integer(int(x)) for x in r] for r in A])
+        pivots = M.rref()[1]
+        if pivots != tuple(range(min(M.shape))):  # 横長の行列でも、主成分が 1 列目から順に並ばなければ列を飛ばす（Opus のレビュー）
+            return "列を飛ばす（階数が落ちる）"
     if not A or len(A) != len(A[0]):
         return None
     n = len(A)
+    vv = [[int(x) for x in r] for r in A]
+    if p.operation in ("solve", "inverse", "det", "rref", "rank") and all(
+            vv[i][j] == 0 for i in range(n) for j in range(n) if i != j):
+        # 単位行列・対角行列では手順が見えない（2026-12-18 セット A の確かめ：2 点から表現行列の質問に、単位行列の連立方程式の例が付いた）
+        return "対角行列（手順が見えない）"
     v = [[int(x) for x in r] for r in A]
     lower_zero = all(v[i][j] == 0 for i in range(n) for j in range(i))
     upper_zero = all(v[i][j] == 0 for i in range(n) for j in range(i + 1, n))
@@ -163,6 +289,11 @@ def build(ctx, question: str) -> dict | None:
     info["plan"] = d
     p, why = validate(d)
     info["validate"] = why
+    if p is None and why.startswith(("not_small_int", "bad_vector")) and d.get("operation") in RANGE_DEFAULTS \
+            and d["operation"] in ops:
+        p = ExtractedProblem(operation=d["operation"], matrices=RANGE_DEFAULTS[d["operation"]],
+                             source_text_span="worked_example_default")
+        info["validate"] = f"range_default({why})"
     if p is None:
         return None
     triv = trivial_reason(p)
@@ -485,7 +616,27 @@ def numeric_structures(text: str, allowed: set | None = None) -> list[str]:
 
 def fallback_block(ex: dict) -> str:
     """説明の最後に付ける計算の例（計算エンジンの問題・手順・答え・検算をそのまま並べる。数はすべてコード）。"""
-    return "**計算の例**（数はシステムが計算）\n\n" + G.deterministic_calc_text(ex["problem"], ex["result"])
+    return "**計算の例**（数はシステムが計算）\n\n" + calc_text(ex)
+
+
+HEAD_EXAMPLE = "**計算の例**"
+HEAD_STEPS = "**計算の例の手順**"  # 例をたどる段を説明に入れたとき（画面は閉じた欄で出す）
+
+
+EX_NOTE = "質問の行列とは別の、やり方を見るための行列です（記号が同じでも中身は違います）。"
+
+
+def calc_text(ex: dict) -> str:
+    """計算の例の本文（問題・手順・答え・検算。数はすべてコード）。質問の行列と別の行列だと先に書く。
+    質問と同じ A と呼ぶ例を何も書かずに出していて、質問の行列（階数 2）を計算して階数 3 と間違えたように見えた
+    （2026-12-21 の手元の確認）。例の中の名前だけを X, Y に替えると、手順の名前（AB、P^{-1}AP、AA）が元のままで
+    食い違った（2026-12-21 astra6.3 のレビュー）ので、名前は替えずに書き添える。"""
+    return EX_NOTE + "\n\n" + G.deterministic_calc_text(ex["problem"], ex["result"])
+
+
+def qa_block(ex: dict, head: str = HEAD_EXAMPLE) -> str:
+    """qa の流れで説明のあとに付ける計算の例。見出しを 1 行に置く（画面が見出しの行で「システムが計算した例」の段に分ける）。"""
+    return head + "\n\n" + calc_text(ex)
 
 
 # 説明の最後に付ける計算の例（fallback_block）は、説明を書く呼び出しが中身を見ずに触れる（EXAMPLE_NOTE で

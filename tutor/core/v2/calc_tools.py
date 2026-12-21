@@ -128,8 +128,117 @@ class Tool:
         return "\n\n".join(p for p in parts if p)
 
 
-def _step(label, ops=(), after=None) -> dict:
-    return {"id": "", "label": label, "ops": list(ops), "after_latex": after}
+def _step(label, ops=(), after=None, detail=None, answer=False, independent=False) -> dict:
+    """手順の 1 段。detail は段の中の小さな段 [{text, expr, value}]（成分ごとの式など。画面で「細かく見る」で開く。ヒントでは
+    value を伏せて式だけ見せられる）。answer は、この段の結果が答え（の一部）であること（AB と BA を両方聞かれたときの AB の段：
+    最後の段だけを答えとして伏せると、ヒントの 1 段目で AB が見えた。2026-12-21 の手元の確認）。independent は、小さな段の式が
+    与えられた行列だけから作られていること（ヒントで、前の段の値を伏せたままでも式を見せてよい：AB と BA の BA）。"""
+    st = {"id": "", "label": label, "ops": list(ops), "after_latex": after}
+    if detail:
+        st["detail"] = list(detail)
+        if independent:
+            st["independent"] = True
+    if answer:
+        st["answer"] = True
+    return st
+
+
+def _detail_ok(detail: list[dict], R) -> list[dict]:
+    """成分ごとの小さな段の値が、段の結果の行列と同じ並びで一致するときだけ使う（一致しなければ出さない）。
+    「2*3*A」の * を消して 23A と読み、69 の式を出していた（2026-12-21 astra6.3 のレビュー）。"""
+    try:
+        R = sp.Matrix(R)
+        want = [_l(sp.simplify(R[i, j])) for i in range(R.rows) for j in range(R.cols)]
+    except Exception:  # noqa: BLE001
+        return []
+    return detail if detail and [d.get("value") for d in detail] == want else []
+
+
+def _pl(x) -> str:
+    """積の式に入れる数（負の数・分数・式はかっこで囲む）。"""
+    t = _l(x)
+    return f"\\left({t}\\right)" if (t.startswith("-") or "frac" in t or re.search(r"[+\\-]", t[1:])) else t
+
+
+def _row_tex(M, i) -> str:
+    return "(" + ",\\ ".join(_l(M[i, k]) for k in range(M.cols)) + ")"
+
+
+def _col_tex(M, j) -> str:
+    return "(" + ",\\ ".join(_l(M[k, j]) for k in range(M.rows)) + ")"
+
+
+def _prod_detail(L, R, ln: str = "左の行列", rn: str = "右の行列", limit: int = 36) -> list[dict]:
+    """積 LR の成分ごとの計算：(i, j) 成分 = L の i 行目と R の j 列目の、同じ順番の数どうしを掛けて足す。
+    2026-12-21 の手元の確認（問 1・問 4）：積の段が結果の行列だけで、できない学生には 1 マスも再現できなかった。"""
+    if L.cols != R.rows or L.rows * R.cols > limit:
+        return []
+    out = []
+    for i in range(L.rows):
+        for j in range(R.cols):
+            expr = " + ".join(f"{_pl(L[i, k])} \\times {_pl(R[k, j])}" for k in range(L.cols))
+            val = sp.simplify(sum(L[i, k] * R[k, j] for k in range(L.cols)))
+            where = f"{i + 1} 番目の成分" if R.cols == 1 else f"({i + 1}, {j + 1}) 成分"
+            right = f"{rn} の {j + 1} 列目 ${_col_tex(R, j)}$" if R.cols > 1 else f"{rn} ${_col_tex(R, j)}$"
+            out.append({"text": f"{where}：{ln} の {i + 1} 行目 ${_row_tex(L, i)}$ と {right} の、同じ順番の数どうしを掛けて足す",
+                        "expr": expr, "value": _l(val)})
+    return out
+
+
+_LC_TERM = re.compile(r"([+-]?)(\d+(?:/\d+)?)?([A-Z])")
+
+
+def _lincomb_detail(t: str, M: dict, limit: int = 36) -> list[dict]:
+    """和・差・スカラー倍（2A − 3B、A + B）の成分ごとの式：同じ位置の成分どうしで計算する。"""
+    if not t or not re.fullmatch(r"[+-]?(?:\d+(?:/\d+)?)?[A-Z](?:[+-](?:\d+(?:/\d+)?)?[A-Z])+|[+-]?\d+(?:/\d+)?[A-Z]", t):
+        return []
+    terms = []
+    for sg, k, nm in _LC_TERM.findall(t):
+        if nm not in M:
+            return []
+        c = sp.Rational(k) if k else sp.Integer(1)
+        terms.append((-c if sg == "-" else c, M[nm]))
+    shape = terms[0][1].shape
+    if any(X.shape != shape for _c, X in terms) or shape[0] * shape[1] > limit:
+        return []
+    out = []
+    for i in range(shape[0]):
+        for j in range(shape[1]):
+            parts = []
+            for n, (c, X) in enumerate(terms):
+                mag = -c if c < 0 else c
+                body = _pl(X[i, j]) if mag == 1 else f"{_l(mag)} \\times {_pl(X[i, j])}"
+                parts.append(("- " if c < 0 else ("" if n == 0 else "+ ")) + body)
+            val = sum(c * X[i, j] for c, X in terms)
+            out.append({"text": f"({i + 1}, {j + 1}) 成分：それぞれの行列の ({i + 1}, {j + 1}) 成分で計算する", "expr": " ".join(parts), "value": _l(val)})
+    return out
+
+
+def _det2_detail(R, name: str = "A") -> list[dict]:
+    """2 次の行列式 ad − bc の当てはめ。"""
+    if R.shape != (2, 2):
+        return []
+    a, b, c, d = R[0, 0], R[0, 1], R[1, 0], R[1, 1]
+    return [{"text": f"$|{name}| = ad - bc$（左上×右下 − 右上×左下）", "expr": f"{_pl(a)} \\times {_pl(d)} - {_pl(b)} \\times {_pl(c)}",
+             "value": _l(sp.expand(a * d - b * c))}]
+
+
+def _inv2_detail(M, name: str = "A") -> list[dict]:
+    """2 次の逆行列の公式の当てはめ：行列式 ad − bc → 左上と右下を入れかえ、右上と左下の符号を変える → 行列式で割る。
+    2026-12-21 の手元の確認（問 4）：逆行列の段が「|C| = 2」と結果だけで、公式の当てはめが書かれていなかった。"""
+    if M.shape != (2, 2):
+        return []
+    a, b, c, d = M[0, 0], M[0, 1], M[1, 0], M[1, 1]
+    det = sp.simplify(a * d - b * c)
+    if det == 0:
+        return []
+    adj = sp.Matrix([[d, -b], [-c, a]])
+    return [
+        {"text": f"行列式 $|{name}| = ad - bc$（左上×右下 − 右上×左下）", "expr": f"{_pl(a)} \\times {_pl(d)} - {_pl(b)} \\times {_pl(c)}", "value": _l(det)},
+        {"text": "左上と右下を入れかえ、右上と左下は符号を変える", "expr": _ml(adj), "value": "", "result": True},
+        {"text": f"全体を行列式 ${_l(det)}$ で割る（${_l(1 / det)}$ 倍する）", "hint_text": "全体を行列式で割る",
+         "expr": f"\\frac{{1}}{{{_l(det)}}}{_ml(adj)}", "value": _ml(M.inv()), "result": True},
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -669,7 +778,8 @@ def _given_mats(matrix) -> list:
     return [sp.Matrix([[_q(c) for c in r] for r in M]) for M in (matrix if many else [matrix])]
 
 
-def transform(sequence: list[str] | None = None, point=None, matrix=None, preimage=None, points=None) -> Tool:
+def transform(sequence: list[str] | None = None, point=None, matrix=None, preimage=None, points=None, names=None,
+              names_new=False) -> Tool:
     """sequence は行う順（先にする変換が先頭）。matrix を渡すとその行列の 1 次変換。
     preimage を渡すと、像が preimage になる元の点（A⁻¹ を掛ける）を求める（像を求めて答えていた：3 つ目の 60 問）。
     points は複数の点の像（正方形の 4 頂点など）。7 つ目の 300 問で、行列だけの変換に sequence を書かずに失敗した（i113）、
@@ -677,7 +787,7 @@ def transform(sequence: list[str] | None = None, point=None, matrix=None, preima
     if points:
         return _transform_points(sequence, matrix, points)
     if preimage is not None:
-        return _preimage(sequence, matrix, preimage)
+        return _preimage(sequence, matrix, preimage, names, names_new)
     mats, names = [], []
     for item in sequence or []:
         key, _, arg = str(item).partition(":")
@@ -704,7 +814,11 @@ def transform(sequence: list[str] | None = None, point=None, matrix=None, preima
         total = M * total  # 後にする変換を左から掛ける
     order = "".join(f"A_{{{i + 1}}}" for i in reversed(range(len(mats))))  # 後にする変換が左
     if len(mats) > 1:
-        steps.append(_step("合成の表現行列は、後にする変換の行列を左から掛ける", [f"{order.replace('A_{', 'A').replace('}', '')}"], _ml(total)))
+        # 合成の表現行列は答え（の一部：回答に「合成変換の表現行列は…です」と書く）。点の像も答え。ヒントはこの手前で止め、
+        # 式だけを見せる（点の像まで見えていた：2026-12-21 のヒントの漏れの洗い出し）
+        steps.append(_step("合成の表現行列は、後にする変換の行列を左から掛ける", [f"{order.replace('A_{', 'A').replace('}', '')}"], _ml(total),
+                           detail=_prod_detail(mats[1], mats[0], "A2", "A1") if len(mats) == 2 else None, answer=True,
+                           independent=True))
     ans_parts, check, ok = [], "", True
     if len(mats) > 1 and point is None:
         e1 = sp.Matrix([1] + [0] * (mats[0].cols - 1))
@@ -720,7 +834,8 @@ def transform(sequence: list[str] | None = None, point=None, matrix=None, preima
     if point is not None:
         x = sp.Matrix([_q(c) for c in point])
         y = total * x
-        steps.append(_step("点の位置ベクトルに表現行列を掛ける", [], f"{_ml(total)}{_vl(list(x))} = {_vl(list(y))}"))
+        steps.append(_step("点の位置ベクトルに表現行列を掛ける", [], f"{_ml(total)}{_vl(list(x))} = {_vl(list(y))}",
+                           detail=_prod_detail(total, x, "表現行列", "点"), answer=True, independent=len(mats) == 1))
         seq = x
         for M in mats:
             seq = M * seq
@@ -746,7 +861,8 @@ def _transform_points(sequence, matrix, points) -> Tool:
     if any(x.rows != A.cols for x in xs):
         raise ValueError("point size")
     ys = [A * x for x in xs]
-    steps = base.steps + [_step(f"点 {_vt(list(x))} に表現行列を掛ける", [], f"{_ml(A)}{_vl(list(x))} = {_vl(list(y))}")
+    steps = base.steps + [_step(f"点 {_vt(list(x))} に表現行列を掛ける", [], f"{_ml(A)}{_vl(list(x))} = {_vl(list(y))}",
+                                detail=_prod_detail(A, x, "表現行列", "点"), answer=True, independent=len(mats) == 1)
                           for x, y in zip(xs, ys)]
     ok = all(list(A * x) == list(y) for x, y in zip(xs, ys))
     pairs = "、".join(f"$({', '.join(_l(c) for c in x)}) \\to ({', '.join(_l(c) for c in y)})$" for x, y in zip(xs, ys))
@@ -764,40 +880,82 @@ def _transform_points(sequence, matrix, points) -> Tool:
                 extra={"what": "1 次変換による各点の像" + ("と表現行列" if head else "")})
 
 
-def _preimage(sequence, matrix, target) -> Tool:
-    mats = [sp.Matrix(TRANSFORMS[str(x).partition(":")[0]][1](str(x).partition(":")[2] or "0")) for x in (sequence or [])]
-    mats += _given_mats(matrix)
+def _given_names(names, n: int) -> list[str] | None:
+    """与えられた行列の、質問での名前（with_names が付ける）。全部そろって、重ならないときだけ使う。"""
+    if not isinstance(names, list) or len(names) != n:
+        return None
+    nm = [str(x) for x in names]
+    if not all(re.fullmatch(r"[A-Z]", x) for x in nm) or len(set(nm)) != n:
+        return None
+    return nm
+
+
+def _preimage(sequence, matrix, target, names=None, names_new=False) -> Tool:
+    seq_mats = [sp.Matrix(TRANSFORMS[str(x).partition(":")[0]][1](str(x).partition(":")[2] or "0")) for x in (sequence or [])]
+    given = _given_mats(matrix)
+    mats = seq_mats + given
     A = sp.eye(mats[0].cols)
     for M in mats:
         A = M * A
-    # 合成のときは、合成の行列を手順に出す（後にする変換の行列を左から掛ける）
+    q = sp.Matrix([_q(c) for c in target])
+    gnames = None if seq_mats else _given_names(names, len(given))
     comp = []
-    # 合成の行列は C と呼ぶ（質問では A・B が f・g それぞれの行列のことが多い。合成を A と呼ぶと取り違える：2026-12-15 の問題 4）
-    N = "C" if len(mats) > 1 else "A"
-    if len(mats) > 1:
+    if len(mats) > 1 and gnames:
+        # 質問の名前（A・B）のまま、移す順を式にしてから合成の行列を成分ごとに計算する。M1・M2・C の新しい名前を出さない
+        # （2026-12-21 の手元の確認、問 4：問題では A・B なのに手順は M1・M2・C で、つながりが見えなかった。
+        # 1・2 段目は与えられた行列の言い直しだけだった）
+        N = "".join(reversed(gnames))
+        Np = N if len(N) == 1 else f"({N})"
+        inner = "\\boldsymbol{p}"
+        for nm in gnames:
+            inner = f"{nm}{inner}" if inner == "\\boldsymbol{p}" else f"{nm}({inner})"
+        if names_new:
+            comp.append(_step("与えられた行列に名前を付ける（行う順に " + "、".join(gnames) + "）",
+                              [f"${n} = {_ml(M)}$" for n, M in zip(gnames, given)]))
+        comp.append(_step("移す順に式にする（後に行う変換の行列を左に書く）",
+                          [f"${inner} = {Np}\\boldsymbol{{p}} = \\boldsymbol{{q}}$"]))
+        if len(gnames) == 2:
+            comp.append(_step(f"{N} を計算する（i 行目 × j 列目）", [], _ml(A),
+                              detail=_prod_detail(given[1], given[0], gnames[1], gnames[0])))
+        else:
+            comp.append(_step(f"{N} を計算する", [], _ml(A)))
+        echo = ",\\ ".join(f"{n} = {_ml(M)}" for n, M in zip(gnames, given)) + f",\\ \\boldsymbol{{q}} = {_vl(list(q))}"
+    elif len(mats) > 1:
+        # 回転・対称移動など、名前の無い変換を含む合成：変換ごとの行列を出し、後にする変換の行列を左から掛ける
+        # 合成の行列は C と呼ぶ（質問では A・B が f・g それぞれの行列のことが多い。合成を A と呼ぶと取り違える：2026-12-15 の問題 4）
+        N = Np = "C"
         order = "".join(f"M{i + 1}" for i in reversed(range(len(mats))))
         comp = [_step(f"{'①②③④⑤'[i] if i < 5 else i + 1} {i + 1} つ目に行う変換の表現行列 M{i + 1}", [], _ml(M)) for i, M in enumerate(mats)]
-        comp.append(_step("合成の表現行列は、後にする変換の行列を左から掛ける", [f"C = {order}"], _ml(A)))
-    q = sp.Matrix([_q(c) for c in target])
+        comp.append(_step("合成の表現行列は、後にする変換の行列を左から掛ける", [f"C = {order}"], _ml(A),
+                          detail=_prod_detail(mats[1], mats[0], "M2", "M1") if len(mats) == 2 else None))
+        # 読み取った条件（echo）には、問題に書かれたものだけを出す。計算した合成の行列 C を出すと、ヒントの画面の上に
+        # 途中の値が見えた（2026-12-21 の手元の確認、問 4。astra6.3 の指摘）
+        echo = f"\\boldsymbol{{q}} = {_vl(list(q))}"
+    else:
+        N = Np = (gnames[0] if gnames else "A")
+        echo = f"{N} = {_ml(A)},\\ \\boldsymbol{{q}} = {_vl(list(q))}" if given else f"\\boldsymbol{{q}} = {_vl(list(q))}"
     if A.rows != A.cols:
         # 正方でない（ℝ² → ℝ³ など）：逆行列も行列式も無い。A p = q を連立方程式として解く（det() は例外になっていた）
-        return _preimage_rect(A, q, N, comp)
+        return _preimage_rect(A, q, N, comp, echo)
     d = A.det()
     if d == 0:
         return Tool(answer=f"表現行列の行列式が 0 なので逆変換がなく、像が $({', '.join(_l(c) for c in q)})$ になる点は 1 つに決まりません（無いか、無数にあります）。",
-                    method="像から元の点を求めるには、表現行列の逆行列を掛けます。", steps=comp + [_step("表現行列の行列式", [f"|{N}| = 0"], _ml(A))])
+                    method="像から元の点を求めるには、表現行列の逆行列を掛けます。",
+                    steps=comp + [_step("表現行列の行列式", [f"|{N}| = 0"], _ml(A), answer=True)], echo=echo)
     Ainv = A.inv()
     P = Ainv * q
     ok = list(A * P) == list(q)
-    steps = comp + [_step(f"表現行列 {N} の逆行列を求める", [f"|{N}| = {_t(d)}"], _ml(Ainv)),
-                    _step(f"像の点に {N}⁻¹ を掛ける", [], f"{_ml(Ainv)}{_vl(list(q))} = {_vl(list(P))}")]
+    inv2 = _inv2_detail(A, N)
+    steps = comp + [_step(f"表現行列 {N} の逆行列を求める" + ("（2 次の公式）" if inv2 else ""), [f"|{N}| = {_t(d)}"], _ml(Ainv), detail=inv2),
+                    _step(f"q に {Np}⁻¹ を左から掛ける", [], f"{_ml(Ainv)}{_vl(list(q))} = {_vl(list(P))}",
+                          detail=_prod_detail(Ainv, q, f"{Np}⁻¹", "q"), answer=True)]
     return Tool(answer=f"元の点は $({', '.join(_l(c) for c in P)})$ です。",
-                method=f"${N}\\boldsymbol{{p}} = \\boldsymbol{{q}}$ の両辺に左から ${N}^{{-1}}$ を掛けて、$\\boldsymbol{{p}} = {N}^{{-1}}\\boldsymbol{{q}}$ で求めます。",
-                steps=steps, why=f"1 次変換で点 p が q に移るとは {N}p = q のことなので、{N} が正則なら p = {N}⁻¹q とただ 1 つに決まります。",
-                check=f"求めた点に {N} を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"{N} = {_ml(A)}")
+                method=f"${N}\\boldsymbol{{p}} = \\boldsymbol{{q}}$ の両辺に左から ${Np}^{{-1}}$ を掛けて、$\\boldsymbol{{p}} = {Np}^{{-1}}\\boldsymbol{{q}}$ で求めます。",
+                steps=steps, why=f"1 次変換で点 p が q に移るとは {N}p = q のことなので、{N} が正則なら p = {Np}⁻¹q とただ 1 つに決まります。",
+                check=f"求めた点に {N} を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=echo)
 
 
-def _preimage_rect(A, q, N, comp) -> Tool:
+def _preimage_rect(A, q, N, comp, echo=None) -> Tool:
     """正方でない表現行列 A で、像が q になる点 p（A p = q の解）。解が 1 つ・無い・無数、を分けて答える。"""
     if len(q) != A.rows:
         raise ValueError(f"像の点の成分の数（{len(q)}）が、表現行列の行の数（{A.rows}）と合いません")
@@ -811,17 +969,17 @@ def _preimage_rect(A, q, N, comp) -> Tool:
     method = f"表現行列 {N} が正方でないので逆行列は無く、${N}\\boldsymbol{{p}} = \\boldsymbol{{q}}$ を連立 1 次方程式として解きます。"
     if not sol:
         return Tool(answer=f"像が $({', '.join(_l(c) for c in q)})$ になる点はありません（この点は像の中にありません）。",
-                    method=method, steps=comp + [eq], ok=True, echo=f"{N} = {_ml(A)}")
+                    method=method, steps=comp + [eq], ok=True, echo=echo or f"{N} = {_ml(A)}")
     (p,) = list(sol)
     if any(e.free_symbols for e in p):
         return Tool(answer=f"像が $({', '.join(_l(c) for c in q)})$ になる点は無数にあります："
                            f"$({', '.join(_l(c) for c in p)})$（文字は任意の数）。", method=method, steps=comp + [eq],
-                    ok=True, echo=f"{N} = {_ml(A)}")
+                    ok=True, echo=echo or f"{N} = {_ml(A)}")
     P = sp.Matrix(p)
     ok = list(A * P) == list(q)
     return Tool(answer=f"元の点は $({', '.join(_l(c) for c in P)})$ です。", method=method,
                 steps=comp + [eq, _step("解", [], _vl(list(P)))],
-                check=f"求めた点に {N} を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=f"{N} = {_ml(A)}")
+                check=f"求めた点に {N} を掛けると {_vt(list(q))} に移る" if ok else "", ok=ok, echo=echo or f"{N} = {_ml(A)}")
 
 
 _MEXPR_OK = re.compile(r"^(?:[A-Z0-9+\-*/^()., ᵀ]|_l)+$")
@@ -906,6 +1064,7 @@ def _mshow(ex: str) -> str:
         else:
             j = k - 1
         e = e[:j] + "{}^{t}\\!" + e[j:k] + e[k + 1:]
+    e = re.sub(r"(?<=\d)\s*\*\s*(?=\d)", lambda _m: " \\times ", e)  # 数どうしの積は × を書く（2*3*A を「2 3 A」と出していた）
     e = e.replace("^(-1)", "^{-1}").replace("-", " - ").replace("+", " + ").replace("λ", "\\lambda ").replace("*", " ")
     return re.sub(r"\^(\d+)", r"^{\1}", e)
 
@@ -961,8 +1120,47 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
             shown = re.sub(rf"(?<![A-Za-z\\]){k}(?![A-Za-z])", lambda _m, k=k: _ml(M[k]), shown)
         return shown
 
-    exprs = [x.strip() for x in re.split(r"[,、，]", expr) if x.strip()]
+    def prod_detail(term: str) -> list[dict]:
+        """2 つの行列の積（AB、A²）なら成分ごとの式。2A − 3B のような和・スカラー倍も成分ごと。
+        式に直接書かれた行列は「左の行列」「右の行列」と呼ぶ。"""
+        # 文字の隣の * だけを外す（2*A → 2A）。数どうしの * まで外すと 2*3*A を 23A と読んだ（2026-12-21 astra6.3 のレビュー）
+        t = re.sub(r"(?<=[A-Za-z^\d])\*(?=[A-Za-z])|(?<=[A-Za-z])\*(?=[\d(])", "", re.sub(r"\s", "", term))
+        if "*" in t:
+            return []
+        try:  # 読み直した式が、もとの式と同じ行列になるか（でたらめな行列で確かめる。値がたまたま一致するのを避ける）
+            rnd = {k: sp.Matrix(v.rows, v.cols, lambda i, j, k=k: (hash((k, i, j)) % 7) + 2) for k, v in Mu.items()}
+            if sp.simplify(sp.Matrix(_meval(up(term), rnd)) - sp.Matrix(_meval(up(t), rnd))) != sp.zeros(*sp.Matrix(_meval(up(term), rnd)).shape):
+                return []
+        except Exception:  # noqa: BLE001
+            return []
+        sq = re.fullmatch(r"([A-Za-z])\^2", t)
+        if sq:
+            t = sq.group(1) * 2
+        if re.fullmatch(r"[A-Za-z]{2}", t) and t[0] in M and t[1] in M:
+            # 名前は位置で決める（X² の X を辞書で引くと、左も右も「右の行列」になった：astra6.3 のレビュー）
+            ln = "左の行列" if t[0] in extra else t[0]
+            rn = "右の行列" if t[1] in extra else t[1]
+            return _prod_detail(M[t[0]], M[t[1]], ln, rn)
+        return _lincomb_detail(t, M)
+
+    exprs = list(dict.fromkeys(x.strip() for x in re.split(r"[,、，]", expr) if x.strip()))  # 同じ式を 2 度聞かれても 1 度
     steps, answers, ok = [], [], True
+    asked_vals: set[str] = set()  # 聞かれた行列の値（書き方の違う A*B・(AB)・AA と A²・転置の段も、値で答えの段と分かる）
+    # 聞かれた式（|…| でないもの）。途中の段（|AB| の AB、AB + BA の AB）でも、聞かれた式なら答えの段にする
+    # （|AB|, AB で、ヒントの 1 段目に AB がそのまま出た：astra6.3 のレビュー）。同じ式の段は 2 度出さない
+    key = lambda e: re.sub(r"\s", "", _mnorm(e))  # noqa: E731
+    asked = {key(x) for x in exprs if not re.fullmatch(r"\s*(?:\|(.+)\||det\s*\((.+)\))\s*", x)}
+    made: dict[str, int] = {}
+
+    def add_expr_step(k: str, st: dict) -> None:
+        if k in made:
+            if k in asked:
+                steps[made[k]]["answer"] = True
+            return
+        if k in asked:
+            st["answer"] = True
+        made[k] = len(steps)
+        steps.append(st)
     size_mismatch = False  # 大きさが合わず「計算できません」と答えたか（入力の確かめ calc_inputs.check が見る）
     for ex0 in exprs:
         dm = re.fullmatch(r"\s*(?:\|(.+)\||det\s*\((.+)\))\s*", ex0)
@@ -975,10 +1173,12 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
                 raise ValueError("determinant of a non-square matrix")
             d = sp.expand(R.det())
             fac = sp.factor(d)
-            if inner.strip() not in M:
-                steps.append(_step(f"{_mtext(inner)} を計算する", [], _ml(R)))
+            if inner.strip() not in M:  # AB, |AB| の AB を 2 度出さない（add_expr_step）
+                add_expr_step(key(inner), _step(f"{_mtext(inner)} を計算する", [], _ml(R),
+                                                detail=_detail_ok(prod_detail(_mnorm(inner)), R), independent=True))
             ops = [f"= {_t(d)}"] + ([f"= {_t(fac)}"] if fac != d else [])
-            steps.append(_step(f"|{_mtext(inner)}| を計算する" + ("（2 次の行列式は ad − bc）" if R.rows == 2 else ""), ops))
+            steps.append(_step(f"|{_mtext(inner)}| を計算する" + ("（2 次の行列式は ad − bc）" if R.rows == 2 else ""), ops, answer=True,
+                               detail=_det2_detail(R, _mtext(inner).strip())))
             val = _l(d) if fac == d else f"{_l(d)} = {_l(fac)}"
             answers.append(f"$$\\left|{lit(_mshow(inner))}\\right| = {val}$$".replace("λ", "\\lambda "))
             ok = ok and sp.expand(d - R.det(method="berkowitz")) == 0
@@ -1008,6 +1208,7 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
             steps.append(_step(f"{_mtext(ex0)}：計算できない", [sizes] if sizes else []))
             continue
         R = sp.Matrix(R) if not isinstance(R, sp.Matrix) else R
+        asked_vals.add(_ml(R))
         norm_ex = _mnorm(ex0)
         # 転置は先に見せる（A ᵗA の ᵗA）
         for nm in sorted(set(re.findall(r"([A-Za-z])ᵀ", norm_ex))):
@@ -1018,14 +1219,32 @@ def matrix_expr(matrices: dict, expr: str) -> Tool:
             if term == norm_ex:
                 continue  # 式が積そのもの（AB）なら、下の段と同じなので出さない
             try:
-                steps.append(_step(f"{term} を計算する（i 行目 × j 列目）", [], _ml(_meval(up(term), Mu))))
+                T = _meval(up(term), Mu)
+                add_expr_step(key(term), _step(f"{term} を計算する（i 行目 × j 列目）", [], _ml(T),
+                                               detail=_detail_ok(prod_detail(term), T), independent=True))
             except Exception:  # noqa: BLE001
                 pass
         shown = lit(_mshow(ex0))
-        steps.append(_step(f"{_mtext(ex0)} を計算する", [], _ml(R)))
+        pd = _detail_ok(prod_detail(norm_ex), R)
+        how = ("（同じ位置の成分どうし）" if pd and "同じ順番" not in pd[0]["text"] else "（i 行目 × j 列目）") if pd else ""
+        add_expr_step(key(ex0), _step(f"{_mtext(ex0)} を計算する" + how, [], _ml(R), detail=pd, answer=True, independent=True))
         answers.append(f"$${shown} = {_ml(R)}$$".replace("λ", "\\lambda "))
         # 検算：(1,1) 成分を別の順で計算（積は sympy の行列の積と一致を確かめる）
         ok = ok and sp.simplify(R - sp.Matrix(_meval(ex, Mu))).is_zero_matrix
+    # 聞かれた行列と同じ値を出す段は、どの書き方で作った段でも答えの段（|AB|, A*B の AB・A^T B, A^T の転置の段が、
+    # ヒントの 1 段目に出た：2026-12-21 astra6.3 の再レビュー）。同じ見出し・同じ結果の段は 1 つにする
+    # 値が同じでも別の計算（対角行列の AB と BA、(A+B) と A+B）は消さない：消すのは見出し・結果・操作が同じ段だけ
+    # （値で消すと BA の段や成分ごとの式が消えた：再レビュー）
+    seen, uniq = set(), []
+    for st_ in steps:
+        k_ = (st_["label"], st_.get("after_latex"), tuple(st_.get("ops") or []))
+        if st_.get("after_latex") in asked_vals:
+            st_["answer"] = True
+        if k_ in seen:
+            continue
+        seen.add(k_)
+        uniq.append(st_)
+    steps = uniq
     done_any = any("計算できません" not in a for a in answers)  # 1 つも計算していなければ検算の行は出さない
     return Tool(answer="\n\n".join(answers),
                 method="和・スカラー倍は同じ位置の成分どうしで、積は「左の行列の i 行目 × 右の行列の j 列目」で計算します（積は順番を入れ替えられません）。",
@@ -1039,7 +1258,7 @@ def matrix_from_images(images, point=None) -> Tool:
     （表現行列のあとの f(3,1,−1) を計算できず、答えていなかった：5 つ目の 60 問）。"""
     cols = [[_q(c) for c in v] for v in images]
     A = sp.Matrix(cols).T
-    steps = [_step(f"e{j + 1} の像を {j + 1} 列目に置く", [_vt(c)]) for j, c in enumerate(cols)] + [_step("表現行列", [], _ml(A))]
+    steps = [_step(f"e{j + 1} の像を {j + 1} 列目に置く", [_vt(c)]) for j, c in enumerate(cols)] + [_step("表現行列", [], _ml(A), answer=True)]
     E = sp.eye(A.cols)
     ok = all(list(A * E.col(j)) == cols[j] for j in range(A.cols))
     answer = f"表現行列は $${_ml(A)}$$ です。"
@@ -1058,7 +1277,8 @@ def matrix_from_images(images, point=None) -> Tool:
     return Tool(answer=answer,
                 method="基本ベクトル $\\boldsymbol{e}_1, \\boldsymbol{e}_2, \\dots$ の像を、順に列として並べます。", steps=steps,
                 why="A に e_j を掛けると A の j 列目が取り出されるので、e_j の像がそのまま j 列目になります。",
-                check=check if ok else "", ok=ok)
+                check=check if ok else "", ok=ok,
+                extra={"answer_matrix": [[str(x) for x in A.row(i)] for i in range(A.rows)]})
 
 
 def matrix_from_point_images(points, images, point=None) -> Tool:
@@ -1074,7 +1294,7 @@ def matrix_from_point_images(points, images, point=None) -> Tool:
     A = Q * P.inv()
     steps = [_step("行き先の式 Ap = q を列に並べて AP = Q にする（P：元の点、Q：行き先）", [], f"A{_ml(P)} = {_ml(Q)}"),
              _step("P の逆行列を求める", [f"|P| = {_t(d)}"], _ml(P.inv())),
-             _step("右から P⁻¹ を掛けて A = QP⁻¹", [], _ml(A))]
+             _step("右から P⁻¹ を掛けて A = QP⁻¹", [], _ml(A), answer=True)]
     ok = all(A * P.col(j) == Q.col(j) for j in range(P.cols))
     answer = f"表現行列は $$A = {_ml(A)}$$ です。"
     what = "点とその行き先から作った表現行列"
@@ -1085,13 +1305,14 @@ def matrix_from_point_images(points, images, point=None) -> Tool:
         if x.rows != A.cols:
             raise ValueError("point size")
         y = A * x
-        steps.append(_step("求めたい点の位置ベクトルに A を掛ける", [], f"{_ml(A)}{_vl(list(x))} = {_vl(list(y))}"))
+        steps.append(_step("求めたい点の位置ベクトルに A を掛ける", [], f"{_ml(A)}{_vl(list(x))} = {_vl(list(y))}", answer=True))
         # 検算：点を元の点の 1 次結合 x = c₁p₁ + c₂p₂ + … で表し、像 c₁q₁ + c₂q₂ + … でも同じになる
         c = P.LUsolve(x)
         ok = ok and (Q * c - y).is_zero_matrix
         answer += f" 点 $({', '.join(_l(v) for v in x)})$ は $({', '.join(_l(v) for v in y)})$ に移ります。"
         what += f"と、点 {list(point)} の像"
-    return Tool(answer=answer, extra={"what": what},
+    # answer_matrix：答え合わせで学生の行列と成分ごとに比べる相手（turn._matrix_diff_note）
+    return Tool(answer=answer, extra={"what": what, "answer_matrix": [[str(x) for x in A.row(i)] for i in range(A.rows)]},
                 method="元の点を列に並べた行列 $P$ と行き先を並べた行列 $Q$ で $AP = Q$ と書き、右から $P^{-1}$ を掛けて $A = QP^{-1}$ を求めます。",
                 steps=steps, why="1 次変換は Ap₁ = q₁、Ap₂ = q₂ を満たすので、まとめて A(p₁ p₂) = (q₁ q₂) と書けます。元の点が 1 次独立なら P は逆行列をもちます。",
                 check=("A に " + "、".join(f"{_vt(list(P.col(j)))} を掛けると {_vt(list(Q.col(j)))}" for j in range(P.cols)) + " になる") if ok else "",
@@ -1104,7 +1325,7 @@ def triple_product(a, b, c) -> Tool:
     ab = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     t = sum(x * y for x, y in zip(ab, c))
     d = sp.Matrix([a, b, c]).det()
-    steps = [_step("a × b を計算する", [f"a × b = {_vt(ab)}"]), _step("c との内積", [f"(a × b)·c = {_t(t)}"]),
+    steps = [_step("a × b を計算する", [f"a × b = {_vt(ab)}"]), _step("c との内積", [f"(a × b)·c = {_t(t)}"], answer=True),
              _step("a, b, c を行に並べた行列式", [f"= {_t(d)}"], _ml(sp.Matrix([a, b, c])))]
     ok = sp.simplify(t - d) == 0
     return Tool(answer=f"$(\\boldsymbol{{a}} \\times \\boldsymbol{{b}})\\cdot\\boldsymbol{{c}} = {_l(t)}$ で、a, b, c を並べた行列式と等しくなります（体積は ${_l(abs(t))}$）。",
@@ -1148,10 +1369,12 @@ def cofactor(A, i: int, j: int, name: str = "A", focus: str = "cofactor") -> Too
     minor_m = M.minor_submatrix(i - 1, j - 1)
     mname = f"M{i}{j}".translate(str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉"))
     m, det_steps = _det_view(minor_m, mname)
+    if det_steps:
+        det_steps[-1] = dict(det_steps[-1], answer=True)  # 小行列式は答え（余因子なら符号だけ違う答え）
     sign = (-1) ** (i + j)
     val = sign * m
     steps = [_step(f"{name} から {i} 行目と {j} 列目を取り除いた行列 {mname} をつくる", [], _ml(minor_m))] + det_steps + \
-            [_step(f"符号 (−1)^({i}+{j}) = {_t(sign)} を付ける", [f"ã_{i}{j} = {_t(sign)} × {_p(m)} = {_t(val)}"])]
+            [_step(f"符号 (−1)^({i}+{j}) = {_t(sign)} を付ける", [f"ã_{i}{j} = {_t(sign)} × {_p(m)} = {_t(val)}"], answer=True)]
     full = sum(M[i - 1, k] * (-1) ** (i + k + 1) * M.minor_submatrix(i - 1, k).det() for k in range(M.cols))
     ok = sp.simplify(full - M.det()) == 0 and sp.simplify(m - minor_m.det()) == 0
     mtex = f"|M_{{{i}{j}}}| = {_l(m)}"
@@ -1180,15 +1403,19 @@ def cofactors(A, name: str = "A") -> Tool:
     C = sp.zeros(n, n)
     steps = []
     for i in range(n):
-        ops = []
+        ops, det_ = [], []
         for j in range(n):
             sub = M.minor_submatrix(i, j)
             m = sp.simplify(sub.det())
             C[i, j] = sp.simplify((-1) ** (i + j) * m)
             ops.append(f"ã{i + 1}{j + 1} = ({'+' if (i + j) % 2 == 0 else '−'}1)×{_p(m)} = {_t(C[i, j])}")
-        steps.append(_step(f"{i + 1} 行目の余因子（{i + 1} 行目と j 列目を除いた行列式に符号 (−1)^(i+j) を付ける）", ops))
+            subt = _pl(sub[0, 0]) if sub.rows == 1 else _ml(sub).replace("pmatrix", "vmatrix")
+            det_.append({"text": f"$\\tilde{{a}}_{{{i + 1}{j + 1}}}$：{i + 1} 行目と {j + 1} 列目を取り除いた行列式に、符号 $(-1)^{{{i + 1}+{j + 1}}}$ を付ける",
+                         "expr": f"(-1)^{{{i + 1}+{j + 1}}} \\times {subt}", "value": _l(C[i, j])})
+        steps.append(_step(f"{i + 1} 行目の余因子（{i + 1} 行目と j 列目を除いた行列式に符号 (−1)^(i+j) を付ける）", ops,
+                           detail=det_, answer=True, independent=True))
     adj = C.T
-    steps.append(_step("余因子行列：ã_ij を (j, i) 成分に置く（余因子を並べて転置する）", [], _ml(adj)))
+    steps.append(_step("余因子行列：ã_ij を (j, i) 成分に置く（余因子を並べて転置する）", [], _ml(adj), answer=True))
     d = sp.simplify(M.det())
     ok = (M * adj - d * sp.eye(n)).applyfunc(sp.simplify).is_zero_matrix
     entries = "、".join(f"$\\tilde{{a}}_{{{i + 1}{j + 1}}} = {_l(C[i, j])}$" for i in range(n) for j in range(n))
@@ -1869,7 +2096,7 @@ def angle_from_norms(norm_a, norm_b, norm_expr, expr: str = "a-b") -> Tool:
     sx = expr.replace(" ", "")
     steps = [_step(f"|{sx}|² を内積で展開する", [f"|{sx}|² = {_t(al ** 2)}|a|² + {_t(2 * al * be)}(a·b) + {_t(be ** 2)}|b|²".replace("+ −", "− "),
                                               f"{_t(nn ** 2)} = {_t(al ** 2 * na ** 2)} + {_t(2 * al * be)}(a·b) + {_t(be ** 2 * nb ** 2)}".replace("+ −", "− ")]),
-             _step("a·b について解く", [f"a·b = {_t(dot)}"]),
+             _step("a·b について解く", [f"a·b = {_t(dot)}"], answer=True),
              _step("cos θ = (a·b) / (|a||b|)", [f"cos θ = {_t(dot)} / ({_t(na)} × {_t(nb)}) = {_t(cos)}"])]
     if deg.is_Rational:
         steps.append(_step("0° ≦ θ ≦ 180° で cos θ がこの値になる θ", [f"θ = {_t(deg)}°"]))
@@ -1901,7 +2128,7 @@ def conic_matrix(x2=0, xy=0, y2=0, x=0, y=0, c=0) -> Tool:
     ok = sp.expand((v.T * At * v)[0] - orig) == 0
     steps = [_step("係数を読む（xy・x・y の係数は半分にして置く）",
                    [f"x² の係数 {_t(a)}、xy の係数の半分 {_t(b / 2)}、y² の係数 {_t(cc)}、x の係数の半分 {_t(d / 2)}、y の係数の半分 {_t(e / 2)}、定数項 {_t(f)}"]),
-             _step("対称行列に並べる", [], _ml(At))]
+             _step("対称行列に並べる", [], _ml(At), answer=True)]
     return Tool(answer=f"$$\\tilde{{A}} = {_ml(At)}$$ です（左上の 2×2 が 2 次の部分の行列 $A = {_ml(At[:2, :2])}$）。",
                 method="$ax^2 + 2bxy + cy^2 + 2dx + 2ey + f = 0$ の係数を $\\tilde{A} = \\begin{pmatrix}a & b & d \\\\ b & c & e \\\\ d & e & f\\end{pmatrix}$ に並べます（xy・x・y の係数は半分）。",
                 steps=steps, why="(x, y, 1) を左右から掛けると、もとの 2 次式に戻る対称行列です。",
@@ -1938,7 +2165,7 @@ def system_matrix_form(coefficients, rhs) -> Tool:
     Ab = A.row_join(b)
     eqs = [f"{_lin(list(A.row(i)), names)} = {_l(b[i])}" for i in range(A.rows)]
     steps = [_step("係数を行列に、未知数を列ベクトルに、右辺を列ベクトルにする", eqs),
-             _step("係数行列 A（左辺の係数だけ）", [], _ml(A)), _step("拡大係数行列 (A | b)（右に右辺の列を付ける）", [], _ml(Ab))]
+             _step("係数行列 A（左辺の係数だけ）", [], _ml(A), answer=True), _step("拡大係数行列 (A | b)（右に右辺の列を付ける）", [], _ml(Ab), answer=True)]
     return Tool(answer=f"$${_ml(A)}{x} = {_vl(list(b))}$$ と書けます。係数行列は $A = {_ml(A)}$、拡大係数行列は $(A \\mid \\boldsymbol{{b}}) = {_ml(Ab)}$ です。",
                 method="連立 1 次方程式は $A\\boldsymbol{x} = \\boldsymbol{b}$（$A$ は係数行列）と書けます。",
                 steps=steps, why="行列とベクトルの積の各成分が、それぞれの式の左辺になります。掃き出し法では拡大係数行列を変形します。",
@@ -1951,8 +2178,12 @@ def cross_independence(a, b) -> Tool:
     c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     M = sp.Matrix([a, b, c]).T
     d = sp.simplify(M.det())
-    steps = [_step("外積 a × b を計算する", [f"a × b = {_vt(c)}"]),
-             _step("3 本を列に並べた行列の行列式を計算する", [f"= {_t(d)}"], _ml(M))]
+    cx = [(1, 2), (2, 0), (0, 1)]
+    cdet = [{"text": f"{k + 1} 番目の成分：a の {p + 1}・{q + 1} 番目と b の {q + 1}・{p + 1} 番目でたすき掛け",
+             "expr": f"{_pl(a[p])} \\times {_pl(b[q])} - {_pl(a[q])} \\times {_pl(b[p])}", "value": _l(c[k])}
+            for k, (p, q) in enumerate(cx)]
+    steps = [_step("外積 a × b を計算する", [f"a × b = {_vt(c)}"], detail=cdet, answer=True, independent=True),
+             _step("3 本を列に並べた行列の行列式を計算する", [f"= {_t(d)}"], _ml(M), answer=True)]
     ok = sp.simplify(d - sum(x * x for x in c)) == 0
     res = "1 次独立" if d != 0 else "1 次従属"
     return Tool(answer=f"$\\boldsymbol{{a}} \\times \\boldsymbol{{b}} = {_vl(c)}$ で、3 本を並べた行列の行列式は ${_l(d)}$ なので、{res}です。",
@@ -1968,7 +2199,7 @@ def span_basis(vectors) -> Tool:
     R, piv = M.rref()
     basis = [V[j] for j in piv]
     steps = [_step("ベクトルを列に並べて掃き出す", [], _ml(R)),
-             _step("先頭の 1 がある列を選ぶ", [f"{', '.join(f'{j + 1} 番目' for j in piv)}（階数 {len(piv)}）"]),
+             _step("先頭の 1 がある列を選ぶ", [f"{', '.join(f'{j + 1} 番目' for j in piv)}（階数 {len(piv)}）"], answer=True),
              _step("その列のもとのベクトルが基底", [", ".join(_vt(v) for v in basis)])]
     rest = [j for j in range(len(V)) if j not in piv]
     ok = sp.Matrix(basis).T.rank() == len(piv) == M.rank()
@@ -1991,8 +2222,11 @@ def _kernel_image(A) -> Tool:
     ker = [v * sp.lcm([sp.fraction(c)[1] for c in v]) for v in M.nullspace()]
     im = [M.col(j) for j in piv]
     steps = [_step("掃き出して階段形にし、階数を求める", [f"階数 = {r}（0 でない行の数）"], _ml(R)),
-             _step("dim Im f = 階数、dim ker f = 列の数 − 階数", [f"dim Im f = {r}", f"dim ker f = {M.cols} − {r} = {M.cols - r}"]),
-             _step("ker f の基底：Ax = 0 の解をパラメータのベクトルで表す", [", ".join(_vt(list(v)) for v in ker) or "（0 だけ）"]),
+             # 次元も答え（回答に「dim Ker f = …、dim Im f = … です」と書く）。ヒントはここで止める
+             _step("dim Im f = 階数、dim ker f = 列の数 − 階数", [f"dim Im f = {r}", f"dim ker f = {M.cols} − {r} = {M.cols - r}"],
+                   answer=True),
+             _step("ker f の基底：Ax = 0 の解をパラメータのベクトルで表す", [", ".join(_vt(list(v)) for v in ker) or "（0 だけ）"],
+                   answer=True),
              _step("Im f の基底：階段形で先頭の 1 がある列を、もとの行列から取る", [", ".join(_vt(list(v)) for v in im)])]
     ok = all((M * v).is_zero_matrix for v in ker) and r + len(ker) == M.cols
     kb = ",\\ ".join(_vl(list(v)) for v in ker) or "\\boldsymbol{0}"
@@ -2129,7 +2363,8 @@ def _inverse_entry(A, i: int, j: int) -> Tool:
     c = sign * m
     val = c / d
     steps += [_step(f"(A⁻¹) の ({i},{j}) 成分には、余因子 ã_{j}{i}（添字が逆）を使う：{j} 行と {i} 列を取り除く", [], _ml(minor)),
-              _step("小行列式に符号を付ける", [f"ã_{j}{i} = (−1)^({j}+{i}) × {_p(m)} = {_t(c)}"]),
+              # 余因子は |A| で割るだけで答えになる（|A| = ±1 なら答えそのもの）ので答えの段（2026-12-21 の手元の確認）
+              _step("小行列式に符号を付ける", [f"ã_{j}{i} = (−1)^({j}+{i}) × {_p(m)} = {_t(c)}"], answer=True),
               _step("|A| で割る", [f"ã_{j}{i} / |A| = {_t(c)} / {_p(d)} = {_t(val)}"])]
     ok = sp.simplify(M.inv()[i - 1, j - 1] - val) == 0
     return Tool(answer=f"$A^{{-1}}$ の $({i},{j})$ 成分は $\\dfrac{{\\tilde{{a}}_{{{j}{i}}}}}{{|A|}} = {_l(val)}$ です。",
@@ -2208,14 +2443,14 @@ def _symbolic_inverse(A, nm: str = "A") -> Tool:
         real_zero = [v for v in sp.solve(sp.Eq(d, 0), syms[0]) if v.is_real]
     steps = [_step(f"行列式 |{nm}| を文字の式で計算する", [f"|{nm}| = {_t(d)}"]),
              _step("余因子 ã_ij を並べ、転置して余因子行列をつくる", [], _ml(adj)),
-             _step(f"|{nm}| で割る：{nm}⁻¹ = (1/|{nm}|) × 余因子行列", [], _ml(inv))]
+             _step(f"|{nm}| で割る：{nm}⁻¹ = (1/|{nm}|) × 余因子行列", [], _ml(inv), answer=True)]
     if len(syms) == 1:
         z = ", ".join(_t(v) for v in real_zero)
         cond = (f"{syms[0]} = {z} のとき |{nm}| = 0 で逆行列はありません" if real_zero
                 else f"|{nm}| = {_t(d)} は実数の {syms[0]} では 0 にならないので、どんな {syms[0]} でも逆行列があります")
         steps.append(_step(f"|{nm}| = 0 になる {syms[0]} を調べる", [cond]))
     ok = (M * inv).applyfunc(sp.simplify) == sp.eye(M.rows)
-    head = ""
+    head = f"$|{nm}| = {_l(d)} \\neq 0$ のとき、" if len(syms) >= 2 else ""  # 文字が 2 つ以上：0 になる値を並べられないので条件をそのまま
     if len(syms) == 1:
         head = (f"${syms[0]} = {',\\ '.join(_l(v) for v in real_zero)}$ のとき $|{nm}| = 0$ で逆行列はなく、それ以外のとき" if real_zero
                 else f"$|{nm}| = {_l(d)}$ は 0 にならないので、どんな実数の ${syms[0]}$ でも逆行列があり、")
@@ -2325,7 +2560,7 @@ def _system_parts(equations, unknowns=None):
 
     if isinstance(equations, str):
         equations = [e for e in re.split(r"[,、，;]", equations) if "=" in e]
-    exprs = [parse_equation(e) for e in equations]
+    exprs = [e if isinstance(e, sp.Basic) else parse_equation(e) for e in equations]  # 読み取り済みの式（左辺 − 右辺）もそのまま受ける
     syms = set().union(*(e.free_symbols for e in exprs)) if exprs else set()
     xs = _unknowns(syms, unknowns)
     if not exprs or not xs:
@@ -2356,7 +2591,8 @@ def linear_system(equations, operation: str = "solve", method=None, unknowns=Non
     echo = eqs_tex
     if operation == "matrix_form":
         t = system_matrix_form([[str(c) for c in A.row(i)] for i in range(A.rows)], [str(c) for c in bv])
-        t.steps = [read] + t.steps[1:]
+        # A と b そのものが答えなので、読む段には行列を載せない（ヒントの 1 段目で A が見えた：astra6.3 の洗い出し）
+        t.steps = [dict(read, after_latex=None)] + t.steps[1:]
         t.echo = echo
         t.extra["what"] = "連立 1 次方程式の係数行列・拡大係数行列（Ax = b の形）"
         return t
@@ -2383,7 +2619,7 @@ def linear_system(equations, operation: str = "solve", method=None, unknowns=Non
         if detA is None or dp is None:
             raise ValueError("det_zero needs a square system whose determinant has a letter")
         steps = [read, _step("係数行列の行列式を文字の式で計算する", [f"|A| = {_t(detA)}"], _ml(A)),
-                 _step("|A| = 0 を解く", [f"{dp} = " + ", ".join(_t(v) for v in bad_vals) if bad_vals else "解なし"])]
+                 _step("|A| = 0 を解く", [f"{dp} = " + ", ".join(_t(v) for v in bad_vals) if bad_vals else "解なし"], answer=True)]
         ok = all(sp.simplify(detA.subs(dp, v)) == 0 for v in bad_vals)
         if not bad_vals:
             ans = f"$|A| = {_l(detA)}$ が 0 になる ${dp}$ はありません。"
@@ -2433,6 +2669,10 @@ def linear_system(equations, operation: str = "solve", method=None, unknowns=Non
     t.steps = [read] + t.steps
     t.echo = echo
     if bad_vals and detA is not None:
+        # 解の段のあとに「|A| = 0 になる値」の段を足すので、解の段に答えの印を付ける（最後の段だけを答えとして伏せると、
+        # ヒントで解そのものが見えた：2026-12-21 の手順の洗い出し）
+        if t.steps:
+            t.steps[-1]["answer"] = True
         cond = ",\\ ".join(_l(v) for v in bad_vals)
         t.answer += (f"\n\nただし、係数行列の行列式は $|A| = {_l(detA)}$ なので、これは ${dp} \\neq {cond}$ のときです"
                      f"（${dp} = {cond}$ のときは $|A| = 0$ で、" + ("クラメルの公式は使えません）。" if method == "cramer" else "解は 1 つに決まりません）。"))
@@ -2497,8 +2737,9 @@ def linear_map(formula: str, point=None) -> Tool:
     E = sp.eye(n)
     imgs = [F(list(E.col(j))) for j in range(n)]
     Amat = sp.Matrix(imgs).T
-    steps.append(_step("基本ベクトルの像を代入して求める", [f"{fname}(e{j + 1}) = {tup(imgs[j])}" for j in range(n)]))
-    steps.append(_step("像を順に列に並べて表現行列にする", [], _ml(Amat)))
+    steps.append(_step("基本ベクトルの像を代入して求める", [f"{fname}(e{j + 1}) = {tup(imgs[j])}" for j in range(n)],
+                       answer=True))  # 像が表現行列の列そのもの（ヒントで表現行列が見えた：2026-12-21 の洗い出し）
+    steps.append(_step("像を順に列に並べて表現行列にする", [], _ml(Amat), answer=True))
     X = sp.Matrix(xs)
     ok = all(sp.expand((Amat * X)[i] - comps[i]) == 0 for i in range(m))
     answer = f"${fname}$ は線形写像です（2 つの条件が成り立つ）。表現行列は $${_ml(Amat)}$$ です。"
@@ -2569,7 +2810,7 @@ def conic_equation(equation: str, what: str = "classify") -> Tool:
     P, l1, l2, vec_ops = _rotation_P(A2)
     D = sp.simplify(P.T * A2 * P)
     steps = [_step("2 次の部分の係数を対称行列にする（xy の係数の半分を非対角に置く）", [], f"A = {_ml(A2)}"),
-             _step("固有値を求める：|A − λE| = 0", [f"{_t(charp)} = 0", f"λ = {_t(l1)}, {_t(l2)}"]),
+             _step("固有値を求める：|A − λE| = 0", [f"{_t(charp)} = 0", f"λ = {_t(l1)}, {_t(l2)}"], answer=True),
              _step("固有ベクトル（大きさ 1）を求めて、直交行列 P を作る", vec_ops, f"P = {_ml(P)}"),
              _step("ᵗPAP は対角行列（対角成分は固有値）", [], f"{{}}^t\\!PAP = {_ml(D)}")]
     ang = _rotation_angle(P)
@@ -2830,7 +3071,7 @@ def linear_relation(vectors) -> Tool:
     names = [f"a{i + 1}" for i in range(k)]
     cs = ", ".join(f"c{i + 1}" for i in range(k))
     steps = [_step(f"c1a1 + … + c{k}a{k} = 0 を成分で書くと、ベクトルを列に並べた行列と ({cs}) の積が 0", [], _ml(M)),
-             _step("掃き出して簡約な形にする", [f"階数 {len(piv)}"], _ml(R))]
+             _step("掃き出して簡約な形にする", [f"階数 {len(piv)}"], _ml(R), answer=True)]
     if not ns:
         steps.append(_step("自由に選べる c が無い", [f"{cs} はすべて 0"]))
         return Tool(answer=f"$c_1 = \\dots = c_{k} = 0$ しかないので、1 次独立です（0 以外の係数の関係式はありません）。",
@@ -2846,7 +3087,7 @@ def linear_relation(vectors) -> Tool:
         sols.append(list(v))
     ts = ["t", "s", "u"][:len(sols)]
     steps.append(_step("c を自由に選べる文字で表す",
-                       [" + ".join(f"{t_}{_vt(sv)}" for t_, sv in zip(ts, sols)) + f" = ({cs})"]))
+                       [" + ".join(f"{t_}{_vt(sv)}" for t_, sv in zip(ts, sols)) + f" = ({cs})"], answer=True))
 
     def rel(cv):
         out = []
@@ -2927,7 +3168,7 @@ def linear_combination(vectors, target) -> Tool:
     Ab = M.row_join(sp.Matrix(t))
     names = ", ".join(f"c{i + 1}" for i in range(len(V)))
     steps = [_step(f"c1a1 + … = b を成分で書くと、ベクトルを列に並べた行列と ({names}) の連立 1 次方程式", [], _ml(Ab)),
-             _step("掃き出して簡約な形にする", [], _ml(Ab.rref()[0]))]
+             _step("掃き出して簡約な形にする", [], _ml(Ab.rref()[0]), answer=True)]
     tt = "(" + ", ".join(_l(c) for c in t) + ")"
     if not sol:
         return Tool(answer=f"${tt}$ は、この {len(V)} 本の 1 次結合では表せません（解が無い）。",
@@ -2936,7 +3177,7 @@ def linear_combination(vectors, target) -> Tool:
                     extra={"what": f"{tt} を 1 次結合で表す係数"})
     (vals,) = list(sol)
     free = sorted(set().union(*(v.free_symbols for v in vals)) & set(cs), key=str)
-    steps.append(_step("係数を求める", [f"c{i + 1} = {_t(v)}" for i, v in enumerate(vals)]))
+    steps.append(_step("係数を求める", [f"c{i + 1} = {_t(v)}" for i, v in enumerate(vals)], answer=True))
     if free:
         ex = [v.subs({f_: 0 for f_ in free}) for v in vals]
         steps.append(_step("自由に選べる係数を 0 にした 1 つの組", [", ".join(f"c{i + 1} = {_t(v)}" for i, v in enumerate(ex))]))
@@ -3003,20 +3244,20 @@ def line_reflection(line, kind: str = "reflection", via=None, point=None) -> Too
                        [f"d = {_vt(list(d))}", f"n = {_vt(list(n))}"]),
                  _step("固有ベクトルを列に並べた P と、固有値を並べた D", [], f"P = {_ml(P)},\\quad D = {_ml(D)}"),
                  _step("P の逆行列", [f"|P| = {_t(P.det())}"], _ml(P.inv())),
-                 _step("A = PDP⁻¹ を計算する", [], _ml(P * D * P.inv()))]
+                 _step("A = PDP⁻¹ を計算する", [], _ml(P * D * P.inv()), answer=True)]
         ok_d = (P * D * P.inv() - Amat).applyfunc(sp.simplify).is_zero_matrix
     else:
         steps = [_step("直線の方向ベクトル d と、正射影の式 (d·x / d·d) d", [f"d = {_vt(list(d))}、d·d = {_t(dd)}"]),
-                 _step("正射影の行列 d ᵗd / (d·d)", [], _ml(proj.applyfunc(sp.nsimplify)))]
+                 _step("正射影の行列 d ᵗd / (d·d)", [], _ml(proj.applyfunc(sp.nsimplify)), answer=kind != "reflection")]
         if kind == "reflection":
-            steps.append(_step("折り返しは 2 × 正射影 − E", [], _ml(Amat)))
+            steps.append(_step("折り返しは 2 × 正射影 − E", [], _ml(Amat), answer=True))
         ok_d = True
     ok = ok_d and (Amat * d - d).is_zero_matrix and ((Amat * n + n).is_zero_matrix if kind == "reflection" else (Amat * n).is_zero_matrix)
     ans = f"{shown}に関する{word}の表現行列は $$A = {_ml(Amat)}$$ です。"
     if point is not None:
         pv = sp.Matrix([_q(c) for c in point])
         y = Amat * pv
-        steps.append(_step("点の位置ベクトルに A を掛ける", [], f"{_ml(Amat)}{_vl(list(pv))} = {_vl(list(y))}"))
+        steps.append(_step("点の位置ベクトルに A を掛ける", [], f"{_ml(Amat)}{_vl(list(pv))} = {_vl(list(y))}", answer=True))
         ans += f" 点 $({', '.join(_l(c) for c in pv)})$ は $({', '.join(_l(c) for c in y)})$ に移ります。"
     return Tool(answer=ans,
                 method=("直線の方向ベクトルと、それに垂直なベクトルが固有ベクトルになることを使い、$A = PDP^{-1}$ で表現行列を作ります。" if via == "diagonalize"
@@ -3203,6 +3444,19 @@ def with_names(choice: dict, text: str) -> dict:
             nm = "M"  # 質問の A は別の行列。名前の無い行列を A と呼ばない（|A| の取り違え：h113）
         if nm and nm not in ("E", "O"):
             args["name"] = nm
+    if tool == "transform" and args.get("matrix") and not args.get("names"):
+        # 与えられた行列の、質問での名前（A・B）。手順を質問の名前で書く（2026-12-21 の手元の確認、問 4：手順が M1・M2・C だった）
+        gm = args["matrix"]
+        many = isinstance(gm, list) and gm and isinstance(gm[0], list) and gm[0] and isinstance(gm[0][0], list)
+        nms = [matrix_name(M, text) for M in (gm if many else [gm])]
+        if all(nms):
+            args["names"] = nms
+        elif not any(nms):
+            # 名前の無い行列（「f の行列が (1 2 / 1 3)」）：質問で使っていない文字で名前を付け、手順の最初で「〜とおく」と書く
+            used = {n for n, _ in literals(text)[0] if n}
+            free = [c for c in "ABCDFGHKLMN" if c not in used and not re.search(rf"(?<![A-Za-z]){c}(?![A-Za-z])", text)]
+            if len(free) >= len(nms):
+                args["names"], args["names_new"] = free[:len(nms)], True
     return {**choice, "args": args}
 
 

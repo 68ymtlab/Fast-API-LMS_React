@@ -275,6 +275,98 @@ def _calc_citations(ctx, op: str, special: str = "none", n: int | None = None) -
         return []
 
 
+_OP_ADD_K = re.compile(r"^(\d+)行 \+ (\d+)行 × \(?([^()]+)\)?$")   # 行列式の掃き出しの書き方「2行 + 1行 × (−3)」
+
+
+def _row_op(op: str):
+    """行の操作の文字列 → (対象の行, 使う行, 倍数)（progress._op_parts と同じ形。「i行 + j行 × k」も読む）。"""
+    from .progress import _num, _op_parts
+
+    p = _op_parts(op)
+    if p is not None:
+        return p
+    m = _OP_ADD_K.match(op.strip())
+    if m:
+        k = _num(m.group(3))
+        return (int(m.group(1)), int(m.group(2)), k) if k is not None else None
+    return None
+
+
+def _nl(x) -> str:
+    import sympy as sp
+
+    t = sp.latex(x)
+    # 和（k + 1、2 - k²/2）も括弧に入れる（a + k + 1 × y と読めた：2026-12-21 astra6.3 のレビュー）
+    return f"\\left({t}\\right)" if (t.startswith("-") or "frac" in t or getattr(sp.sympify(x), "is_Add", False)) else t
+
+
+def _rowv(row) -> str:
+    import sympy as sp
+
+    return "(" + ",\\ ".join(sp.latex(x) for x in row) + ")"
+
+
+def _cells(exprs, values, useful) -> list[dict]:
+    """行の操作の成分 1 つずつの式と値（「一緒に一手」で 1 成分だけを計算させる）。計算しても変わらない成分（0 を足す・掛ける）は外す。"""
+    import sympy as sp
+
+    return [{"col": j + 1, "expr": e, "value": sp.latex(v)} for j, (e, v, u) in enumerate(zip(exprs, values, useful)) if u]
+
+
+def row_op_detail(before, ops, after) -> list[dict]:
+    """掃き出しの段の、行の操作 1 つずつの成分の式（「2 行目 − 3 × 1 行目：(4 − 3×1, …) = (1, …)」）。
+    1 段で 1 列ぶんの操作をまとめて行い、結果の行列だけを出していて、できない学生には引き算が追えなかった
+    （2026-12-21 の手元の確認のあとの洗い出し）。順に当てはめた結果が段の after と合わないときは出さない（間違った式を見せない）。"""
+    import sympy as sp
+
+    from .progress import _mat
+
+    M = _mat(before)
+    A = _mat(after)
+    if not M or not A or not ops:
+        return []
+    M = [list(r) for r in M]
+    out = []
+    for op in ops:
+        p = _row_op(op)
+        if p is None:
+            return []
+        i, j, k = p
+        if not (1 <= i <= len(M)) or (j is not None and not (1 <= j <= len(M))) or k is None:
+            return []
+        i -= 1
+        if k == "swap":
+            j -= 1
+            M[i], M[j] = M[j], M[i]
+            out.append({"text": f"{op}：{i + 1} 行目と {j + 1} 行目を入れかえる", "expr": "", "value": ""})
+            continue
+        old_row = list(M[i])
+        if j is None:  # スカラー倍
+            new_row = [sp.nsimplify(x * k) for x in old_row]
+            cells = [f"{_nl(x)} \\times {_nl(k)}" for x in old_row]
+            out.append({"text": f"{op}：{i + 1} 行目の各成分に ${sp.latex(k)}$ を掛ける", "expr": "(" + ",\\ ".join(cells) + ")",
+                        "value": _rowv(new_row), "cells": _cells(cells, new_row, [x != 0 for x in old_row])})
+        else:
+            j -= 1
+            src = M[j]
+            new_row = [sp.nsimplify(x + k * y) for x, y in zip(old_row, src)]
+            neg = k < 0 if k.is_number else False
+            mag = -k if neg else k
+            sign = "-" if neg else "+"
+            mul = "" if mag == 1 else f"{_nl(mag)} \\times "
+            cells = [f"{sp.latex(x)} {sign} {mul}{_nl(y)}" for x, y in zip(old_row, src)]
+            expr = "(" + ",\\ ".join(cells) + ")"
+            how = f"{j + 1} 行目" + ("" if mag == 1 else f"の ${sp.latex(mag)}$ 倍")
+            out.append({"text": f"{op}：{i + 1} 行目{'から' if neg else 'に'} {how}を{'引く' if neg else '足す'}（成分ごとに）",
+                        "expr": expr, "value": _rowv(new_row), "cells": _cells(cells, new_row, [y != 0 for y in src])})
+        M[i] = new_row
+    try:
+        same = len(M) == len(A) and all(sp.simplify(x - y) == 0 for r, s in zip(M, A) for x, y in zip(r, s))
+    except Exception:  # noqa: BLE001
+        same = False
+    return out if same else []
+
+
 def _steps_view(res: CalcResult) -> list[dict]:
     out = []
     for st in res.steps:
@@ -284,7 +376,18 @@ def _steps_view(res: CalcResult) -> list[dict]:
             after = G._value_latex(st)
         else:
             after = ""
-        out.append({"id": st.id, "label": st.label, "ops": list(st.ops), "after_latex": after})
+        view = {"id": st.id, "label": st.label, "ops": list(st.ops), "after_latex": after}
+        detail = list(getattr(st, "detail", None) or [])
+        if not detail:
+            try:
+                detail = row_op_detail(st.before, list(st.ops), st.after) if st.before and st.after and st.ops else []
+            except Exception:  # noqa: BLE001 - 細かい段が作れなくても手順は出す
+                detail = []
+        if detail:
+            view["detail"] = detail
+        if getattr(st, "answer", False):
+            view["answer"] = True
+        out.append(view)
     return out
 
 
@@ -346,10 +449,16 @@ def _hint_response(ctx, shown: int) -> dict:
     h = ctx.state["hint"]
     p = ExtractedProblem.model_validate(h["problem"])
     res = CalcResult.model_validate(h["result"])
+    from . import step_help as SH
+    from .turn import hint_count, hint_view_pair
+
     steps = _steps_view(res)
-    limit = EH.max_steps(len(steps))
+    # ふつうのヒント（預けた問題）と同じ見せ方にする：答えの段（固有値・U など）の手前で止め、その次は値を伏せた式だけ。
+    # 前は「最後の段だけ隠す」で、固有値・固有ベクトル・U が見えた（2026-12-21 astra6.3 のレビュー）
+    limit = hint_count(steps)
     shown = max(0, min(shown, limit))
     h["shown"] = shown
+    view, view_full = hint_view_pair(steps, shown)
     pol = G._policy(res)
     method = pol[0] if pol else f"{op_ja(p.operation)}を教科書の手順で求めます"
     lines = []
@@ -358,10 +467,12 @@ def _hint_response(ctx, shown: int) -> dict:
         lines.append(f"**解き方の方針**：{method}。")
     if shown == 0:
         lines.append("この問題は手順が短いので、方針だけにします。自分で解いてみてください。")
+    elif any(x.get("hidden") for x in view):
+        lines.append("答えの段の式までを示します。値は伏せてあるので、式を計算して自分で仕上げてみてください。")
     elif shown < limit:
         lines.append(f"下に {shown} 段目までの手順を示します。続きは自分で解いてみてください。")
     else:
-        lines.append(f"下に {shown} 段目までの手順を示します。残りは最後の段（答えが出る段）だけです。自分で仕上げてみてください。")
+        lines.append(f"下に {shown} 段目までの手順を示します。ここから先は答えが出る段なので、自分で仕上げてみてください。")
     cq = ctx.state.get("check_q")
     if not (cq and cq.get("exercise") and cq.get("id") == h.get("cq_id")):
         cq = CQ.same_problem(p, res)
@@ -372,7 +483,9 @@ def _hint_response(ctx, shown: int) -> dict:
     # 図・「もっと詳しく」・前の計算の続きは出さない（答えが見えてしまうため）。出典（教科書の例題）は出す
     ctx.state["last_problem"] = None
     ctx.state["last_answer"] = {"route": "exercise_hint", "text_md": "\n\n".join(lines), "question": h.get("question", "")}
-    return ctx.response("answer", "\n\n".join(lines), echo=echo(p), steps=steps[:shown],
+    SH.record(ctx.state, view, view_full, echo(p))
+    ctx.debug["step_view_set"] = True
+    return ctx.response("answer", "\n\n".join(lines), echo=echo(p), steps=view,
                         check_question=CQ.public_view(cq), chips=chips,
                         citations=_calc_citations(ctx, p.operation, res.special_case, _size(p)))
 
@@ -380,6 +493,9 @@ def _hint_response(ctx, shown: int) -> dict:
 def exercise_hint(ctx, p: ExtractedProblem, res: CalcResult, ex: dict) -> dict:
     ctx.state["hint"] = {"exercise": ex["id"], "label": ex["label"], "problem": p.model_dump(),
                          "result": res.model_dump(), "shown": 0}
+    # 前に預けた問題（reveal_hold）は手放す。残すと、演習のヒントに前の問題の「答えを見る」が付き、押すと前の問題の答えと
+    # 確認問題が出た（2026-12-21 astra6.3 の再レビュー）
+    ctx.state["reveal_hold"] = None
     return _hint_response(ctx, 1)
 
 
@@ -443,8 +559,10 @@ def grade_answer(ctx, answer: str) -> dict:
     chips = [{"id": "show_solution", "label": "解き方を見る"}, {"id": "next_problem", "label": "次の問題"}]
     if cq.get("exercise"):  # 演習の問題：解き方（答え）も類題も出さず、ヒントだけ
         h = ctx.state.get("hint") or {}
-        res_n = len((h.get("result") or {}).get("steps") or [])
-        chips = [{"id": "next_hint", "label": "次のヒント"}] if h and h.get("shown", 0) < EH.max_steps(res_n) else []
+        from .turn import hint_count
+
+        n_hint = hint_count(_steps_view(CalcResult.model_validate(h["result"]))) if h.get("result") else 0
+        chips = [{"id": "next_hint", "label": "次のヒント"}] if h and h.get("shown", 0) < n_hint else []
     if g["correct"] is None:
         return ctx.response("check_result", g["point"], chips=chips, check_question=CQ.public_view(cq))
     cq["attempts"] = cq.get("attempts", 0) + 1
